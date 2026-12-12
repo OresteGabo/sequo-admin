@@ -10,6 +10,7 @@ export type AdminControlValues = Record<string, unknown>
 export type AdminControlField = {
   name: string; label: string; type: 'string' | 'number' | 'boolean' | 'enum' | 'datetime'
   location: 'path' | 'query' | 'body'; required?: boolean; options?: readonly string[]
+  requireTrue?: boolean
   description?: string; placeholder?: string; defaultValue?: string | number | boolean
   valueFrom?: string; integer?: boolean; min?: number; max?: number; maxLength?: number
 }
@@ -175,12 +176,30 @@ export const adminControlCatalog: readonly AdminControlDescriptor[] = [
     description: 'Read each merchant part, frozen prices, commission and preparation state. All actions retain server paid-order and state checks.',
     read: { path: '/api/merchant/sub-orders', fields: [merchantQuery, { name: 'history', label: 'Include completed and rejected orders', type: 'boolean', location: 'query', defaultValue: true }, { ...choice('status', 'State', merchantOrderStatuses, 'query'), required: false }], shape: 'list', rowId: 'id', columns: cols('subOrderCode', 'orderId', 'status', 'packageCount', 'itemSubtotalCfa', 'merchantNetCfa', 'updatedAt') },
     actions: [
-      ...[['accept', 'Accept order'], ['start-preparation', 'Start preparation'], ['handoff', 'Hand over to courier']].map(([id, label]): AdminControlAction => ({ id: id!, label: label!, supported: true, method: 'POST', path: `/api/merchant/sub-orders/{subOrderId}/${id}`, fields: [subOrderId, idField('merchantId', 'Merchant ID', 'body', 'merchantId')], confirmation: `${label}? Confirm the physical order and merchant before recording this transition.`, readback: { controlId: 'merchant-order-detail' } })),
+      ...[['accept', 'Accept order'], ['start-preparation', 'Start preparation']].map(([id, label]): AdminControlAction => ({ id: id!, label: label!, supported: true, method: 'POST', path: `/api/merchant/sub-orders/{subOrderId}/${id}`, fields: [subOrderId, idField('merchantId', 'Merchant ID', 'body', 'merchantId')], confirmation: `${label}? Confirm the physical order and merchant before recording this transition.`, readback: { controlId: 'merchant-order-detail' } })),
       { id: 'mark-packed', label: 'Mark ready for pickup', supported: true, method: 'POST', path: '/api/merchant/sub-orders/{subOrderId}/mark-packed', fields: [subOrderId, idField('merchantId', 'Merchant ID', 'body', 'merchantId'), numeric('packageCount', 'Package count', 'body', 1, 1000)], confirmation: 'Record these packages as packed and ready for pickup?', readback: { controlId: 'merchant-order-detail' } },
       { id: 'reject', label: 'Reject merchant order', supported: true, method: 'POST', path: '/api/merchant/sub-orders/{subOrderId}/reject', fields: [subOrderId, idField('merchantId', 'Merchant ID', 'body', 'merchantId'), bodyText('reason', 'Reason')], confirmation: 'Reject this merchant part? This can block dispatch of the whole order.', readback: { controlId: 'merchant-order-detail' } },
     ],
   },
   { id: 'merchant-order-detail', group: 'orders', label: 'Merchant order detail', supported: true, description: 'Frozen merchant lines, quantities, commission and server preparation deadlines.', read: { path: '/api/merchant/sub-orders/{subOrderId}', fields: [subOrderId], shape: 'record', rowId: 'id', columns: cols('subOrderCode', 'status', 'packageCount', 'sellerResponseDueAt', 'packingDueAt', 'lines') }, actions: [] },
+  {
+    id: 'merchant-handoff-status', group: 'orders', label: 'Merchant handoff status', supported: true,
+    description: 'Read the route, package count and recorded handoff for a merchant part. Use the existing courier, consolidation or customer confirmation flow to record custody.',
+    allowedRoles: ['ADMIN', 'STAFF_MANAGER', 'SUPER_ADMIN'],
+    read: { path: '/api/merchant/sub-orders/{subOrderId}/handoff', fields: [subOrderId, merchantQuery], shape: 'record', rowId: 'subOrderId', columns: cols('reference', 'mode', 'state', 'reasonCode', 'packageCount', 'deliveryReference', 'relayName', 'collectedAt') },
+    actions: [],
+  },
+  {
+    id: 'merchant-cancellation-operations', group: 'orders', label: 'Merchant cancellations and reviews', supported: true,
+    description: 'Find merchant cancellation and review cases. Use the merchant order part ID to open its preparation escalations and review the case details.',
+    allowedRoles: ['ADMIN', 'STAFF_MANAGER', 'SUPER_ADMIN', 'SUPPORT_AGENT'],
+    read: {
+      path: '/api/merchant/sub-orders/cancellation-operations',
+      fields: [{ ...numeric('page', 'Page (starts at 0)', 'query', 0, 1000), defaultValue: 0 }, { ...numeric('limit', 'Results per page', 'query', 1, 100), defaultValue: 50 }],
+      shape: 'list', rowId: 'id', columns: cols('outcome', 'subOrderId', 'orderId', 'merchantId', 'createdAt'),
+    },
+    actions: [],
+  },
   {
     id: 'merchant-escalations', group: 'orders', label: 'Preparation escalations', supported: true, description: 'Recorded operator escalations for a merchant order; publishing overdue warnings does not change the paid-order prerequisites.',
     read: { path: '/api/merchant/sub-orders/{subOrderId}/escalations', fields: [subOrderId], shape: 'list', rowId: 'id', columns: cols('reason', 'note', 'actorUserId', 'createdAt') },
@@ -189,17 +208,35 @@ export const adminControlCatalog: readonly AdminControlDescriptor[] = [
   adminRead('delivery-overview', 'deliveries', 'Delivery overview', '/api/admin/web/deliveries', cols('deliveryCode', 'orderId', 'courierId', 'status', 'assignmentWorkforceType', 'updatedAt'), 'missions'),
   {
     id: 'delivery-missions', group: 'deliveries', label: 'Dispatch missions', supported: true, description: 'Active operational missions by default. Select a recorded state to inspect final missions. Assignment and resolution stay server-controlled.',
-    read: { path: '/api/delivery/missions', fields: [{ ...idField('courierId', 'Courier ID', 'query', 'courierId'), required: false }, { ...choice('status', 'State', missionStatuses, 'query'), required: false }], shape: 'list', rowId: 'id', columns: cols('deliveryCode', 'orderId', 'courierId', 'status', 'destinationType', 'updatedAt') },
+    read: { path: '/api/delivery/missions', fields: [{ ...idField('courierId', 'Courier ID', 'query', 'courierId'), required: false }, { ...choice('status', 'State', missionStatuses, 'query'), required: false }], shape: 'list', rowId: 'id', columns: cols('deliveryCode', 'orderId', 'courierId', 'status', 'destinationType', 'relayDestination.name', 'updatedAt') },
     actions: [
       { id: 'dispatch-ready', label: 'Dispatch ready merchant orders', supported: true, method: 'POST', path: '/api/delivery/missions/dispatch-ready', fields: [{ ...numeric('limit', 'Maximum orders', 'query', 1, 100), defaultValue: 50 }], confirmation: 'Evaluate ready paid orders and create eligible dispatch missions using the existing policy?', readback: { controlId: 'delivery-missions' } },
       ...[['assign', 'Assign courier'], ['reassign', 'Reassign courier']].map(([id, label]): AdminControlAction => ({ id: id!, label: label!, supported: true, method: 'POST', path: `/api/delivery/missions/{missionId}/${id}`, fields: [missionId, idField('courierId', 'Courier ID', 'body', 'courierId'), { ...bodyText('reason', 'Assignment reason'), maxLength: 1000 }, keyField], confirmation: `${label} on this mission? Confirm the current assignment and availability.`, readback: { controlId: 'delivery-mission-detail' } })),
       { id: 'assign-policy', label: 'Assign using dispatch policy', supported: true, method: 'POST', path: '/api/delivery/missions/{missionId}/assign-policy', fields: [missionId, { ...bodyText('reason', 'Assignment reason'), maxLength: 1000 }, keyField], confirmation: 'Choose an eligible available courier using the server dispatch policy and record your reason? No client workforce, pay estimate or priority override is accepted.', readback: { controlId: 'delivery-mission-detail' } },
       { id: 'offer', label: 'Offer assigned mission', supported: true, method: 'POST', path: '/api/delivery/missions/{missionId}/offer', fields: [missionId, { ...bodyText('reason', 'Offer reason'), maxLength: 1000 }, keyField], confirmation: 'Offer this assigned mission to its recorded courier?', readback: { controlId: 'delivery-mission-detail' } },
       ...[['cancel', 'Cancel mission'], ['force-problem', 'Report operational problem']].map(([id, label]): AdminControlAction => ({ id: id!, label: label!, supported: true, method: 'POST', path: `/api/delivery/missions/{missionId}/${id}`, fields: [missionId, bodyText('reason', 'Reason')], confirmation: `${label}? The recorded server state will be changed.`, readback: { controlId: 'delivery-mission-detail' } })),
-      { id: 'resolve-problem', label: 'Resolve reported problem', supported: true, method: 'POST', path: '/api/delivery/missions/{missionId}/resolve-problem', fields: [missionId, choice('action', 'Resolution', ['REQUEUE_FOR_DISPATCH', 'CANCEL_MISSION']), bodyText('reason', 'Reason'), { ...idField('replacementCourierId', 'Replacement courier ID', 'body', 'courierId'), required: false }], confirmation: 'Apply this recorded resolution? Requeue remains subject to dispatch and custody checks.', readback: { controlId: 'delivery-mission-detail' } },
+      {
+        id: 'relay-reroute', label: 'Reroute to an approved relay', supported: true,
+        allowedRoles: ['ADMIN', 'STAFF_MANAGER', 'SUPER_ADMIN', 'SUPPORT_AGENT'],
+        method: 'POST', path: '/api/delivery/missions/{missionId}/relay-reroute',
+        description: 'Choose an available relay after the customer approves the change. The rider keeps the parcel until the new relay confirms receipt.',
+        reason: 'Select a reported delivery problem with the parcel still in rider custody.',
+        fields: [
+          missionId,
+          { ...idField('relayPointId', 'New relay reference', 'body'), valueFrom: undefined },
+          { name: 'customerApproved', label: 'Customer approved the new relay', type: 'boolean', location: 'body', required: true, requireTrue: true },
+          { ...bodyText('reason', 'Reason for the relay change'), maxLength: 1000 },
+          { ...idField('expectedRelayPointId', 'Current relay record', 'body', 'relayPointId'), required: false },
+          { ...bodyText('expectedUpdatedAt', 'Current mission revision'), valueFrom: 'updatedAt', maxLength: 64 },
+          keyField,
+        ],
+        confirmation: 'Record the customer-approved relay change for this mission?',
+        readback: { controlId: 'delivery-mission-detail' },
+      },
+      { id: 'resolve-problem', label: 'Resolve reported problem', supported: true, reason: 'Select a reported problem with the parcel confirmed at pickup.', method: 'POST', path: '/api/delivery/missions/{missionId}/resolve-problem', fields: [missionId, choice('action', 'Resolution', ['REQUEUE_FOR_DISPATCH', 'CANCEL_MISSION']), { ...bodyText('reason', 'Reason'), maxLength: 1000 }, { ...idField('replacementCourierId', 'Replacement courier ID', 'body'), valueFrom: undefined, required: false }], confirmation: 'Apply this recorded resolution? Requeue remains subject to dispatch and custody checks.', readback: { controlId: 'delivery-mission-detail' } },
     ],
   },
-  { id: 'delivery-mission-detail', group: 'deliveries', label: 'Mission detail', supported: true, description: 'Persisted mission and assignment. Rider pickup, handoff and delivery proof must use the authorized custody flow.', read: { path: '/api/delivery/missions/{missionId}', fields: [missionId], shape: 'record', rowId: 'id', columns: cols('deliveryCode', 'orderId', 'courierId', 'status', 'destinationType', 'updatedAt') }, actions: [] },
+  { id: 'delivery-mission-detail', group: 'deliveries', label: 'Mission detail', supported: true, description: 'Persisted mission and assignment. Rider pickup, handoff and delivery proof must use the authorized custody flow.', read: { path: '/api/delivery/missions/{missionId}', fields: [missionId], shape: 'record', rowId: 'id', columns: cols('deliveryCode', 'orderId', 'courierId', 'status', 'destinationType', 'relayDestination.name', 'updatedAt') }, actions: [] },
   { id: 'activity-journal', group: 'audit', label: 'Activity history', supported: true,
     description: 'Database-backed history of authenticated API operations and admin sign-ins. STARTED precedes execution; HTTP succeeded/failed records the response, not a provider payment or a new change on an idempotent retry. Matching operation IDs join the entries. Detailed reasons and before/after changes remain in each account, delivery and other domain history. A STARTED entry without an outcome needs investigation. History begins with this release.',
     read: { path: '/api/admin/web/activity', shape: 'list', rowId: 'id',
@@ -227,12 +264,21 @@ export const adminControlCatalog: readonly AdminControlDescriptor[] = [
   { id: 'relay-sites', group: 'relay', label: 'Relay sites', supported: true, description: 'Authorized active relay sites. Site membership remains server-scoped.', read: { path: '/api/relay/parcels/sites', shape: 'list', rowId: 'id', columns: cols('name', 'canReturnToSeller') }, actions: [] },
   {
     id: 'relay-parcels', group: 'relay', label: 'Relay parcel custody', supported: true, description: 'Actual persisted parcels at an authorized site. Review and seller return are explicit operator decisions.',
-    read: { path: '/api/relay/parcels', fields: [idField('relayPointId', 'Relay site ID', 'query', 'relayPointId')], shape: 'list', rowId: 'id', columns: cols('id', 'orderId', 'status', 'depositedAt', 'pickedUpAt', 'collectedAt') },
+    read: { path: '/api/relay/parcels', fields: [idField('relayPointId', 'Relay site ID', 'query', 'relayPointId')], shape: 'list', rowId: 'id', columns: cols('id', 'orderId', 'status', 'depositedAt', 'pickedUpAt', 'collectedAt', 'riderPickup.missionReference') },
     actions: [
+      {
+        id: 'rider-pickup-mission', label: 'Create relay pickup mission', supported: true,
+        allowedRoles: ['ADMIN', 'STAFF_MANAGER', 'SUPER_ADMIN'],
+        method: 'POST', path: '/api/relay/parcels/{parcelId}/rider-pickup-mission',
+        description: 'Schedule a customer-approved delivery to the verified home destination on the order. The parcel stays at the relay until its operator hands it to the assigned rider.',
+        fields: [parcelId, { name: 'customerApproved', label: 'Customer approved rider delivery', type: 'boolean', location: 'body', required: true, requireTrue: true }, { ...bodyText('reason', 'Reason for rider delivery'), maxLength: 1000 }],
+        confirmation: 'Reserve this parcel for delivery with the customer’s approval? Use Dispatch to assign and offer the created mission.',
+        readback: { controlId: 'relay-parcels' },
+      },
       ...[['review', 'Record overdue review'], ['problem', 'Report parcel problem'], ['return-to-seller', 'Record return to seller']].map(([id, label]): AdminControlAction => ({ id: id!, label: label!, supported: true, method: 'POST', path: `/api/relay/parcels/{parcelId}/${id}`, fields: custodyFields, confirmation: `${label}? Confirm actual custody and keep the same event and retry IDs if the response is lost.`, readback: { controlId: 'relay-parcel-detail' } })),
     ],
   },
-  { id: 'relay-parcel-detail', group: 'relay', label: 'Parcel history and deadlines', supported: true, description: 'Deposit, withdrawal, delays and actor history from the real repository.', read: { path: '/api/relay/parcels/{parcelId}', fields: [parcelId], shape: 'record', rowId: 'id', columns: cols('id', 'relayPointId', 'status', 'depositedAt', 'pickedUpAt', 'history') }, actions: [] },
+  { id: 'relay-parcel-detail', group: 'relay', label: 'Parcel history and deadlines', supported: true, description: 'Deposit, withdrawal, delays and actor history from the real repository.', read: { path: '/api/relay/parcels/{parcelId}', fields: [parcelId], shape: 'record', rowId: 'id', columns: cols('id', 'relayPointId', 'status', 'depositedAt', 'pickedUpAt', 'riderPickup.missionReference', 'riderPickup.missionStatus', 'riderPickup.courierReference', 'history') }, actions: [] },
   { id: 'relay-overdue', group: 'relay', label: 'Overdue queue', supported: true, description: 'Fees are eligible strictly after eight days; operator review is due at thirty days from deposit. No automated disposition is implied.', read: { path: '/api/relay/parcels/overdue', fields: [idField('relayPointId', 'Relay site ID', 'query', 'relayPointId')], shape: 'list', rowId: 'id', columns: cols('id', 'status', 'depositedAt', 'custody') }, actions: [{ id: 'evaluate', label: 'Evaluate site deadlines', supported: true, method: 'POST', path: '/api/relay/parcels/deadlines/evaluate', fields: [idField('relayPointId', 'Relay site ID', 'body', 'relayPointId')], confirmation: 'Evaluate overdue records using server time? This records delay events; it does not approve a new tariff or dispose of parcels.', readback: { controlId: 'relay-overdue' } }] },
   { id: 'relay-fees', group: 'relay', label: 'Recorded storage fee history', supported: true, description: 'Existing fee assessments remain visible. A tariff and active-parcel applicability need approved policy before charging.', read: { path: '/api/relay/parcels/storage-fees', fields: [idField('relayPointId', 'Relay site ID', 'query', 'relayPointId')], shape: 'list', rowId: 'id', columns: cols('relayParcelId', 'measuredUntil', 'totalFeeCfa', 'dailyFeeCfa', 'chargeableDays') }, actions: [{ id: 'assess', label: 'Assess storage fees', supported: false, reason: 'An approved tariff and policy for active parcels are required. This interface does not invent a daily fee or authorize retroactive charges.', method: 'POST', path: '/api/relay/parcels/storage-fees/assess', fields: [], confirmation: '' }] },
   { id: 'relay-pickup-proof', group: 'relay', label: 'Pickup code / QR validation', supported: true, description: 'Open relay operations above to validate a real one-time code or QR and explicitly confirm identity. The scoped operator module preserves atomic release and history; this site directory does not bypass pickup proof.', read: { path: '/api/relay/parcels/sites', shape: 'list', rowId: 'id', columns: cols('name', 'status') }, actions: [] },
@@ -309,6 +355,7 @@ function fieldValue(field: AdminControlField, values: AdminControlValues): strin
   }
   if (field.type === 'boolean') {
     if (supplied === true || supplied === 'true') return true
+    if (field.requireTrue) throw new Error(`${field.label} must be confirmed.`)
     if (supplied === false || supplied === 'false') return false
     throw new Error(`${field.label} must be true or false.`)
   }

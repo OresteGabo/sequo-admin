@@ -218,8 +218,49 @@ function reset(
 function fieldOptions(field: AdminControlField): readonly string[] {
   return field.name === 'roleCode' ? (field.options || []).filter(role => grantableRoles(props.roles).includes(role)) : field.options || [];
 }
+const incidentHolders: Record<string, string> = {
+  MERCHANT: 'Merchant at pickup', RIDER: 'Assigned rider', SEQUO: 'SEQUO', RELAY: 'Relay', UNKNOWN: 'Unconfirmed',
+};
+const incidentReasons: Record<string, string> = {
+  PACKAGE_MISSING: 'Package missing', PACKAGE_DAMAGED: 'Package damaged', PICKUP_UNAVAILABLE: 'Pickup unavailable',
+  RECIPIENT_UNREACHABLE: 'Recipient unreachable', ADDRESS_UNCLEAR: 'Address unclear', RELAY_UNAVAILABLE: 'Relay unavailable',
+  SEQUO_UNAVAILABLE: 'SEQUO unavailable', OTHER: 'Other field problem',
+};
+function hasIncidentRelayPath(mission: Record<string, unknown> | null): boolean {
+  return mission?.status === 'PROBLEM_REPORTED' && !!mission.pickupAt && !mission.deliveredAt && !mission.relayDepositedAt &&
+    (mission.destinationType === 'CUSTOMER_ADDRESS' || (mission.destinationType === 'RELAY_POINT' && !!mission.relayPointId));
+}
+const selectedIncident = computed(() => {
+  const mission = selectedRecord.value;
+  if ((selected.value?.id !== 'delivery-missions' && selected.value?.id !== 'delivery-mission-detail') || !mission ||
+      (mission.status !== 'PROBLEM_REPORTED' && !readAt(mission, 'incident.holder'))) return null;
+  const holder = String(readAt(mission, 'incident.holder') ?? 'UNKNOWN');
+  const next = readAt(mission, 'incident.nextAction');
+  const canResolveBeforePickup = readAt(mission, 'incident.canResolveBeforePickup') === true;
+  const note = readAt(mission, 'incident.note') ?? mission.problemMetadata;
+  const reasonCode = String(readAt(mission, 'incident.reasonCode') ?? '');
+  return {
+    holder,
+    canResolveBeforePickup,
+    holderLabel: incidentHolders[holder] ?? incidentHolders.UNKNOWN,
+    reason: incidentReasons[reasonCode] ?? 'Field problem reported',
+    note: typeof note === 'string' ? note.trim() : '',
+    instruction: canResolveBeforePickup
+      ? 'Confirm pickup readiness, then resolve or requeue this mission.'
+      : next === 'KEEP_PARCEL_AND_CONTACT_OPERATIONS' && holder === 'RIDER'
+        ? hasIncidentRelayPath(mission)
+          ? 'The rider keeps the parcel. Coordinate next instructions with operations or approve an eligible relay reroute.'
+          : 'The rider keeps the parcel while operations confirms where to hand it over.'
+        : 'Confirm the parcel holder with operations before taking a recovery action.',
+  };
+});
 function canAct(item: AdminControlAction): boolean {
   if (!item.supported || (item.allowedRoles?.length && !item.allowedRoles.some(role => hasAdminRole(props.roles, role)))) return false;
+  if (selectedIncident.value && ['assign', 'reassign', 'assign-policy', 'offer'].includes(item.id)) return false;
+  if (item.id === 'resolve-problem' || (item.id === 'cancel' && selectedIncident.value)) {
+    return selectedRecord.value?.status === 'PROBLEM_REPORTED' && selectedIncident.value?.canResolveBeforePickup === true;
+  }
+  if (item.id === 'relay-reroute') return selectedIncident.value?.holder === 'RIDER' && hasIncidentRelayPath(selectedRecord.value);
   if (item.path.startsWith('/api/admin/web/users/')) {
     return canManageAccount(props.roles, props.actorId, selectedRecord.value?.user, item.path.endsWith('/access'));
   }
@@ -416,6 +457,13 @@ async function confirmAction() {
             records.value.find(
               (row) => text(readAt(row, selected.value!.read!.rowId)) === id,
             ) ?? null;
+      }
+      if (action.value.id === 'relay-reroute' || action.value.id === 'resolve-problem') {
+        const updated = response.readback?.rows[0];
+        if (updated && updated.id === selectedRecord.value?.id) {
+          records.value = records.value.map(row => row.id === updated.id ? updated : row);
+          selectedRecord.value = updated;
+        }
       }
       emit("changed");
     }
@@ -796,6 +844,12 @@ defineExpose({ refresh, openControl, openAction });
             emit('changed');
           "
         />
+        <aside v-if="selectedIncident" class="notice-text" aria-label="Reported delivery problem">
+          <strong>{{ selectedIncident.reason }}</strong>
+          <p>Parcel holder: {{ selectedIncident.holderLabel }}</p>
+          <p v-if="selectedIncident.note">{{ selectedIncident.note }}</p>
+          <p>{{ selectedIncident.instruction }}</p>
+        </aside>
         <div
           v-if="
             selected.actions.length && selected.id !== 'catalog-customizations'
@@ -837,7 +891,7 @@ defineExpose({ refresh, openControl, openAction });
             <p v-if="!canAct(action)" class="notice-text">
               {{
                 action.reason ||
-                "This action needs an additional administrator permission."
+                (selectedIncident ? "Review the recorded parcel holder before taking this action." : "This action needs an additional administrator permission.")
               }}
             </p>
             <p v-else-if="action.description" class="subtle">
@@ -856,7 +910,7 @@ defineExpose({ refresh, openControl, openAction });
                 <label
                   v-for="field in action.fields.filter(
                     (field) =>
-                      !['idempotencyKey', 'eventId', 'expectedUpdatedAt', 'expectedRevision'].includes(
+                      !['idempotencyKey', 'eventId', 'expectedUpdatedAt', 'expectedRevision', 'expectedRelayPointId'].includes(
                         field.name,
                       ),
                   )"
@@ -868,11 +922,11 @@ defineExpose({ refresh, openControl, openAction });
                     v-if="field.type === 'boolean'"
                     v-model="actionValues[field.name]"
                   >
-                    <option v-if="!field.required" :value="undefined">
-                      Leave unchanged
+                    <option v-if="!field.required || field.requireTrue" :value="undefined">
+                      {{ field.requireTrue ? "Select…" : "Leave unchanged" }}
                     </option>
                     <option :value="true">Yes</option>
-                    <option :value="false">No</option></select
+                    <option v-if="!field.requireTrue" :value="false">No</option></select
                   ><select
                     v-else-if="field.type === 'enum'"
                     v-model="actionValues[field.name]"
@@ -910,6 +964,7 @@ defineExpose({ refresh, openControl, openAction });
                     v-model="actionValues[field.name]"
                     :field="field"
                     :request="request"
+                    :disabled="['relay-reroute', 'resolve-problem'].includes(action.id) && field.name === 'missionId'"
                   /><input
                     v-else
                     v-model="actionValues[field.name]"
@@ -1023,7 +1078,7 @@ defineExpose({ refresh, openControl, openAction });
           <div
             v-for="field in action.fields.filter(
               (field) =>
-                !['idempotencyKey', 'eventId', 'expectedUpdatedAt', 'expectedRevision'].includes(field.name) &&
+                !['idempotencyKey', 'eventId', 'expectedUpdatedAt', 'expectedRevision', 'expectedRelayPointId'].includes(field.name) &&
                 reviewedValues?.[field.name] !== undefined &&
                 reviewedValues?.[field.name] !== '',
             )"

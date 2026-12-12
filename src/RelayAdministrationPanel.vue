@@ -112,6 +112,7 @@ defineExpose({ openSite });
       <button :disabled="busy || stale || !!pending || !reason.trim()">{{ selected ? 'Review site update' : 'Review new site' }}</button>
     </form>
     <template v-if="selected">
+      <label v-if="!canManageSite">Reason for the next action<textarea v-model="reason" required maxlength="1000" :readonly="!!pending" :disabled="busy"></textarea></label>
       <h4>Recorded logical slots</h4><p v-if="!selected.slots.length">No logical slots. This site cannot be selected for a new relay checkout.</p>
       <ul><li v-for="slot in selected.slots" :key="slot.id">{{ slot.lockerCode }} · {{ slot.status }} <button :disabled="busy || stale || !!pending || !reason.trim() || slot.status === 'OCCUPIED'" @click="availability(slot)">{{ slot.status === 'MAINTENANCE' ? 'Review return to available' : 'Review maintenance' }}</button></li></ul>
       <form @submit.prevent="addSlot"><label>New logical slot code<input v-model="slotCode" maxlength="32" required :disabled="busy || !!pending"></label><button :disabled="busy || stale || !!pending || !reason.trim()">Review new logical slot</button></form>
