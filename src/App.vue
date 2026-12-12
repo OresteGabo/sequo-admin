@@ -26,7 +26,8 @@ import AdminIcon from "./AdminIcon.vue";
 import OperationsControlPanel from "./OperationsControlPanel.vue";
 import LocalFixtureGuide from "./LocalFixtureGuide.vue";
 import AdminProductMediaPanel from "./AdminProductMediaPanel.vue";
-import { adminTierLabel, canManagePersonnel } from "./adminPermissions";
+import OwnerAppleLinkDialog from "./OwnerAppleLinkDialog.vue";
+import { adminTierLabel, canManagePersonnel, isOwner } from "./adminPermissions";
 import PartnerOnboardingPanel from "./PartnerOnboardingPanel.vue";
 import type { PartnerOperation } from "./partnerOnboarding";
 import RelayAdministrationPanel from "./RelayAdministrationPanel.vue";
@@ -1363,10 +1364,13 @@ async function apiRequest<T>(
   }
   if (!response.ok) {
     const error = (await response.json().catch(() => null)) as {
+      code?: string;
       message?: string;
       reason?: string;
     } | null;
-    throw new Error(error?.message || error?.reason || "request_failed");
+    const requestError = new Error(error?.message || error?.reason || "request_failed");
+    if (typeof error?.code === "string") Object.assign(requestError, { code: error.code });
+    throw requestError;
   }
   const data =
     response.status === 204 ? (undefined as T) : ((await response.json()) as T);
@@ -2291,6 +2295,11 @@ function onWorkspaceLocation() {
             <AdminIcon name="logout" :size="18" />
           </button>
         </div>
+        <OwnerAppleLinkDialog
+          v-if="currentUser?.active && isOwner(currentUser.roles)"
+          :key="currentUser.id"
+          :request="() => apiRequest('/api/admin-auth/apple-link', true, 'POST')"
+        />
       </div>
     </aside>
     <section class="workspace">
