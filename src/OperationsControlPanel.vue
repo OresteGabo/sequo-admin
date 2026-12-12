@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
-import { canManageAccount, grantableRoles, hasAdminRole } from "./adminPermissions";
+import { canManageAccount, grantableRoles, hasAdminRole, isOwner } from "./adminPermissions";
 import AdminIcon from "./AdminIcon.vue";
 import AdminReferenceInput from "./AdminReferenceInput.vue";
 import { hasAdminReference, referenceText, referenceDisplayValue, referenceDisplayTree, referenceForId, referenceSearchQuery, humanRecordEntries } from "./adminReferences";
@@ -9,6 +9,8 @@ import MerchantStoreEditor from "./MerchantStoreEditor.vue";
 import {
   adminControlCatalog,
   adminControlsFor,
+  availableDeletionReviewStatuses,
+  availableMerchantCancellationDecisions,
   readAdminControl,
   runAdminControlAction,
   buildAdminControlRequest,
@@ -71,7 +73,7 @@ const action = computed(() =>
 const relatedControls = computed(() => {
   if (!selectedRecord.value) return [];
   const row = selectedRecord.value;
-  const links: Record<string, { id: string; key: string; label: string }[]> = {
+  const links: Record<string, { id: string; key: string; label: string; valuePath?: string }[]> = {
     users: [
       { id: "owner-accounts", key: "userId", label: "Edit personnel profile" },
       {
@@ -79,6 +81,12 @@ const relatedControls = computed(() => {
         key: "userId",
         label: "Account access and roles",
       },
+    ],
+    "account-deletion-requests": [
+      { id: "account-deletion-case", key: "deletionRequestId", label: "Open deletion case" },
+    ],
+    "account-deletion-case": [
+      { id: "user-access-management", key: "userId", label: "Open account access", valuePath: "userId" },
     ],
     merchants: [
       { id: "owner-merchants", key: "merchantId", label: "Edit / remove vendor" },
@@ -104,7 +112,7 @@ const relatedControls = computed(() => {
       {
         id: "relay-site-detail",
         key: "relayPointId",
-        label: "Assignment history",
+        label: "Manage operator assignment",
       },
       {
         id: "relay-logical-slots",
@@ -112,12 +120,25 @@ const relatedControls = computed(() => {
         label: "Storage slots",
       },
     ],
+    "owner-hubs": [
+      { id: "relay-site-detail", key: "relayPointId", label: "Manage operator assignment" },
+    ],
+    "relay-site-detail": [
+      { id: "owner-hubs", key: "relayPointId", label: "Remove / restore hub" },
+    ],
     "merchant-orders": [
       {
         id: "merchant-order-detail",
         key: "subOrderId",
         label: "Preparation detail",
       },
+    ],
+    "merchant-cancellation-operations": [
+      { id: "merchant-cancellation-case", key: "operationId", label: "Open cancellation case" },
+    ],
+    "merchant-cancellation-case": [
+      { id: "merchant-order-detail", key: "subOrderId", label: "Open merchant order", valuePath: "subOrderId" },
+      { id: "merchant-escalations", key: "subOrderId", label: "Open preparation escalations", valuePath: "subOrderId" },
     ],
     "relay-parcels": [
       { id: "relay-parcel-detail", key: "parcelId", label: "Parcel history" },
@@ -134,7 +155,7 @@ const relatedControls = computed(() => {
     )
     .map((link) => ({
       ...link,
-      values: { [link.key]: readAt(row, selected.value!.read!.rowId) },
+      values: { [link.key]: readAt(row, link.valuePath ?? selected.value!.read!.rowId) },
     }));
 });
 const visibleRecords = computed(() => {
@@ -215,8 +236,18 @@ function reset(
       values[field.name] = crypto.randomUUID();
   });
 }
-function fieldOptions(field: AdminControlField): readonly string[] {
-  return field.name === 'roleCode' ? (field.options || []).filter(role => grantableRoles(props.roles).includes(role)) : field.options || [];
+function fieldOptions(field: AdminControlField, currentAction?: AdminControlAction): readonly string[] {
+  if (currentAction?.id === 'review-deletion' && field.name === 'status') {
+    return availableDeletionReviewStatuses(selectedRecord.value?.status);
+  }
+  if (currentAction?.id === 'resolve-cancellation' && field.name === 'decision') {
+    return availableMerchantCancellationDecisions(selectedRecord.value);
+  }
+  if (field.name !== 'roleCode') return field.options ?? [];
+  const availableRoles = grantableRoles(props.roles);
+  const targetRoles = selectedRecord.value && readAt(selectedRecord.value, 'user.roles');
+  const canRevokeSupport = currentAction?.id === 'revoke-role' && isOwner(props.roles) && Array.isArray(targetRoles) && targetRoles.includes('SUPPORT_AGENT');
+  return (field.options ?? []).filter(role => availableRoles.includes(role) || (role === 'SUPPORT_AGENT' && canRevokeSupport));
 }
 const incidentHolders: Record<string, string> = {
   MERCHANT: 'Merchant at pickup', RIDER: 'Assigned rider', SEQUO: 'SEQUO', RELAY: 'Relay', UNKNOWN: 'Unconfirmed',
@@ -261,16 +292,36 @@ function canAct(item: AdminControlAction): boolean {
     return selectedRecord.value?.status === 'PROBLEM_REPORTED' && selectedIncident.value?.canResolveBeforePickup === true;
   }
   if (item.id === 'relay-reroute') return selectedIncident.value?.holder === 'RIDER' && hasIncidentRelayPath(selectedRecord.value);
+  if (item.id === 'review-deletion') return selectedRecord.value?.userId !== props.actorId && availableDeletionReviewStatuses(selectedRecord.value?.status).length > 0;
+  if (item.id === 'resolve-cancellation') return availableMerchantCancellationDecisions(selectedRecord.value).length > 0;
+  if (selected.value?.id === 'relay-site-detail') return Boolean(selectedRecord.value);
   if (item.path.startsWith('/api/admin/web/users/')) {
+    const status = selectedRecord.value && readAt(selectedRecord.value, 'user.status');
+    if (status === 'PENDING' || status === 'DELETED') return false;
+    if (['grant-role', 'revoke-role'].includes(item.id) && (status !== 'ACTIVE' || selectedRecord.value && readAt(selectedRecord.value, 'user.active') !== true)) return false;
     return canManageAccount(props.roles, props.actorId, selectedRecord.value?.user, item.path.endsWith('/access'));
   }
   return true;
+}
+const hiddenActionFields = ['idempotencyKey', 'eventId', 'expectedUpdatedAt', 'expectedRevision', 'expectedRelayPointId', 'expectedStatus'];
+function showActionField(field: AdminControlField) {
+  if (hiddenActionFields.includes(field.name)) return false;
+  if (['deletionRequestId', 'operationId'].includes(field.name) || (selected.value?.id === 'relay-site-detail' && field.name === 'relayPointId')) return false;
+  return field.name !== 'completionEvidence' || actionValues.status === 'COMPLETED';
 }
 function chooseRecord(row: Record<string, unknown>) {
   selectedRecord.value = row;
   if (pending.value) return;
   result.value = null;
   if (action.value) reset(actionValues, action.value.fields, row);
+}
+const caseQueues = ['account-deletion-requests', 'merchant-cancellation-operations'];
+function openRecord(row: Record<string, unknown>) {
+  chooseRecord(row);
+  if (!pending.value && caseQueues.includes(selected.value?.id ?? '')) {
+    const link = relatedControls.value[0];
+    if (link) void openControl(link.id, link.values);
+  }
 }
 function chooseAction(id: string) {
   if (pending.value) {
@@ -315,13 +366,13 @@ async function refresh() {
     const oldId =
       selectedRecord.value &&
       text(readAt(selectedRecord.value, service.read.rowId));
-    selectedRecord.value = oldId
-      ? (response.rows.find(
-          (row) => text(readAt(row, service.read!.rowId)) === oldId,
-        ) ?? null)
-      : service.read.shape === "record"
-        ? (response.rows[0] ?? null)
-        : null;
+    const sameRecord = response.rows.find(
+      (row) => text(readAt(row, service.read!.rowId)) === oldId,
+    );
+    selectedRecord.value = sameRecord ?? (service.read.shape === "record" ? response.rows[0] ?? null : null);
+    if (!sameRecord && !pending.value && action.value && service.read.shape === "record") {
+      reset(actionValues, action.value.fields, selectedRecord.value);
+    }
     lastReadAt.value = new Date().toLocaleTimeString([], {
       hour: "2-digit",
       minute: "2-digit",
@@ -356,6 +407,9 @@ function prepareAction() {
     return;
   try {
     const values = structuredClone({ ...readValues, ...actionValues });
+    if (action.value.id === 'resolve-cancellation' && !availableMerchantCancellationDecisions(selectedRecord.value).includes(String(values.decision))) {
+      throw new Error('Choose a decision offered by the current cancellation case.');
+    }
     buildAdminControlRequest(selected.value.id, action.value.id, values);
     reviewedValues.value = values;
     error.value = "";
@@ -722,6 +776,9 @@ defineExpose({ refresh, openControl, openAction });
         </form>
         <p v-if="error" class="error-text" role="alert">{{ error }}</p>
         <p v-if="notice" class="notice-text" role="status">{{ notice }}</p>
+        <p v-if="selected.id === 'account-deletion-case' && selectedRecord?.accessRevocationDeferred" class="notice-text" role="status">
+          Access remains active while protected responsibilities are reassigned. Check the linked account before approving this request.
+        </p>
         <div v-if="selected.read" class="resource-toolbar">
           <div>
             <strong>{{ visibleRecords.length }}</strong>
@@ -794,9 +851,9 @@ defineExpose({ refresh, openControl, openAction });
                   <button
                     type="button"
                     class="text-button"
-                    @click="chooseRecord(row)"
+                    @click="openRecord(row)"
                   >
-                    Manage<AdminIcon name="chevron_right" :size="15" />
+                    {{ caseQueues.includes(selected.id) ? 'Open case' : 'Manage' }}<AdminIcon name="chevron_right" :size="15" />
                   </button>
                 </td>
               </tr>
@@ -908,16 +965,11 @@ defineExpose({ refresh, openControl, openAction });
             >
               <div class="action-field-grid">
                 <label
-                  v-for="field in action.fields.filter(
-                    (field) =>
-                      !['idempotencyKey', 'eventId', 'expectedUpdatedAt', 'expectedRevision', 'expectedRelayPointId'].includes(
-                        field.name,
-                      ),
-                  )"
+                  v-for="field in action.fields.filter(showActionField)"
                   :key="field.name"
                   ><span
                     >{{ field.label
-                    }}<small v-if="field.required"> *</small></span
+                    }}<small v-if="field.required || field.name === 'completionEvidence'"> *</small></span
                   ><select
                     v-if="field.type === 'boolean'"
                     v-model="actionValues[field.name]"
@@ -935,7 +987,7 @@ defineExpose({ refresh, openControl, openAction });
                       {{ field.required ? "Select…" : "Leave unchanged" }}
                     </option>
                     <option
-                      v-for="option in fieldOptions(field)"
+                      v-for="option in fieldOptions(field, action)"
                       :key="option"
                       :value="option"
                     >
@@ -951,7 +1003,7 @@ defineExpose({ refresh, openControl, openAction });
                         $event.target as HTMLTextAreaElement
                       ).value
                     "
-                    :required="field.required"
+                    :required="field.required || field.name === 'completionEvidence'"
                     :maxlength="field.maxLength"
                     :placeholder="field.placeholder"
                     rows="3"
@@ -1075,10 +1127,14 @@ defineExpose({ refresh, openControl, openAction });
         <h2 id="control-confirm-title">{{ action.label }}?</h2>
         <p>{{ action.confirmation }}</p>
         <dl class="confirmation-values">
+          <div v-if="action.id === 'review-deletion'"><dt>Account</dt><dd>{{ referenceText(selectedRecord, 'userId') }}</dd></div>
+          <div v-if="action.id === 'resolve-cancellation'"><dt>Merchant order</dt><dd>{{ referenceText(selectedRecord, 'subOrderId') }}</dd></div>
           <div
             v-for="field in action.fields.filter(
               (field) =>
-                !['idempotencyKey', 'eventId', 'expectedUpdatedAt', 'expectedRevision', 'expectedRelayPointId'].includes(field.name) &&
+                !hiddenActionFields.includes(field.name) &&
+                !['deletionRequestId', 'operationId'].includes(field.name) &&
+                (field.name !== 'completionEvidence' || reviewedValues?.status === 'COMPLETED') &&
                 reviewedValues?.[field.name] !== undefined &&
                 reviewedValues?.[field.name] !== '',
             )"

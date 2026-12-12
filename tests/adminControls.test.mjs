@@ -4,6 +4,8 @@ import {
   adminControlCatalog,
   getAdminControl,
   buildAdminControlRequest,
+  availableDeletionReviewStatuses,
+  availableMerchantCancellationDecisions,
   readAdminControl,
   runAdminControlAction,
 } from '../src/adminControls.ts'
@@ -16,7 +18,11 @@ test('all navigation domains expose supported controls or an explicit capability
   for (const control of adminControlCatalog) {
     assert.ok(control.description)
     if (!control.supported) assert.ok(control.reason)
-    else assert.ok(control.read)
+    else if (!control.read) {
+      assert.equal(control.id, 'owner-create-personnel')
+      assert.deepEqual(control.allowedRoles, ['SUPER_ADMIN'])
+      assert.ok(control.actions.some(action => action.method === 'POST' && action.supported))
+    }
     for (const action of control.actions) {
       if (!action.supported) assert.ok(action.reason)
       else assert.ok(action.confirmation)
@@ -171,7 +177,7 @@ test('guarded workforce and relay changes preserve exact server revisions and re
       expectedUpdatedAt: revision, reason: 'Approved reassignment', idempotencyKey: 'relay-key-1',
     },
   })
-  assert.deepEqual(getAdminControl('couriers').actions[0].allowedRoles, ['ADMIN', 'SUPER_ADMIN'])
+  assert.deepEqual(getAdminControl('couriers').actions[0].allowedRoles, ['STAFF_MANAGER', 'SUPER_ADMIN'])
 })
 
 test('exact detail reads reject a different resource including nested admin projections', async () => {
@@ -182,14 +188,82 @@ test('exact detail reads reject a different resource including nested admin proj
 })
 
 
-test('access writes are SUPER_ADMIN guidance only and preserve exact revisions and server authority fields', () => {
+test('access writes are guarded for staff managers and Owners, and legacy support is revoke-only', () => {
   const revision = '2026-11-08T12:00:00.123456789Z'
   const control = getAdminControl('user-access-management')
-  assert.ok(control.actions.every(action => JSON.stringify(action.allowedRoles) === JSON.stringify(['SUPER_ADMIN'])))
-  assert.deepEqual(buildAdminControlRequest(control.id, 'grant-role', { userId: 'existing', roleCode: 'SUPPORT_AGENT', expectedUpdatedAt: revision, reason: 'Approved assignment', idempotencyKey: 'role-key-1', actorUserId: 'forged', authorizationVersion: 'forged' }), {
-    path: '/api/admin/web/users/existing/roles/SUPPORT_AGENT', method: 'PUT', body: { expectedUpdatedAt: revision, reason: 'Approved assignment', idempotencyKey: 'role-key-1' },
+  control.actions.forEach(action => assert.deepEqual(action.allowedRoles, ['STAFF_MANAGER', 'SUPER_ADMIN']))
+  const legacyRemoval = { userId: 'existing', roleCode: 'SUPPORT_AGENT', expectedUpdatedAt: revision, reason: 'Approved removal', idempotencyKey: 'role-key-1', actorUserId: 'forged', authorizationVersion: 'forged' }
+  assert.throws(() => buildAdminControlRequest(control.id, 'grant-role', legacyRemoval), /supported choice/)
+  assert.deepEqual(buildAdminControlRequest(control.id, 'revoke-role', legacyRemoval), {
+    path: '/api/admin/web/users/existing/roles/SUPPORT_AGENT', method: 'DELETE', body: { expectedUpdatedAt: revision, reason: 'Approved removal', idempotencyKey: 'role-key-1' },
   })
   assert.throws(() => buildAdminControlRequest(control.id, 'access', { userId: 'existing', active: true, status: 'DELETED', expectedUpdatedAt: revision, reason: 'Not allowed', idempotencyKey: 'access-key-1' }), /supported choice/)
+})
+
+test('deletion review keeps the current status, evidence, and audited readback', async () => {
+  assert.deepEqual(availableDeletionReviewStatuses('REQUESTED'), ['UNDER_REVIEW', 'APPROVED', 'REJECTED', 'CANCELLED'])
+  assert.deepEqual(availableDeletionReviewStatuses('COMPLETED'), [])
+  const control = getAdminControl('account-deletion-case')
+  assert.deepEqual(control.actions[0].allowedRoles, ['SUPER_ADMIN'])
+  const values = { deletionRequestId: 'request-a', expectedStatus: 'APPROVED', status: 'COMPLETED', reason: 'Processing reviewed', idempotencyKey: 'review-key' }
+  assert.throws(() => buildAdminControlRequest(control.id, 'review-deletion', values), /completion reference is required/)
+  assert.throws(() => buildAdminControlRequest(control.id, 'review-deletion', { ...values, expectedStatus: 'REQUESTED' }), /current deletion request status/)
+  const calls = []
+  const outcome = await runAdminControlAction(control.id, 'review-deletion', { ...values, completionEvidence: 'receipt-123' }, async (...args) => {
+    calls.push(args)
+    return { id: 'request-a', status: 'COMPLETED', reviewHistory: [{ status: 'COMPLETED', completionEvidence: 'receipt-123' }] }
+  })
+  assert.deepEqual(calls, [
+    ['/api/admin/web/account-deletion-requests/request-a/review', false, 'POST', {
+      status: 'COMPLETED', expectedStatus: 'APPROVED', reason: 'Processing reviewed', completionEvidence: 'receipt-123', idempotencyKey: 'review-key',
+    }],
+    ['/api/admin/web/account-deletion-requests/request-a'],
+  ])
+  assert.equal(outcome.readback.rows[0].status, 'COMPLETED')
+  const reject = buildAdminControlRequest(control.id, 'review-deletion', { ...values, status: 'REJECTED', expectedStatus: 'REQUESTED', completionEvidence: 'old draft' })
+  assert.equal(Object.hasOwn(reject.body, 'completionEvidence'), false)
+})
+
+test('merchant cancellation review accepts only decisions from the open case and reads it back', async () => {
+  const control = getAdminControl('merchant-cancellation-case')
+  assert.deepEqual(control.actions[0].allowedRoles, ['ADMIN', 'STAFF_MANAGER', 'SUPER_ADMIN'])
+  assert.deepEqual(availableMerchantCancellationDecisions({ reviewStatus: 'OPEN', availableReviewDecisions: ['CONTINUE_FULFILLMENT'] }), ['CONTINUE_FULFILLMENT'])
+  assert.deepEqual(availableMerchantCancellationDecisions({ reviewStatus: 'CANCEL_ORDER', availableReviewDecisions: ['CANCEL_ORDER'] }), [])
+  const calls = []
+  const result = await runAdminControlAction(control.id, 'resolve-cancellation', {
+    operationId: 'case-1', decision: 'CONTINUE_FULFILLMENT', reason: 'Merchant confirmed continuation', idempotencyKey: 'merchant-review-key',
+  }, async (...args) => {
+    calls.push(args)
+    return { id: 'case-1', reviewStatus: 'CONTINUE_FULFILLMENT' }
+  })
+  assert.deepEqual(calls, [
+    ['/api/merchant/sub-orders/cancellation-operations/case-1/resolution', false, 'POST', {
+      decision: 'CONTINUE_FULFILLMENT', reason: 'Merchant confirmed continuation', idempotencyKey: 'merchant-review-key',
+    }],
+    ['/api/merchant/sub-orders/cancellation-operations/case-1'],
+  ])
+  assert.equal(result.readback.rows[0].reviewStatus, 'CONTINUE_FULFILLMENT')
+  const stale = await runAdminControlAction(control.id, 'resolve-cancellation', {
+    operationId: 'case-1', decision: 'CONTINUE_FULFILLMENT', reason: 'Merchant confirmed continuation', idempotencyKey: 'merchant-review-key',
+  }, async () => ({ id: 'case-1', reviewStatus: 'OPEN' }))
+  assert.equal(stale.readback, null)
+  assert.match(stale.readbackError, /readback failed/)
+})
+
+test('an inactive hub can be assigned from exact site detail before the separate Owner restoration', () => {
+  const assign = buildAdminControlRequest('relay-site-detail', 'assign-operator', {
+    relayPointId: 'archived-hub', operatorUserId: 'replacement-user', expectedUpdatedAt: '2026-12-12T12:00:00.123456Z',
+    reason: 'Replacement approved', idempotencyKey: 'stage-replacement',
+  })
+  assert.equal(assign.path, '/api/admin/web/relay-sites/archived-hub/operator')
+  assert.equal(assign.body.operatorUserId, 'replacement-user')
+  assert.equal(Object.hasOwn(assign.body, 'status'), false)
+  const restore = buildAdminControlRequest('owner-hubs', 'restore', {
+    relayPointId: 'archived-hub', status: 'ACTIVE', expectedUpdatedAt: '2026-12-12T12:00:00.123457Z',
+    reason: 'Replacement assigned', idempotencyKey: 'restore-hub',
+  })
+  assert.equal(restore.path, '/api/admin/web/directory/hubs/archived-hub')
+  assert.equal(restore.body.status, 'ACTIVE')
 })
 
 test('merchant membership never sends a global role array or silently accepts a different merchant read', async () => {

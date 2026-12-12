@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { inspectForbiddenSession } from "./forbiddenSession";
 import { referenceText, clearAdminReferenceCache, referenceSearchQuery } from "./adminReferences";
+import { readAdminDirectory, type AdminDirectoryPage } from "./adminDirectory";
 import {
   computed,
   nextTick,
@@ -275,11 +276,16 @@ const usersError = ref("");
 const userSearch = ref("");
 const userRoleFilter = ref<"ALL" | RoleCode>("ALL");
 const adminUsers = ref<AdminUserRow[]>([]);
+const userPage = ref(0);
+const moreUsers = ref(false);
 const merchantsLoading = ref(false);
 const merchantsError = ref("");
 const merchantSearch = ref("");
 const selectedMerchantId = ref("");
 const adminMerchants = ref<AdminMerchantRow[]>([]);
+const merchantPage = ref(0);
+const moreMerchants = ref(false);
+const directoryRequests = { users: 0, merchants: 0 };
 const ordersLoading = ref(false);
 const ordersError = ref("");
 const orderSearch = ref("");
@@ -611,55 +617,12 @@ const roleOptions: Array<"ALL" | RoleCode> = [
   "STAFF_MANAGER",
   "SUPER_ADMIN",
 ];
-const displayedUsers = computed(() => {
-  const source = adminUsers.value;
-  const query = referenceSearchQuery(userSearch.value);
-  return source
-    .filter(
-      (user) =>
-        userRoleFilter.value === "ALL" ||
-        user.roles.includes(userRoleFilter.value),
-    )
-    .filter((user) => {
-      if (!query) return true;
-      return [
-        user.email,
-        user.phoneNumber,
-        user.displayName,
-        user.id,
-        referenceText(user),
-        user.provider,
-        user.status,
-        user.roles.join(" "),
-      ]
-        .filter(Boolean)
-        .some((value) => String(value).toLowerCase().includes(query));
-    });
-});
-const displayedMerchants = computed(() => {
-  const source = adminMerchants.value;
-  const query = referenceSearchQuery(merchantSearch.value);
-  return source.filter((merchant) => {
-    if (!query) return true;
-    return [
-      merchant.id,
-      referenceText(merchant),
-      referenceText(merchant, "ownerUserId"),
-      merchant.name,
-      merchant.status,
-      merchant.walletProvider,
-      merchant.ownerUserId,
-    ]
-      .filter(Boolean)
-      .some((value) => String(value).toLowerCase().includes(query));
-  });
-});
 const selectedMerchant = computed(
   () =>
-    displayedMerchants.value.find(
+    adminMerchants.value.find(
       (merchant) => merchant.id === selectedMerchantId.value,
     ) ??
-    displayedMerchants.value[0] ??
+    adminMerchants.value[0] ??
     null,
 );
 const displayedOrders = computed(() => {
@@ -1227,37 +1190,76 @@ function loadOrders() {
   );
 }
 
-function loadMerchants() {
-  return loadRead(
-    merchantsLoading,
-    merchantsError,
-    () => apiRequest<AdminMerchantRow[]>("/api/admin/web/merchants"),
-    (rows) => {
-      if (!Array.isArray(rows)) throw new Error("invalid_merchants_response");
-      adminMerchants.value = rows;
-    },
-    () => {
-      adminMerchants.value = [];
-    },
-    "Could not load merchants. Refresh to try again.",
-  );
+async function loadDirectory<T>(
+  directory: keyof typeof directoryRequests,
+  filters: { query: string; page: number; role?: string },
+  loading: Ref<boolean>,
+  error: Ref<string>,
+  apply: (data: AdminDirectoryPage<T>) => void,
+) {
+  if (!isAuthenticated.value) return;
+  const version = sessionVersion;
+  const request = ++directoryRequests[directory];
+  const isCurrent = () => version === sessionVersion && request === directoryRequests[directory];
+  loading.value = true;
+  error.value = "";
+  try {
+    const data = await readAdminDirectory<T>(directory, filters, (path) => apiRequest(path));
+    if (isCurrent()) {
+      apply(data);
+      lastUpdatedAt.value = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    }
+  } catch {
+    if (isCurrent()) {
+      apply({ items: [], page: filters.page, limit: 50, hasNext: false });
+      error.value = `Could not load ${directory}. Refresh to try again.`;
+    }
+  } finally {
+    if (isCurrent()) loading.value = false;
+  }
 }
 
-function loadUsers() {
-  return loadRead(
-    usersLoading,
-    usersError,
-    () => apiRequest<AdminUserRow[]>("/api/admin/web/users"),
-    (rows) => {
-      if (!Array.isArray(rows)) throw new Error("invalid_users_response");
-      adminUsers.value = rows;
-    },
-    () => {
-      adminUsers.value = [];
-    },
-    "Could not load users. Refresh to try again.",
-  );
+function loadMerchants(page = merchantPage.value) {
+  return loadDirectory<AdminMerchantRow>("merchants", { query: merchantSearch.value, page },
+    merchantsLoading, merchantsError, (data) => {
+      adminMerchants.value = data.items;
+      merchantPage.value = data.page;
+      moreMerchants.value = data.hasNext;
+    });
 }
+
+function loadUsers(page = userPage.value) {
+  return loadDirectory<AdminUserRow>("users", { query: userSearch.value, page, role: userRoleFilter.value },
+    usersLoading, usersError, (data) => {
+      adminUsers.value = data.items;
+      userPage.value = data.page;
+      moreUsers.value = data.hasNext;
+    });
+}
+
+watch([userSearch, userRoleFilter], (_, __, onCleanup) => {
+  userPage.value = 0;
+  directoryRequests.users++;
+  adminUsers.value = [];
+  moreUsers.value = false;
+  usersError.value = "";
+  usersLoading.value = activeSection.value === "users" && isAuthenticated.value;
+  if (!usersLoading.value) return;
+  const timer = window.setTimeout(() => void loadUsers(0), 250);
+  onCleanup(() => window.clearTimeout(timer));
+});
+
+watch(merchantSearch, (_, __, onCleanup) => {
+  merchantPage.value = 0;
+  directoryRequests.merchants++;
+  adminMerchants.value = [];
+  moreMerchants.value = false;
+  merchantsError.value = "";
+  merchantsLoading.value = activeSection.value === "merchants" && isAuthenticated.value;
+  if (!merchantsLoading.value) return;
+  const timer = window.setTimeout(() => void loadMerchants(0), 250);
+  onCleanup(() => window.clearTimeout(timer));
+});
 
 function loadDashboard() {
   void loadOrders();
@@ -1492,6 +1494,13 @@ function clearSession() {
   dashboardSnapshot.value = null;
   adminUsers.value = [];
   adminMerchants.value = [];
+  userPage.value = 0;
+  merchantPage.value = 0;
+  moreUsers.value = false;
+  moreMerchants.value = false;
+  userSearch.value = "";
+  userRoleFilter.value = "ALL";
+  merchantSearch.value = "";
   adminOrders.value = [];
   selectedMerchantId.value = "";
   selectedOrderId.value = "";
@@ -1709,9 +1718,9 @@ const activityChartLabel = computed(() =>
 );
 const exportRows = computed<Record<string, unknown>[]>(() =>
   activeSection.value === "users"
-    ? displayedUsers.value
+    ? (usersLoading.value || usersError.value ? [] : adminUsers.value)
     : activeSection.value === "merchants"
-      ? displayedMerchants.value
+      ? (merchantsLoading.value || merchantsError.value ? [] : adminMerchants.value)
       : ["orders", "dashboard"].includes(activeSection.value)
         ? displayedOrders.value
         : [],
@@ -2607,7 +2616,7 @@ function onWorkspaceLocation() {
                 class="secondary"
                 type="button"
                 :disabled="usersLoading"
-                @click="loadUsers"
+                @click="loadUsers()"
               >
                 <AdminIcon name="refresh" :size="16" />
                 {{ usersLoading ? "Refreshing..." : "Refresh" }}
@@ -2615,14 +2624,16 @@ function onWorkspaceLocation() {
             </div>
             <p v-if="usersError" class="error-text">{{ usersError }}</p>
             <p v-else-if="usersLoading" role="status">Loading users…</p>
-            <p v-else-if="!displayedUsers.length" role="status">
-              No users to display.
+            <p v-else-if="!adminUsers.length" role="status">
+              No users match this search.
             </p>
             <div class="filters">
               <input
                 v-model="userSearch"
                 type="search"
-                placeholder="Search users, email, provider, role"
+                maxlength="200"
+                aria-label="Search all users"
+                placeholder="Search by name, email, phone or reference"
               />
               <select
                 v-model="userRoleFilter"
@@ -2634,7 +2645,7 @@ function onWorkspaceLocation() {
               </select>
             </div>
             <div
-              v-if="!usersLoading && !usersError && displayedUsers.length"
+              v-if="!usersLoading && !usersError && adminUsers.length"
               class="table"
               role="table"
               aria-label="Users and roles"
@@ -2646,7 +2657,7 @@ function onWorkspaceLocation() {
                 <span role="columnheader">State</span>
               </div>
               <div
-                v-for="user in displayedUsers"
+                v-for="user in adminUsers"
                 :key="user.id"
                 class="table-row users-row"
                 role="row"
@@ -2658,7 +2669,7 @@ function onWorkspaceLocation() {
                     user.phoneNumber ||
                     user.id
                   }}</strong>
-                  <small>{{ user.email || user.phoneNumber || referenceText(user) }}</small>
+                  <small>{{ [user.email, user.phoneNumber, referenceText(user)].filter(Boolean).join(" · ") }}</small>
                 </span>
                 <span role="cell"
                   ><span class="status-pill">{{
@@ -2667,7 +2678,7 @@ function onWorkspaceLocation() {
                 >
                 <span role="cell">{{ humanizeRoles(user.roles) }}</span>
                 <span role="cell"
-                  >{{ user.active ? humanize(user.status) : "Inactive"
+                  >{{ !user.active && user.status === "ACTIVE" ? "Inactive" : humanize(user.status)
                   }}<button
                     class="text-button"
                     type="button"
@@ -2684,6 +2695,11 @@ function onWorkspaceLocation() {
                 ></span>
               </div>
             </div>
+            <nav v-if="userPage || moreUsers" class="filters directory-pages" aria-label="User pages">
+              <button type="button" class="secondary" :disabled="usersLoading || userPage === 0" @click="loadUsers(userPage - 1)">Previous</button>
+              <span aria-live="polite">Page {{ userPage + 1 }}</span>
+              <button type="button" class="secondary" :disabled="usersLoading || !moreUsers" @click="loadUsers(userPage + 1)">Next</button>
+            </nav>
           </article>
 
           <article v-else-if="active.id === 'merchants'" class="panel">
@@ -2696,7 +2712,7 @@ function onWorkspaceLocation() {
                 class="secondary"
                 type="button"
                 :disabled="merchantsLoading"
-                @click="loadMerchants"
+                @click="loadMerchants()"
               >
                 <AdminIcon name="refresh" :size="16" />
                 {{ merchantsLoading ? "Refreshing..." : "Refresh" }}
@@ -2704,19 +2720,26 @@ function onWorkspaceLocation() {
             </div>
             <p v-if="merchantsError" class="error-text">{{ merchantsError }}</p>
             <p v-else-if="merchantsLoading" role="status">Loading merchants…</p>
-            <p v-else-if="!displayedMerchants.length" role="status">
-              No merchants to display.
+            <p v-else-if="!adminMerchants.length" role="status">
+              No merchants match this search.
             </p>
             <input
               v-model="merchantSearch"
               type="search"
-              placeholder="Search merchant, owner, status, wallet"
+              maxlength="200"
+              aria-label="Search all merchants"
+              placeholder="Search by merchant, owner or reference"
             />
+            <nav v-if="merchantPage || moreMerchants" class="filters directory-pages" aria-label="Merchant pages">
+              <button type="button" class="secondary" :disabled="merchantsLoading || merchantPage === 0" @click="loadMerchants(merchantPage - 1)">Previous</button>
+              <span aria-live="polite">Page {{ merchantPage + 1 }}</span>
+              <button type="button" class="secondary" :disabled="merchantsLoading || !moreMerchants" @click="loadMerchants(merchantPage + 1)">Next</button>
+            </nav>
             <div
               v-if="
                 !merchantsLoading &&
                 !merchantsError &&
-                displayedMerchants.length
+                adminMerchants.length
               "
               class="split-panel"
             >
@@ -2727,7 +2750,7 @@ function onWorkspaceLocation() {
                   <span role="columnheader">Status</span>
                 </div>
                 <button
-                  v-for="merchant in displayedMerchants"
+                  v-for="merchant in adminMerchants"
                   :key="merchant.id"
                   class="table-row merchant-row selectable-row"
                   type="button"

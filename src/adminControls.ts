@@ -52,6 +52,46 @@ const returnId = idField('returnId', 'Return ID')
 const cooperativeId = idField('cooperativeId', 'Cooperative ID')
 const subOrderId = idField('subOrderId', 'Merchant order ID')
 const keyField: AdminControlField = { ...bodyText('idempotencyKey', 'Stable retry key'), maxLength: 128, description: 'Keep the same key and identical fields if the response is lost.' }
+const directoryPage: AdminControlField = { ...numeric('page', 'Page (starts at 0)', 'query', 0), defaultValue: 0 }
+const directoryQuery: AdminControlField = { name: 'q', label: 'Search directory', type: 'string', location: 'query', maxLength: 200 }
+const accountRoles = ['CUSTOMER', 'MERCHANT_OWNER', 'MERCHANT_STAFF', 'COURIER', 'RELAY_PARTNER', 'ADMIN', 'STAFF_MANAGER', 'SUPER_ADMIN']
+const deletionReviewTransitions: Readonly<Record<string, readonly string[]>> = {
+  REQUESTED: ['UNDER_REVIEW', 'APPROVED', 'REJECTED', 'CANCELLED'],
+  UNDER_REVIEW: ['APPROVED', 'REJECTED', 'CANCELLED'],
+  APPROVED: ['COMPLETED', 'CANCELLED'],
+}
+const deletionReviewStatuses = [...new Set(Object.values(deletionReviewTransitions).flat())]
+const cancellationDecisions = ['CONTINUE_FULFILLMENT', 'CANCEL_ORDER']
+export const availableDeletionReviewStatuses = (status: unknown): readonly string[] =>
+  typeof status === 'string' && Object.hasOwn(deletionReviewTransitions, status) ? deletionReviewTransitions[status]! : []
+export function availableMerchantCancellationDecisions(record: Record<string, unknown> | null): readonly string[] {
+  const decisions = record?.availableReviewDecisions
+  return record?.reviewStatus === 'OPEN' && Array.isArray(decisions)
+    ? cancellationDecisions.filter(decision => decisions.includes(decision)) : []
+}
+const cancellationOperationId = idField('operationId', 'Cancellation case ID')
+const deletionRequestId = idField('deletionRequestId', 'Deletion request ID')
+const directoryControl = (kind: 'users' | 'merchants', label: string, columns: readonly AdminControlColumn[]): AdminControlDescriptor => ({
+  id: kind, group: kind, label, supported: true, description: 'Search the complete directory and move through results by page.',
+  read: { path: `/api/admin/web/${kind}/search`, shape: 'list', rowId: 'id', columns, resultPath: 'items',
+    fields: [directoryQuery, directoryPage, pageLimit, ...(kind === 'users' ? [{ ...choice('role', 'Account role', [...accountRoles, 'SUPPORT_AGENT'], 'query'), required: false }] : [])] },
+  actions: [],
+})
+
+function relayOperatorActions(sitePath = ''): AdminControlAction[] {
+  const siteField = idField('relayPointId', 'Relay site ID', 'path', `${sitePath}id`)
+  const revision = { ...bodyText('expectedUpdatedAt', 'Current server revision'), valueFrom: `${sitePath}updatedAt`, maxLength: 64 }
+  return [
+    { id: 'assign-operator', label: 'Assign or replace relay operator', supported: true, allowedRoles: ['STAFF_MANAGER', 'SUPER_ADMIN'], method: 'PUT',
+      path: '/api/admin/web/relay-sites/{relayPointId}/operator',
+      fields: [siteField, idField('operatorUserId', 'Existing operator user ID', 'body', `${sitePath}operatorUserId`), revision, { ...bodyText('reason', 'Assignment reason'), maxLength: 1000 }, keyField],
+      confirmation: 'Assign this authorized operator to the selected relay site? For an inactive hub, this prepares the assignment for an Owner to restore the site.',
+      readback: { controlId: 'relay-site-detail' } },
+    { id: 'remove-operator', label: 'Remove relay operator assignment', supported: true, allowedRoles: ['STAFF_MANAGER', 'SUPER_ADMIN'], method: 'DELETE',
+      path: '/api/admin/web/relay-sites/{relayPointId}/operator', fields: [siteField, revision, { ...bodyText('reason', 'Removal reason'), maxLength: 1000 }, keyField],
+      confirmation: 'Remove the operator assignment from this relay site? Existing parcel and actor history is retained.', readback: { controlId: 'relay-site-detail' } },
+  ]
+}
 const custodyFields = [parcelId, { ...bodyText('eventId', 'Unique event ID'), maxLength: 128 }, keyField, bodyText('metadata', 'Operator note')]
 const productFields: readonly AdminControlField[] = [
   { name: 'merchantId', label: 'Merchant reference', location: 'body', type: 'string', maxLength: 128 },
@@ -88,7 +128,7 @@ const ownerProfile = (kind: 'accounts' | 'merchants' | 'couriers' | 'hubs', grou
   }
   return { id: `owner-${kind}`, group, label: `${label} profile and removal`, supported: true, allowedRoles: ['SUPER_ADMIN'],
     description: kind === 'accounts' ? 'Edit a personnel display name here. Use Account access and roles to suspend or restore access, remove roles, or appoint administrators. Email and phone changes require identity verification.'
-      : `Edit and remove ${label.toLowerCase()} profiles from service while keeping their orders, earnings and actor history. Resolve active work before removal. ${kind === 'hubs' ? 'Use hub setup above to change the name, address and storage slots.' : kind === 'couriers' ? 'Use Riders and workforce for contract classification; edit the linked account in Users to change the name.' : 'Use Store location and opening hours for shop address and schedules.'}`,
+      : `Edit and remove ${label.toLowerCase()} profiles from service while keeping their orders, earnings and actor history. Resolve active work before removal. ${kind === 'hubs' ? 'Assign an eligible operator before you restore an inactive hub. Use hub setup for its location and storage slots.' : kind === 'couriers' ? 'Use Riders and workforce for contract classification; edit the linked account in Users to change the name.' : 'Use Store settings for availability and opening hours.'}`,
     read: { path, fields: [reference], shape: 'record', rowId: 'record.id', columns: kind === 'accounts' ? cols('record.id', 'record.name', 'record.email', 'record.phoneNumber', 'record.status', 'record.roles', 'record.updatedAt', 'history') : kind === 'couriers' ? cols('record.id', 'record.vehicleType', 'record.status', 'record.updatedAt', 'history') : cols('record.id', 'record.name', 'record.status', 'record.updatedAt', 'history') }, actions }
 }
 
@@ -120,16 +160,13 @@ export const adminControlCatalog: readonly AdminControlDescriptor[] = [
   {
     id: 'relay-site-management', group: 'relay', label: 'Relay sites and assigned operators', supported: true, description: 'Existing relay sites and current operator assignments. Reassign only an authorized existing operator; an assignment does not grant a role or create an account.',
     read: { path: '/api/admin/web/relay-sites', shape: 'list', rowId: 'id', columns: cols('name', 'status', 'operatorDisplayName', 'city', 'neighborhood', 'updatedAt') },
-    actions: [
-      { id: 'assign-operator', label: 'Assign relay operator', supported: true, allowedRoles: ['STAFF_MANAGER', 'SUPER_ADMIN'], method: 'PUT', path: '/api/admin/web/relay-sites/{relayPointId}/operator', fields: [idField('relayPointId', 'Relay site ID'), idField('operatorUserId', 'Existing operator user ID', 'body', 'operatorUserId'), { ...bodyText('expectedUpdatedAt', 'Current server revision'), valueFrom: 'updatedAt', maxLength: 64, description: 'Exact updatedAt value from the selected server record; preserve its precision.' }, { ...bodyText('reason', 'Assignment reason'), maxLength: 1000 }, keyField], confirmation: 'Assign this authorized operator to the existing relay site? This changes site access; confirm the account and current assignment.', readback: { controlId: 'relay-site-detail' } },
-      { id: 'remove-operator', label: 'Remove relay operator assignment', supported: true, allowedRoles: ['STAFF_MANAGER', 'SUPER_ADMIN'], method: 'DELETE', path: '/api/admin/web/relay-sites/{relayPointId}/operator', fields: [idField('relayPointId', 'Relay site ID'), { ...bodyText('expectedUpdatedAt', 'Current server revision'), valueFrom: 'updatedAt', maxLength: 64 }, { ...bodyText('reason', 'Removal reason'), maxLength: 1000 }, keyField], confirmation: 'Remove the operator assignment from this relay site? Existing parcel and actor history is retained.', readback: { controlId: 'relay-site-detail' } },
-    ],
+    actions: relayOperatorActions(),
   },
   ownerProfile('hubs', 'relay', 'Hub', 'relayPointId'),
   { id: 'relay-logical-slots', group: 'relay', label: 'Logical storage slots', supported: true, description: 'Recorded storage slot availability and reason at an existing site. This read does not control locks or physical hardware.', read: { path: '/api/admin/web/relay-sites/{relayPointId}/slots', fields: [idField('relayPointId', 'Relay site ID')], shape: 'list', rowId: 'id', columns: cols('lockerCode', 'status', 'availabilityReason', 'expectedAvailableAt', 'updatedAt') }, actions: [] },
-  { id: 'relay-site-detail', group: 'relay', label: 'Relay assignment history', supported: true, description: 'Persisted relay site assignment and actor/reason/retry history.', read: { path: '/api/admin/web/relay-sites/{relayPointId}', fields: [idField('relayPointId', 'Relay site ID')], shape: 'record', rowId: 'site.id', columns: cols('site.name', 'site.status', 'site.operatorDisplayName', 'history') }, actions: [] },
+  { id: 'relay-site-detail', group: 'relay', label: 'Relay assignment and history', supported: true, description: 'Assign or remove an operator on the selected relay site and review the recorded history.', read: { path: '/api/admin/web/relay-sites/{relayPointId}', fields: [idField('relayPointId', 'Relay site ID')], shape: 'record', rowId: 'site.id', columns: cols('site.name', 'site.status', 'site.operatorDisplayName', 'history') }, actions: relayOperatorActions('site.') },
 
-  adminRead('users', 'users', 'Accounts', '/api/admin/web/users', cols('displayName', 'email', 'phoneNumber', 'status', 'active', 'roles', 'createdAt')),
+  directoryControl('users', 'Accounts', cols('id', 'displayName', 'email', 'phoneNumber', 'status', 'active', 'roles', 'createdAt')),
   { id: 'owner-create-personnel', group: 'users', label: 'Add personnel account', supported: true, allowedRoles: ['SUPER_ADMIN'],
     description: 'Create a new account with an approved email or phone number and role. Administrators need an email for website sign-in. The person must complete normal sign-in with their own contact details. For a complete partner registration, use Add a vendor, Add a rider or Add a hub on its own page; those flows handle the account and profile together. Existing accounts must be managed through Account access and roles.',
     actions: [{ id: 'create', label: 'Add approved personnel', supported: true, allowedRoles: ['SUPER_ADMIN'], method: 'POST', path: '/api/admin/web/directory/accounts',
@@ -151,7 +188,7 @@ export const adminControlCatalog: readonly AdminControlDescriptor[] = [
         confirmation: active ? 'Restore this person’s account access? They must sign in again. Existing assignments and role restrictions still apply.' : 'Suspend this person’s access and invalidate their current sessions? Their account and operational history are retained. Assigned hubs and sole vendor ownership must be reassigned first.',
         readback: { controlId: 'user-access-management' } })),
       { id: 'access', label: 'Change account access', supported: true, allowedRoles: ['STAFF_MANAGER', 'SUPER_ADMIN'], method: 'PUT', path: '/api/admin/web/users/{userId}/access', fields: [idField('userId', 'User ID', 'path', 'user.id'), { name: 'active', label: 'Account active', type: 'boolean', location: 'body', required: true, valueFrom: 'user.active' }, { ...choice('status', 'Account status', ['ACTIVE', 'LOCKED', 'SUSPENDED']), valueFrom: 'user.status' }, { ...bodyText('expectedUpdatedAt', 'Current server revision'), valueFrom: 'user.updatedAt', maxLength: 64 }, { ...bodyText('reason', 'Access change reason'), maxLength: 1000 }, keyField], confirmation: 'Change this existing account’s access and revoke its prior sessions? Assigned relay operators must be unbound first; a sole merchant owner needs an authorized replacement.', readback: { controlId: 'user-access-management' } },
-      ...[['grant-role', 'Grant account role', 'PUT'], ['revoke-role', 'Revoke account role', 'DELETE']].map(([action, label, method]): AdminControlAction => ({ id: action!, label: label!, supported: true, allowedRoles: ['STAFF_MANAGER', 'SUPER_ADMIN'], method: method as 'PUT' | 'DELETE', path: '/api/admin/web/users/{userId}/roles/{roleCode}', fields: [idField('userId', 'User ID', 'path', 'user.id'), choice('roleCode', 'Account role', ['CUSTOMER', 'MERCHANT_OWNER', 'MERCHANT_STAFF', 'COURIER', 'RELAY_PARTNER', 'ADMIN', 'STAFF_MANAGER', 'SUPER_ADMIN'], 'path'), { ...bodyText('expectedUpdatedAt', 'Current server revision'), valueFrom: 'user.updatedAt', maxLength: 64 }, { ...bodyText('reason', 'Role change reason'), maxLength: 1000 }, keyField], confirmation: `${label} for this existing account? Existing merchant memberships and relay assignments must be reviewed separately; prior sessions are invalidated.`, readback: { controlId: 'user-access-management' } })),
+      ...[['grant-role', 'Grant account role', 'PUT'], ['revoke-role', 'Revoke account role', 'DELETE']].map(([action, label, method]): AdminControlAction => ({ id: action!, label: label!, supported: true, allowedRoles: ['STAFF_MANAGER', 'SUPER_ADMIN'], method: method as 'PUT' | 'DELETE', path: '/api/admin/web/users/{userId}/roles/{roleCode}', fields: [idField('userId', 'User ID', 'path', 'user.id'), choice('roleCode', 'Account role', action === 'revoke-role' ? [...accountRoles, 'SUPPORT_AGENT'] : accountRoles, 'path'), { ...bodyText('expectedUpdatedAt', 'Current server revision'), valueFrom: 'user.updatedAt', maxLength: 64 }, { ...bodyText('reason', 'Role change reason'), maxLength: 1000 }, keyField], confirmation: `${label} for this existing account? Existing merchant memberships and relay assignments must be reviewed separately; prior sessions are invalidated.`, readback: { controlId: 'user-access-management' } })),
     ],
   },
   {
@@ -160,7 +197,7 @@ export const adminControlCatalog: readonly AdminControlDescriptor[] = [
     read: { path: '/api/admin/web/merchant-memberships', fields: [merchantQuery], shape: 'record', rowId: 'merchantId', columns: cols('merchantId', 'updatedAt', 'memberships', 'history') },
     actions: [{ id: 'set-membership', label: 'Set merchant membership', supported: true, allowedRoles: ['STAFF_MANAGER', 'SUPER_ADMIN'], method: 'PUT', path: '/api/admin/web/merchant-memberships/{merchantId}/{userId}/{roleCode}', fields: [idField('merchantId', 'Merchant ID', 'path', 'merchantId'), idField('userId', 'Existing user ID'), choice('roleCode', 'Membership role', ['MERCHANT_OWNER', 'MERCHANT_STAFF'], 'path'), { name: 'active', label: 'Membership active', type: 'boolean', location: 'body', required: true, defaultValue: true }, { ...bodyText('expectedUpdatedAt', 'Current merchant access revision'), valueFrom: 'updatedAt', maxLength: 64 }, { ...bodyText('reason', 'Membership change reason'), maxLength: 1000 }, keyField], confirmation: 'Apply this explicit merchant membership and invalidate this account’s previous sessions? This does not grant a global role or transfer legal ownership.', readback: { controlId: 'merchant-memberships' } }],
   },
-  adminRead('merchants', 'merchants', 'Merchants', '/api/admin/web/merchants', cols('name', 'status', 'commissionRateBps', 'createdAt')),
+  directoryControl('merchants', 'Merchants', cols('id', 'name', 'status', 'commissionRateBps', 'createdAt')),
   ownerProfile('merchants', 'merchants', 'Vendor', 'merchantId'),
   merchantStoreControl,
   {
@@ -191,14 +228,25 @@ export const adminControlCatalog: readonly AdminControlDescriptor[] = [
   },
   {
     id: 'merchant-cancellation-operations', group: 'orders', label: 'Merchant cancellations and reviews', supported: true,
-    description: 'Find merchant cancellation and review cases. Use the merchant order part ID to open its preparation escalations and review the case details.',
+    description: 'Find merchant cancellation cases and open a case to review the request and its current status.',
     allowedRoles: ['ADMIN', 'STAFF_MANAGER', 'SUPER_ADMIN', 'SUPPORT_AGENT'],
     read: {
       path: '/api/merchant/sub-orders/cancellation-operations',
       fields: [{ ...numeric('page', 'Page (starts at 0)', 'query', 0, 1000), defaultValue: 0 }, { ...numeric('limit', 'Results per page', 'query', 1, 100), defaultValue: 50 }],
-      shape: 'list', rowId: 'id', columns: cols('outcome', 'subOrderId', 'orderId', 'merchantId', 'createdAt'),
+      shape: 'list', rowId: 'id', columns: cols('outcome', 'reviewStatus', 'subOrderId', 'orderId', 'merchantId', 'createdAt'),
     },
     actions: [],
+  },
+  {
+    id: 'merchant-cancellation-case', group: 'orders', label: 'Merchant cancellation case', supported: true,
+    description: 'Review the merchant’s reason and current order details. The server verifies which decisions are available. Any refund must be confirmed separately.',
+    read: { path: '/api/merchant/sub-orders/cancellation-operations/{operationId}', fields: [cancellationOperationId], shape: 'record', rowId: 'id',
+      columns: cols('subOrderId', 'orderId', 'merchantId', 'requestedReason', 'reviewStatus', 'reviewResolution') },
+    actions: [{ id: 'resolve-cancellation', label: 'Resolve cancellation review', supported: true, allowedRoles: ['ADMIN', 'STAFF_MANAGER', 'SUPER_ADMIN'],
+      method: 'POST', path: '/api/merchant/sub-orders/cancellation-operations/{operationId}/resolution',
+      fields: [cancellationOperationId, choice('decision', 'Decision', cancellationDecisions), { ...bodyText('reason', 'Reason for this decision'), maxLength: 1000 }, keyField],
+      confirmation: 'Record this decision? Continue fulfillment releases this cancellation hold. Cancel order updates the order without issuing a provider refund.',
+      readback: { controlId: 'merchant-cancellation-case' } }],
   },
   {
     id: 'merchant-escalations', group: 'orders', label: 'Preparation escalations', supported: true, description: 'Recorded operator escalations for a merchant order; publishing overdue warnings does not change the paid-order prerequisites.',
@@ -217,7 +265,7 @@ export const adminControlCatalog: readonly AdminControlDescriptor[] = [
       ...[['cancel', 'Cancel mission'], ['force-problem', 'Report operational problem']].map(([id, label]): AdminControlAction => ({ id: id!, label: label!, supported: true, method: 'POST', path: `/api/delivery/missions/{missionId}/${id}`, fields: [missionId, bodyText('reason', 'Reason')], confirmation: `${label}? The recorded server state will be changed.`, readback: { controlId: 'delivery-mission-detail' } })),
       {
         id: 'relay-reroute', label: 'Reroute to an approved relay', supported: true,
-        allowedRoles: ['ADMIN', 'STAFF_MANAGER', 'SUPER_ADMIN', 'SUPPORT_AGENT'],
+        allowedRoles: ['ADMIN', 'STAFF_MANAGER', 'SUPER_ADMIN'],
         method: 'POST', path: '/api/delivery/missions/{missionId}/relay-reroute',
         description: 'Choose an available relay after the customer approves the change. The rider keeps the parcel until the new relay confirms receipt.',
         reason: 'Select a reported delivery problem with the parcel still in rider custody.',
@@ -316,7 +364,25 @@ export const adminControlCatalog: readonly AdminControlDescriptor[] = [
     ],
   },
   adminRead('notification-outbox', 'notifications', 'Notification processing queue', '/api/admin/web/notification-outbox', cols('eventType', 'aggregateType', 'aggregateId', 'status', 'attemptCount', 'nextAttemptAt', 'updatedAt'), undefined, 'Recorded notification queue processing only. PROCESSED does not prove provider delivery; no resend operation or raw payload is exposed.'),
-  adminRead('account-deletion-requests', 'users', 'Account deletion requests', '/api/admin/web/account-deletion-requests', cols('userId', 'status', 'requestedAt', 'reviewedAt'), undefined, 'Recorded account deletion requests, with confirmation/reason redacted. A queue status is not legal erasure; no purge or review action is invented.'),
+  {
+    id: 'account-deletion-requests', group: 'users', label: 'Account deletion requests', supported: true,
+    description: 'Open a request to check its status and recorded decisions. Owners can record a decision and verified completion evidence.',
+    read: { path: '/api/admin/web/account-deletion-requests', shape: 'list', rowId: 'id',
+      fields: [{ ...choice('status', 'Request status', ['REQUESTED', ...deletionReviewStatuses], 'query'), required: false }, { ...directoryPage, max: 100000 }, pageLimit],
+      columns: cols('userId', 'status', 'accessRevocationDeferred', 'requestedAt', 'reviewedAt') }, actions: [],
+  },
+  {
+    id: 'account-deletion-case', group: 'users', label: 'Account deletion case', supported: true,
+    description: 'Owners can record a review decision. Completion requires verified processing evidence. A rejected or cancelled request can be followed by a separate account-access restoration when appropriate.',
+    read: { path: '/api/admin/web/account-deletion-requests/{deletionRequestId}', fields: [deletionRequestId], shape: 'record', rowId: 'id',
+      columns: cols('userId', 'status', 'accessRevocationDeferred', 'requestedAt', 'reviewedAt', 'reviewHistory') },
+    actions: [{ id: 'review-deletion', label: 'Record deletion decision', supported: true, allowedRoles: ['SUPER_ADMIN'],
+      method: 'POST', path: '/api/admin/web/account-deletion-requests/{deletionRequestId}/review',
+      fields: [deletionRequestId, choice('status', 'Decision', deletionReviewStatuses), { ...bodyText('expectedStatus', 'Current request status'), valueFrom: 'status' },
+        { ...bodyText('reason', 'Reason for this decision'), maxLength: 1000 }, { ...bodyText('completionEvidence', 'Verified completion reference', false), maxLength: 255 }, keyField],
+      confirmation: 'Record this decision and reason for the selected request? Choose Completed only after verifying that the required processing took place.',
+      readback: { controlId: 'account-deletion-case' } }],
+  },
   { id: 'operations-monitoring', group: 'audit', label: 'Operational monitoring', supported: true, description: 'Live delivery capacity, preparation backlog, relay delays, notification outbox, payout candidates and return bottlenecks. This is operational monitoring, not a complete security audit log.', read: { path: '/api/admin/monitoring/operations', shape: 'record', rowId: 'generatedAt', columns: cols('generatedAt', 'deliveryCapacity', 'merchantFulfillment', 'relayOperations', 'notificationOutbox', 'payoutQueue', 'returnBottlenecks') }, actions: [] },
   { id: 'delivery-price-management', group: 'settings', label: 'Delivery price management', supported: true,
     description: 'Record a SEQUO-approved tariff for new quotes. Each save keeps historical profiles and orders, requires the current revision and an approval reference, and records actor history. Existing scheduled profiles remain in force on their own dates.',
@@ -408,6 +474,15 @@ export function buildAdminControlRequest(controlId: string, actionId: string | n
   }
   const action = control.actions.find(item => item.id === actionId)
   if (!action || !action.supported) throw new Error(action?.reason ?? 'This action is not supported.')
+  if (actionId === 'review-deletion') {
+    if (typeof values.status !== 'string' || !availableDeletionReviewStatuses(values.expectedStatus).includes(values.status)) {
+      throw new Error('Choose a decision for the current deletion request status.')
+    }
+    if (values.status === 'COMPLETED' && (typeof values.completionEvidence !== 'string' || !values.completionEvidence.trim())) {
+      throw new Error('Verified completion reference is required.')
+    }
+    if (values.status !== 'COMPLETED') return build(action.path, action.method, action.fields, { ...values, completionEvidence: undefined })
+  }
   return build(action.path, action.method, action.fields, values)
 }
 
@@ -437,7 +512,14 @@ export async function runAdminControlAction(controlId: string, actionId: string,
   if (action.readback) {
     const readValues: AdminControlValues = { ...values }
     for (const [target, source] of Object.entries(action.readback.values ?? {})) readValues[target] = source.startsWith('response.') ? valueAt(response, source.slice(9)) : values[source]
-    try { result.readback = await readAdminControl(action.readback.controlId, readValues, request) }
+    try {
+      const readback = await readAdminControl(action.readback.controlId, readValues, request)
+      if ((actionId === 'resolve-cancellation' && readback.rows[0]?.reviewStatus !== call.body?.decision) ||
+          (actionId === 'review-deletion' && readback.rows[0]?.status !== call.body?.status)) {
+        throw new Error('The saved decision is not reflected in the current record.')
+      }
+      result.readback = readback
+    }
     catch { result.readbackError = 'The server acknowledged this action, but readback failed. Refresh and inspect the record before repeating.' }
   }
   return result

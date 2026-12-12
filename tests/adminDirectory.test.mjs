@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { readAdminDirectory } from '../src/adminDirectory.ts'
+import { readAdminControl } from '../src/adminControls.ts'
+
+test('users search and role filtering run on the server for the selected page', async () => {
+  const record = { id: 'beyond-first-page', roles: ['CUSTOMER'] }
+  const response = await readAdminDirectory('users', { query: ' name+one@example.test ', page: 2, role: 'CUSTOMER' }, async path => {
+    assert.equal(path, '/api/admin/web/users/search?page=2&limit=50&q=name%2Bone%40example.test&role=CUSTOMER')
+    return { items: [record], page: 2, limit: 50, hasNext: true }
+  })
+  assert.deepEqual(response, { items: [record], page: 2, limit: 50, hasNext: true })
+})
+
+test('merchant directory does not turn a mismatched or malformed page into an empty result', async () => {
+  for (const payload of [[], { items: [], page: 0, limit: 50, hasNext: false }, { items: [{}], page: 1, limit: 50, hasNext: false }]) {
+    await assert.rejects(readAdminDirectory('merchants', { query: '', page: 1 }, async () => payload), /invalid directory page/)
+  }
+  const empty = await readAdminDirectory('merchants', { query: '', page: 1 }, async path => {
+    assert.equal(path, '/api/admin/web/merchants/search?page=1&limit=50')
+    return { items: [], page: 1, limit: 50, hasNext: false }
+  })
+  assert.deepEqual(empty.items, [])
+})
+
+test('generic directory workspaces consume the same paginated API', async () => {
+  const result = await readAdminControl('users', { q: 'confirm-test', page: 1, limit: 30, role: 'COURIER' }, async path => {
+    assert.equal(path, '/api/admin/web/users/search?q=confirm-test&page=1&limit=30&role=COURIER')
+    return { items: [{ id: 'rider-a' }], page: 1, limit: 30, hasNext: false }
+  })
+  assert.equal(result.rows[0].id, 'rider-a')
+})

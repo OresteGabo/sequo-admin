@@ -33,6 +33,9 @@ function respond(req, res, source) {
   } else if (url.pathname === '/api/admin/web/overview') value = { totals: { orders: 0, merchants: 0, users: 15, activeDeliveries: 0 } };
   else if (url.pathname === '/api/admin/monitoring/operations') value = { generatedAt: at, merchantFulfillment: { sellerBacklog: 0, readyForPickup: 0 }, deliveryCapacity: { activeMissions: 0, pausedCouriers: 0, problemMissions: [] }, relayOperations: { delayedParcels: 0, problemParcels: 0 }, returnBottlenecks: { returnsWaitingRelayAction: 0, returnsWaitingSequoCollection: 0, returnsInProblem: 0 }, payoutQueue: { merchantPayoutCandidates: 0 } };
   else if (url.pathname === '/api/admin/web/orders' || url.pathname === '/api/admin/web/users' || url.pathname === '/api/admin/web/merchants') value = [];
+  else if (url.pathname === '/api/admin/web/users/search' || url.pathname === '/api/admin/web/merchants/search') value = {
+    items: [], page: Number(url.searchParams.get('page')), limit: Number(url.searchParams.get('limit')), hasNext: false,
+  };
   else if (url.pathname === '/api/admin/web/relay') value = { parcels: [], storageFeeAssessmentCount: 0 };
   else if (url.pathname === '/api/relay/parcels/sites') value = [{ id: 'fixture-site', name: 'LOCAL MOCK relay', canReturnToSeller: true }];
   else if (url.pathname === '/api/relay/parcels/fixture-parcel-1') value = { id: 'fixture-parcel-1', relayPointId: 'fixture-site', status: 'Deposited', depositedAt: at, pickedUpAt: null, collectedAt: null, history: [], createdAt: at, updatedAt: at };

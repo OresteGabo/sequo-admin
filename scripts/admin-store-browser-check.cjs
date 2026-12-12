@@ -38,6 +38,10 @@ const server = http.createServer(async (req, res) => {
     else if (url.pathname === '/api/admin/monitoring/operations') result = { generatedAt: revision, merchantFulfillment: { sellerBacklog: 0, readyForPickup: 0 }, deliveryCapacity: { activeMissions: 0, pausedCouriers: 0, problemMissions: [] }, relayOperations: { delayedParcels: 0, problemParcels: 0 }, returnBottlenecks: { returnsWaitingRelayAction: 0, returnsWaitingSequoCollection: 0, returnsInProblem: 0 }, payoutQueue: { merchantPayoutCandidates: 0 } };
     else if (url.pathname === '/api/admin/web/orders' || url.pathname === '/api/admin/web/users') result = [];
     else if (url.pathname === '/api/admin/web/merchants') result = [{ id: merchantId, name: 'LOCAL MOCK HTTP merchant', status: 'ACTIVE', commissionRateBps: 1500, createdAt: revision, updatedAt: revision }];
+    else if (url.pathname === '/api/admin/web/merchants/search') result = {
+      items: [{ id: merchantId, name: 'LOCAL MOCK HTTP merchant', status: 'ACTIVE', commissionRateBps: 1500, createdAt: revision, updatedAt: revision }],
+      page: Number(url.searchParams.get('page')), limit: Number(url.searchParams.get('limit')), hasNext: false,
+    };
     else if (url.pathname === `/api/admin/web/merchants/${merchantId}/store` && req.method === 'GET') {
       assert.equal(req.headers.authorization, 'Bearer fixture-store-admin');
       result = copy(state);

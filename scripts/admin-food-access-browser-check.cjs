@@ -50,6 +50,9 @@ const server = http.createServer(async (req, res) => {
     else if (url.pathname === '/api/admin/monitoring/operations') result = { generatedAt: revision, merchantFulfillment: { sellerBacklog: 0, readyForPickup: 0 }, deliveryCapacity: { activeMissions: 0, pausedCouriers: 0, problemMissions: [] }, relayOperations: { delayedParcels: 0, problemParcels: 0 }, returnBottlenecks: { returnsWaitingRelayAction: 0, returnsWaitingSequoCollection: 0, returnsInProblem: 0 }, payoutQueue: { merchantPayoutCandidates: 0 } };
     else if (url.pathname === '/api/admin/web/orders' || url.pathname === '/api/admin/web/merchants') result = [];
     else if (url.pathname === '/api/admin/web/users') result = [clone(target)];
+    else if (url.pathname === '/api/admin/web/users/search') result = {
+      items: [clone(target)], page: Number(url.searchParams.get('page')), limit: Number(url.searchParams.get('limit')), hasNext: false,
+    };
     else if (url.pathname === '/api/catalog/products') result = [{ id: 'food-fixture', merchantId: 'merchant-fixture', name: 'LOCAL MOCK HTTP FOOD', kind: 'SellerSpecific', status: 'INACTIVE', category: 'Food', priceCfa: 1200, bargainingEnabled: false }];
     else if (url.pathname === '/api/catalog/products/food-fixture/customizations' && req.method === 'GET') {
       assert.equal(url.searchParams.get('includeInactive'), 'true', 'Editor must load full inactive menu'); result = clone(menu);
@@ -64,7 +67,7 @@ const server = http.createServer(async (req, res) => {
       if (loseMenuAcknowledgement) { loseMenuAcknowledgement = false; res.writeHead(503).end(JSON.stringify({ message: 'LOCAL MOCK HTTP interrupted save acknowledgement' })); return; }
       result = clone(menu);
     } else if (url.pathname === '/api/admin/web/users/target-user/access' && req.method === 'GET') result = accessRecord();
-    else if ((url.pathname === '/api/admin/web/users/target-user/roles/SUPPORT_AGENT' || url.pathname === '/api/admin/web/users/target-user/access') && req.method === 'PUT') {
+    else if ((url.pathname === '/api/admin/web/users/target-user/roles/ADMIN' || url.pathname === '/api/admin/web/users/target-user/access') && req.method === 'PUT') {
       accessWrites++;
       if (ordinary) { res.writeHead(403).end(JSON.stringify({ message: 'SUPER_ADMIN is required' })); return; }
       const body = await jsonBody(req);
@@ -73,7 +76,7 @@ const server = http.createServer(async (req, res) => {
       assert.equal(typeof body.reason, 'string'); assert.ok(body.reason.trim());
       assert.ok(!Object.hasOwn(body, 'actorUserId')); assert.ok(!Object.hasOwn(body, 'authorizationVersion'));
       const before = clone(target);
-      if (url.pathname.endsWith('/SUPPORT_AGENT')) { target.roles = ['CUSTOMER', 'SUPPORT_AGENT']; roleApplied++; }
+      if (url.pathname.endsWith('/ADMIN')) { target.roles = ['CUSTOMER', 'ADMIN']; roleApplied++; }
       else { assert.equal(body.active, false); assert.equal(body.status, 'SUSPENDED'); target.active = false; target.status = 'SUSPENDED'; accessApplied++; }
       target.updatedAt = accessApplied ? '2026-11-08T08:02:00.123456Z' : '2026-11-08T08:01:00.123456Z';
       const operation = { id: `access-operation-${accessWrites}`, action: accessApplied ? 'SET_ACCESS' : 'GRANT_ROLE', actorUserId: 'fixture-super', beforeValue: JSON.stringify({ active: before.active, roles: before.roles }), afterValue: JSON.stringify({ active: target.active, roles: target.roles }), reason: body.reason, idempotencyKey: body.idempotencyKey, createdAt: target.updatedAt };
@@ -155,13 +158,13 @@ const server = http.createServer(async (req, res) => {
 
     await userWorkspace(page);
     await page.select('[aria-label="Choose service action"]', 'grant-role');
-    await field(page, '.action-form', 'Account role', 'SUPPORT_AGENT'); await field(page, '.action-form', 'Role change reason', 'LOCAL MOCK HTTP approved role');
+    await field(page, '.action-form', 'Account role', 'ADMIN'); await field(page, '.action-form', 'Role change reason', 'LOCAL MOCK HTTP approved role');
     await click(page, '.action-form button', 'Review action'); await page.waitForSelector('.confirm-dialog');
-    assert.ok(await page.$eval('.confirm-dialog', node => node.textContent.includes('SUPPORT_AGENT')));
+    assert.ok(await page.$eval('.confirm-dialog', node => node.textContent.includes('ADMIN')));
     await click(page, '.confirm-dialog button', 'Confirm action');
     await page.waitForFunction(() => document.querySelector('.notice-text')?.textContent.includes('Action confirmed'));
     assert.equal(roleApplied, 1); assert.equal(accessWrites, 1);
-    assert.ok(await page.$eval('.control-workspace', node => node.textContent.includes('SUPPORT_AGENT') || node.textContent.includes('Support agent')));
+    assert.ok(await page.$eval('.control-workspace', node => node.textContent.includes('CUSTOMER, ADMIN')));
     await click(page, '.action-form button', 'Start another action');
     await page.select('[aria-label="Choose service action"]', 'access');
     await field(page, '.action-form', 'Account active', 'false');
