@@ -53,7 +53,7 @@ const cooperativeId = idField('cooperativeId', 'Cooperative ID')
 const subOrderId = idField('subOrderId', 'Merchant order ID')
 const keyField: AdminControlField = { ...bodyText('idempotencyKey', 'Stable retry key'), maxLength: 128, description: 'Keep the same key and identical fields if the response is lost.' }
 const directoryPage: AdminControlField = { ...numeric('page', 'Page (starts at 0)', 'query', 0), defaultValue: 0 }
-const directoryQuery: AdminControlField = { name: 'q', label: 'Search directory', type: 'string', location: 'query', maxLength: 200 }
+const directoryQuery: AdminControlField = { name: 'q', label: 'Search directory', type: 'string', location: 'query', maxLength: 160 }
 const accountRoles = ['CUSTOMER', 'MERCHANT_OWNER', 'MERCHANT_STAFF', 'COURIER', 'RELAY_PARTNER', 'ADMIN', 'STAFF_MANAGER', 'SUPER_ADMIN']
 const deletionReviewTransitions: Readonly<Record<string, readonly string[]>> = {
   REQUESTED: ['UNDER_REVIEW', 'APPROVED', 'REJECTED', 'CANCELLED'],

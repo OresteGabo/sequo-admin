@@ -2631,7 +2631,7 @@ function onWorkspaceLocation() {
               <input
                 v-model="userSearch"
                 type="search"
-                maxlength="200"
+                maxlength="160"
                 aria-label="Search all users"
                 placeholder="Search by name, email, phone or reference"
               />
@@ -2726,7 +2726,7 @@ function onWorkspaceLocation() {
             <input
               v-model="merchantSearch"
               type="search"
-              maxlength="200"
+              maxlength="160"
               aria-label="Search all merchants"
               placeholder="Search by merchant, owner or reference"
             />
