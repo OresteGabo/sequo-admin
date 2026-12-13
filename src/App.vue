@@ -306,7 +306,8 @@ const localFixtureTarget = ref<{
 let sectionRequest = 0;
 let sessionVersion = 0;
 let refreshInFlight: Promise<boolean> | null = null;
-const deviceId = getOrCreateDeviceId();
+const deviceIdStorageKey = "sequo_admin_device_id";
+let deviceId = getOrCreateDeviceId();
 let googleScriptPromise: Promise<void> | null = null;
 const isAdmin = computed(() =>
   Boolean(
@@ -894,6 +895,13 @@ async function verifyEmailCode() {
         }),
       },
     );
+    if (response.status === 409) {
+      const error = (await response.json().catch(() => null)) as { code?: string } | null;
+      if (error?.code === "device_session_conflict") {
+        authError.value = "Open SEQUO Admin in a new tab, then request a new email code.";
+        return;
+      }
+    }
     if (!response.ok) throw new Error("request_failed");
     const body = (await response.json()) as AdminLoginExchangeResponse;
     accessToken.value = body.accessToken;
@@ -1559,6 +1567,8 @@ function clearSession() {
   currentUser.value = null;
   sessionStorage.removeItem("sequo_admin_access_token");
   sessionStorage.removeItem("sequo_admin_refresh_token");
+  sessionStorage.removeItem(deviceIdStorageKey);
+  deviceId = getOrCreateDeviceId();
   Object.keys(sessionStorage)
     .filter(
       (key) =>
@@ -1582,11 +1592,17 @@ function formatRemainingTime(remainingMs: number): string {
 }
 
 function getOrCreateDeviceId(): string {
-  const existing = localStorage.getItem("sequo_admin_device_id");
+  const existing = sessionStorage.getItem(deviceIdStorageKey);
   if (existing) return existing;
-  const generated = `sequo-admin-web-${crypto.randomUUID()}`;
-  localStorage.setItem("sequo_admin_device_id", generated);
-  return generated;
+  // Only an existing tab session can still be bound to the old shared ID.
+  const hasSavedTokens = Boolean(
+    sessionStorage.getItem("sequo_admin_access_token")?.trim() ||
+      sessionStorage.getItem("sequo_admin_refresh_token")?.trim(),
+  );
+  const legacy = hasSavedTokens ? localStorage.getItem(deviceIdStorageKey) : null;
+  const id = legacy || `sequo-admin-web-${crypto.randomUUID()}`;
+  sessionStorage.setItem(deviceIdStorageKey, id);
+  return id;
 }
 
 function browserDeviceLabel(): string {
@@ -2223,7 +2239,7 @@ function onWorkspaceLocation() {
             Use another email
           </button>
         </div>
-        <div v-if="emailFallbackOpen" class="email-fallback-card">
+        <form v-if="emailFallbackOpen" class="email-fallback-card" @submit.prevent="verifyEmailCode">
           <h3>Email verification</h3>
           <p>Receive a one-time code at your staff email.</p>
           <button
@@ -2258,9 +2274,8 @@ function onWorkspaceLocation() {
             >Expires in {{ emailCodeCountdownLabel }}</span
           ><button
             v-if="emailCodeRequested"
-            type="button"
+            type="submit"
             :disabled="!canVerifyEmailCode"
-            @click="verifyEmailCode"
           >
             {{
               emailCodeLoading ? "Checking…" : "Verify and open workspace"
@@ -2272,7 +2287,7 @@ function onWorkspaceLocation() {
           >
             Back to phone approval
           </button>
-        </div>
+        </form>
         <p class="auth-help">
           <AdminIcon name="lock" :size="14" />Access is restricted to authorized
           SEQUO staff.
