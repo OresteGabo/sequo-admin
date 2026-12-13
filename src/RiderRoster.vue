@@ -1,0 +1,410 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, reactive, ref, useId, watch } from 'vue'
+import AdminIcon from './AdminIcon.vue'
+import type { AdminControlRequest } from './adminControls'
+import { adminLanguage, formatAdminDateTime, t } from './adminLocale'
+import { referenceText } from './adminReferences'
+import {
+  dispatchStatuses,
+  filterRiderRoster,
+  readRiderRoster,
+  riderFilterValue,
+  type DispatchStatus,
+  type RiderRosterFilters,
+  type RiderRosterMission,
+  type RiderRosterPane,
+  type RiderRosterRow,
+} from './riderRoster'
+
+const props = defineProps<{ request: AdminControlRequest; refreshKey: number }>()
+const emit = defineEmits<{
+  openRider: [rider: RiderRosterRow, pane: RiderRosterPane]
+  openMission: [missionId: string]
+  openDirectory: []
+}>()
+const rosterHeadingId = useId()
+const selectedHeadingId = useId()
+const roster = ref<RiderRosterRow[]>([])
+const selectedId = ref('')
+const loading = ref(false)
+const failed = ref(false)
+const loaded = ref(false)
+const emptyFilters: RiderRosterFilters = { search: '', dispatchStatus: '', vehicle: '', workforce: '' }
+const filters = reactive({ ...emptyFilters })
+let requestVersion = 0
+
+const states: Record<DispatchStatus, { labels: [string, string]; tone: string }> = {
+  AVAILABLE: { labels: ['Available', 'Disponible'], tone: 'positive' },
+  ASSIGNED: { labels: ['Assigned', 'Affecté'], tone: 'neutral' },
+  INCIDENT: { labels: ['Incident', 'Incident'], tone: 'negative' },
+  PAUSED: { labels: ['Paused', 'En pause'], tone: 'warning' },
+  UNAVAILABLE: { labels: ['Unavailable', 'Indisponible'], tone: 'neutral' },
+}
+type Labels = Readonly<Record<string, readonly [string, string]>>
+const vehicles: Labels = {
+  MOTO: ['Motorcycle', 'Moto'], BICYCLE: ['Bicycle', 'Vélo'], CAR: ['Car', 'Voiture'],
+  VAN: ['Van', 'Camionnette'], NOT_SET: ['Vehicle not recorded', 'Véhicule non renseigné'],
+}
+const workforces: Labels = {
+  SEQUOSALARIED: ['SEQUO employee', 'Salarié SEQUO'], FREELANCER: ['Independent', 'Indépendant'],
+  NOT_SET: ['Workforce not recorded', 'Statut de travail non renseigné'],
+}
+const profileStatuses: Labels = {
+  ACTIVE: ['Active', 'Actif'], INACTIVE: ['Inactive', 'Inactif'], SUSPENDED: ['Suspended', 'Suspendu'],
+  PENDING: ['Pending', 'En attente'], ARCHIVED: ['Archived', 'Archivé'],
+}
+const unavailableReasons: Labels = {
+  ACCOUNT_UNAVAILABLE: ['Rider account unavailable for dispatch.', 'Compte du livreur indisponible pour la répartition.'],
+  WORKFORCE_UNSET: ['Workforce type has not been configured.', 'Le statut de travail reste à configurer.'],
+  VEHICLE_UNSUPPORTED: ['Vehicle is missing or unsupported for dispatch.', 'Le véhicule est manquant ou incompatible avec la répartition.'],
+}
+const missionStatuses: Labels = {
+  CREATED: ['Awaiting offer', 'En attente de proposition'],
+  OFFERED_TO_COURIER: ['Offered to rider', 'Proposée au livreur'],
+  ACCEPTED_BY_COURIER: ['Accepted by rider', 'Acceptée par le livreur'],
+  PICKED_UP_FROM_SELLER: ['Collected from merchant', 'Récupérée chez le commerçant'],
+  DEPOSITED_AT_RELAY: ['Deposited at relay', 'Déposée au point relais'],
+  HANDED_TO_SEQUO: ['Handed to SEQUO', 'Remise à SEQUO'],
+  PROBLEM_REPORTED: ['Incident reported', 'Incident signalé'],
+}
+const missionModes: Labels = {
+  STANDARD: ['Standard', 'Standard'], EXPRESS: ['Express', 'Express'],
+  PROGRAMMED: ['Scheduled', 'Programmée'], CLICK_COLLECT: ['Click and collect', 'Retrait sur place'],
+  RELAY: ['Relay delivery', 'Livraison en point relais'],
+}
+const destinations: Labels = {
+  CUSTOMER_ADDRESS: ['Customer address', 'Adresse du client'],
+  RELAY_POINT: ['Relay point', 'Point relais'],
+  SEQUO_CONSOLIDATION: ['SEQUO consolidation', 'Regroupement SEQUO'],
+}
+
+function label(labels: Labels, key: string, fallback = key.replaceAll('_', ' ').toLowerCase()): string {
+  const translation = Object.hasOwn(labels, key) ? labels[key] : undefined
+  return translation ? t(translation[0], translation[1]) : fallback
+}
+
+function stateLabel(status: DispatchStatus): string {
+  const { labels } = states[status]
+  return t(labels[0], labels[1])
+}
+
+function riderName(rider: RiderRosterRow): string {
+  return rider.displayName?.trim() || t('Unnamed rider', 'Livreur sans nom')
+}
+
+function riderReference(rider: RiderRosterRow): string {
+  return referenceText({ courierId: rider.id, courierReference: rider.publicReference }, 'courierId', t('Reference unavailable', 'Référence indisponible'))
+}
+
+function missionReference(mission: RiderRosterMission): string {
+  return referenceText({ ...mission, missionId: mission.id }, 'missionId', t('Mission reference unavailable', 'Référence de mission indisponible'))
+}
+
+function orderReference(mission: RiderRosterMission): string {
+  return referenceText(mission, 'orderId', t('Reference unavailable', 'Référence indisponible'))
+}
+
+function count(value: number): string {
+  return value.toLocaleString(adminLanguage.value === 'fr' ? 'fr-FR' : 'en-GB')
+}
+
+function dateLabel(value: string): string {
+  return Number.isNaN(Date.parse(value))
+    ? t('Time unavailable', 'Heure indisponible')
+    : formatAdminDateTime(value)
+}
+
+function riderOptions(field: 'vehicleType' | 'workforceType', selected: string) {
+  const values = new Set(roster.value.map(row => riderFilterValue(row[field])))
+  if (selected) values.add(selected)
+  return [...values].sort((a, b) => label(field === 'vehicleType' ? vehicles : workforces, a)
+    .localeCompare(label(field === 'vehicleType' ? vehicles : workforces, b), adminLanguage.value))
+}
+
+const vehicleOptions = computed(() => riderOptions('vehicleType', filters.vehicle))
+const workforceOptions = computed(() => riderOptions('workforceType', filters.workforce))
+const visibleRiders = computed(() => filterRiderRoster(roster.value, filters))
+const selectedRider = computed(() => visibleRiders.value.find(row => row.id === selectedId.value) ?? visibleRiders.value[0])
+const hasFilters = computed(() => Boolean(filters.search.trim() || filters.dispatchStatus || filters.vehicle || filters.workforce))
+const summary = computed(() => [
+  { filter: '' as const, label: t('All riders', 'Tous les livreurs'), icon: 'groups', count: roster.value.length },
+  { filter: 'AVAILABLE' as const, label: t('Available for dispatch', 'Disponibles pour la répartition'), icon: 'check', count: roster.value.filter(row => row.dispatchStatus === 'AVAILABLE').length },
+  { filter: 'ASSIGNED' as const, label: t('Assigned', 'Affectés'), icon: 'local_shipping', count: roster.value.filter(row => row.dispatchStatus === 'ASSIGNED').length },
+  { filter: 'INCIDENT' as const, label: t('With incidents', 'Avec incident'), icon: 'warning', count: roster.value.filter(row => row.dispatchStatus === 'INCIDENT').length },
+])
+const selectedNote = computed(() => {
+  const rider = selectedRider.value
+  if (!rider) return ''
+  if (rider.paused) {
+    if (!rider.pausedUntil) return t('Dispatch is paused until resumed.', 'La répartition est suspendue jusqu’à sa reprise.')
+    const time = dateLabel(rider.pausedUntil)
+    return t('Dispatch paused until ' + time, 'Répartition suspendue jusqu’au ' + time)
+  }
+  return rider.dispatchStatus === 'UNAVAILABLE' && rider.unavailableReason
+    ? label(unavailableReasons, rider.unavailableReason, '')
+    : ''
+})
+
+function selectSummary(dispatchStatus: DispatchStatus | '' = '') {
+  Object.assign(filters, emptyFilters, { dispatchStatus })
+}
+
+async function load() {
+  const version = ++requestVersion
+  loading.value = true
+  failed.value = false
+  try {
+    const data = await readRiderRoster(props.request)
+    if (version === requestVersion) {
+      roster.value = data
+      loaded.value = true
+    }
+  } catch {
+    if (version === requestVersion) failed.value = true
+  } finally {
+    if (version === requestVersion) loading.value = false
+  }
+}
+
+watch(() => props.request, () => {
+  roster.value = []
+  loaded.value = false
+  selectedId.value = ''
+  void load()
+}, { immediate: true })
+watch(() => props.refreshKey, () => {
+  if (!loading.value) void load()
+})
+onBeforeUnmount(() => { requestVersion++ })
+</script>
+
+<template>
+  <div class="rider-roster">
+    <div v-if="loaded" class="roster-summary" :aria-label="t('Dispatch roster summary', 'Résumé de la répartition')" role="group">
+      <button
+        v-for="card in summary"
+        :key="card.filter"
+        class="secondary roster-summary-card"
+        type="button"
+        :aria-pressed="!filters.search.trim() && !filters.vehicle && !filters.workforce && filters.dispatchStatus === card.filter"
+        @click="selectSummary(card.filter)"
+      >
+        <span><AdminIcon :name="card.icon" :size="17" /> {{ card.label }}</span>
+        <strong>{{ count(card.count) }}</strong>
+      </button>
+    </div>
+
+    <div v-if="loaded && roster.length" class="roster-filters">
+      <label class="roster-search">
+        {{ t('Search', 'Recherche') }}
+        <input v-model="filters.search" type="search" :placeholder="t('Name, reference or vehicle', 'Nom, référence ou véhicule')" />
+      </label>
+      <label>
+        {{ t('Dispatch status', 'Statut de répartition') }}
+        <select v-model="filters.dispatchStatus" :aria-label="t('Dispatch status', 'Statut de répartition')">
+          <option value="">{{ t('All statuses', 'Tous les statuts') }}</option>
+          <option v-for="status in dispatchStatuses" :key="status" :value="status">{{ stateLabel(status) }}</option>
+        </select>
+      </label>
+      <label>
+        {{ t('Vehicle', 'Véhicule') }}
+        <select v-model="filters.vehicle" :aria-label="t('Vehicle', 'Véhicule')">
+          <option value="">{{ t('All vehicles', 'Tous les véhicules') }}</option>
+          <option v-for="vehicle in vehicleOptions" :key="vehicle" :value="vehicle">{{ label(vehicles, vehicle) }}</option>
+        </select>
+      </label>
+      <label>
+        {{ t('Workforce', 'Statut de travail') }}
+        <select v-model="filters.workforce" :aria-label="t('Workforce', 'Statut de travail')">
+          <option value="">{{ t('All types', 'Tous les statuts') }}</option>
+          <option v-for="workforce in workforceOptions" :key="workforce" :value="workforce">{{ label(workforces, workforce) }}</option>
+        </select>
+      </label>
+      <button v-if="hasFilters" class="text-button roster-clear" type="button" @click="selectSummary()">
+        {{ t('Clear filters', 'Effacer les filtres') }}
+      </button>
+    </div>
+
+    <div class="roster-layout">
+      <section class="panel roster-directory" :aria-labelledby="rosterHeadingId">
+        <header class="panel-heading">
+          <h2 :id="rosterHeadingId">{{ t('Rider roster', 'Liste des livreurs') }}</h2>
+          <p v-if="loaded && hasFilters" role="status">
+            {{ t(count(visibleRiders.length) + ' of ' + count(roster.length), count(visibleRiders.length) + ' sur ' + count(roster.length)) }}
+          </p>
+        </header>
+        <div v-if="failed" class="roster-load-error">
+          <p class="error-text" role="alert">
+            {{ loaded
+              ? t('Could not refresh the roster. Showing the last loaded data.', 'Impossible d’actualiser la liste. Les dernières données chargées sont affichées.')
+              : t('Could not load the rider roster.', 'Impossible de charger la liste des livreurs.') }}
+          </p>
+          <button type="button" class="secondary" :disabled="loading" @click="load">
+            <AdminIcon name="refresh" :size="16" />{{ t('Retry', 'Réessayer') }}
+          </button>
+          <button v-if="!loaded" type="button" class="text-button" @click="emit('openDirectory')">
+            {{ t('Open rider directory', 'Ouvrir le répertoire des livreurs') }}
+          </button>
+        </div>
+        <p v-else-if="loading && !loaded" role="status">{{ t('Loading riders…', 'Chargement des livreurs…') }}</p>
+        <p v-if="loaded && !roster.length" role="status">{{ t('No riders are registered.', 'Aucun livreur n’est inscrit.') }}</p>
+        <p v-else-if="loaded && !visibleRiders.length" role="status">{{ t('No riders match these filters.', 'Aucun livreur ne correspond à ces filtres.') }}</p>
+
+        <div v-if="visibleRiders.length" class="resource-table-wrap roster-table-wrap" role="region" :aria-labelledby="rosterHeadingId" tabindex="0">
+          <table class="resource-table" :aria-labelledby="rosterHeadingId">
+            <thead>
+              <tr>
+                <th scope="col">{{ t('Rider', 'Livreur') }}</th>
+                <th scope="col">{{ t('Vehicle / workforce', 'Véhicule / statut') }}</th>
+                <th scope="col">{{ t('Assignment', 'Mission') }}</th>
+                <th scope="col">{{ t('Dispatch status', 'Statut de répartition') }}</th>
+                <th scope="col">{{ t('Completed', 'Terminées') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="rider in visibleRiders" :key="rider.id" :class="{ 'row-selected': selectedRider?.id === rider.id }">
+                <td>
+                  <button
+                    class="text-button roster-rider-button"
+                    type="button"
+                    :aria-pressed="selectedRider?.id === rider.id"
+                    @click="selectedId = rider.id"
+                  >
+                    <strong>{{ riderName(rider) }}</strong>
+                    <small>{{ riderReference(rider) }}</small>
+                  </button>
+                </td>
+                <td>
+                  {{ label(vehicles, riderFilterValue(rider.vehicleType)) }}
+                  <small>{{ label(workforces, riderFilterValue(rider.workforceType)) }}</small>
+                </td>
+                <td>
+                  <template v-if="rider.missions[0]">
+                    {{ missionReference(rider.missions[0]) }}
+                    <small v-if="rider.missions.length > 1">
+                      {{ t('+ ' + count(rider.missions.length - 1) + ' more', '+ ' + count(rider.missions.length - 1) + ' autre(s)') }}
+                    </small>
+                    <small v-else>{{ label(missionStatuses, rider.missions[0].status) }}</small>
+                  </template>
+                  <template v-else>—</template>
+                </td>
+                <td><span class="status-pill" :class="states[rider.dispatchStatus].tone">{{ stateLabel(rider.dispatchStatus) }}</span></td>
+                <td class="roster-count">{{ count(rider.completedMissionCount) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <aside v-if="selectedRider" class="panel roster-profile" :aria-labelledby="selectedHeadingId">
+        <header class="panel-heading">
+          <div>
+            <h2 :id="selectedHeadingId">{{ riderName(selectedRider) }}</h2>
+            <p>{{ riderReference(selectedRider) }}</p>
+          </div>
+          <span class="status-pill" :class="states[selectedRider.dispatchStatus].tone">{{ stateLabel(selectedRider.dispatchStatus) }}</span>
+        </header>
+        <dl class="roster-profile-info">
+          <div><dt>{{ t('Profile status', 'Statut du profil') }}</dt><dd>{{ label(profileStatuses, selectedRider.status) }}</dd></div>
+          <div><dt>{{ t('Workforce', 'Statut de travail') }}</dt><dd>{{ label(workforces, riderFilterValue(selectedRider.workforceType)) }}</dd></div>
+          <div><dt>{{ t('Vehicle', 'Véhicule') }}</dt><dd>{{ label(vehicles, riderFilterValue(selectedRider.vehicleType)) }}</dd></div>
+          <div><dt>{{ t('Completed missions', 'Missions terminées') }}</dt><dd>{{ count(selectedRider.completedMissionCount) }}</dd></div>
+        </dl>
+        <p v-if="selectedNote" class="roster-note">{{ selectedNote }}</p>
+
+        <section class="roster-assignments">
+          <h3>{{ t('Current assignments', 'Missions en cours') }}</h3>
+          <p v-if="!selectedRider.missions.length">{{ t('No active assignments.', 'Aucune mission en cours.') }}</p>
+          <ul v-else>
+            <li v-for="mission in selectedRider.missions" :key="mission.id">
+              <button type="button" class="text-button" @click="emit('openMission', mission.id)">
+                {{ t('Open mission', 'Ouvrir la mission') }} {{ missionReference(mission) }}
+                <AdminIcon name="chevron_right" :size="15" />
+              </button>
+              <span>{{ label(missionStatuses, mission.status) }} · {{ label(missionModes, mission.deliveryMode) }}</span>
+              <span>{{ t('Order', 'Commande') }} {{ orderReference(mission) }} · {{ label(destinations, mission.destinationType) }}</span>
+              <time :datetime="mission.updatedAt">{{ dateLabel(mission.updatedAt) }}</time>
+            </li>
+          </ul>
+        </section>
+
+        <div class="roster-actions">
+          <button type="button" class="secondary" @click="emit('openRider', selectedRider, 'details')">
+            {{ t('Rider details', 'Détails du livreur') }}
+          </button>
+          <button type="button" class="secondary" @click="emit('openRider', selectedRider, 'availability')">
+            {{ t('Availability', 'Disponibilité') }}
+          </button>
+          <button type="button" class="text-button" @click="emit('openRider', selectedRider, 'deliveries')">
+            {{ t('Delivery history', 'Historique des livraisons') }}
+          </button>
+          <button type="button" class="text-button" @click="emit('openRider', selectedRider, 'pay')">
+            {{ t('Recorded pay', 'Rémunération enregistrée') }}
+          </button>
+        </div>
+      </aside>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.rider-roster { container-type: inline-size; }
+.roster-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.roster-summary .roster-summary-card {
+  display: grid;
+  justify-content: start;
+  align-content: space-between;
+  min-height: 84px;
+  padding: 10px 14px;
+  border-color: var(--line);
+  border-radius: 3px;
+  color: var(--ink);
+  text-align: start;
+}
+.roster-summary .roster-summary-card[aria-pressed='true'] {
+  background: var(--dispatch-attention);
+  border-color: var(--dispatch-row-marker);
+}
+.roster-summary-card span { display: flex; align-items: center; gap: 8px; }
+.roster-summary-card strong { font-size: 24px; font-variant-numeric: tabular-nums; line-height: 1.15; }
+.roster-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin-bottom: 16px; }
+.roster-filters label { flex: 1 1 150px; min-width: 0; gap: 4px; }
+.roster-filters .roster-search { flex-basis: 210px; }
+.roster-filters :is(input, select) { width: 100%; }
+.roster-clear { min-height: 38px; }
+.roster-layout { display: grid; align-items: start; gap: 16px; }
+.roster-directory, .roster-profile { min-width: 0; }
+.roster-table-wrap:focus-visible { outline: 2px solid var(--dispatch-focus); outline-offset: 3px; }
+.roster-table-wrap table { min-width: 490px; }
+.roster-table-wrap th:last-child, .roster-count { text-align: end; font-variant-numeric: tabular-nums; }
+.roster-rider-button { display: grid; gap: 2px; text-align: start; justify-content: start; }
+.roster-rider-button small { font-weight: 400; }
+.roster-profile .panel-heading > div { min-width: 0; overflow-wrap: anywhere; }
+.roster-profile-info { margin: 0; display: grid; gap: 6px; }
+.roster-profile-info div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 3px 8px; }
+.roster-profile-info dt { color: var(--muted); }
+.roster-profile-info dd { color: var(--ink); text-align: end; }
+.roster-load-error { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.roster-load-error p { margin: 0; }
+.roster-note { margin: 12px 0 0; color: var(--ink-soft); }
+.roster-assignments { border-block: 1px solid var(--line); margin-block: 14px; padding-block: 12px; }
+.roster-assignments h3 { margin: 0 0 6px; font-size: 14px; }
+.roster-assignments p { margin: 0; color: var(--muted); }
+.roster-assignments ul { list-style: none; padding: 0; margin: 0; }
+.roster-assignments li { display: grid; gap: 3px; }
+.roster-assignments li + li { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 6px; }
+.roster-assignments li button { justify-content: start; text-align: start; }
+.roster-assignments li :is(span, time) { color: var(--muted); font-size: 12px; }
+.roster-actions { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+@container (min-width: 670px) {
+  .roster-summary { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@container (min-width: 875px) {
+  .roster-layout { grid-template-columns: minmax(0, 1fr) minmax(280px, 30%); }
+}
+</style>

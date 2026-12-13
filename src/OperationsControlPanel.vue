@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, reactive, ref, useId, watch } from "vue";
 import { canManageAccount, grantableRoles, hasAdminRole, isOwner } from "./adminPermissions";
 import ActivityHistorySearch from "./ActivityHistorySearch.vue";
 import AdminIcon from "./AdminIcon.vue";
@@ -98,6 +98,13 @@ const actions = computed(() =>
 );
 const action = computed(() => actions.value.find((item) => item.id === actionId.value));
 const readFields = computed(() => props.recordId ? [] : selected.value?.read?.fields?.filter((field) => !boundField(field.name)) ?? []);
+const catalogMerchantInputId = useId();
+const catalogFilters = computed(() => {
+  if (selected.value?.id !== "catalog-products") return;
+  const merchant = readFields.value.find((field) => field.name === "merchantId");
+  const archived = readFields.value.find((field) => field.name === "includeArchived");
+  if (merchant && archived) return { merchant, archived };
+});
 const relatedControls = computed(() => {
   if (!selectedRecord.value) return [];
   const row = selectedRecord.value;
@@ -808,9 +815,26 @@ defineExpose({ refresh, openControl, working });
           v-show="!isNotificationInbox || inboxFiltersOpen"
           :id="isNotificationInbox ? 'notification-inbox-filters' : undefined"
           class="control-filter-grid"
+          :class="{ 'catalog-filter-grid': catalogFilters }"
           @submit.prevent="refresh"
         >
-          <label v-for="field in readFields" :key="field.name"
+          <template v-if="catalogFilters">
+            <label class="catalog-filter-merchant-label" :for="catalogMerchantInputId">
+              {{ controlCopy(catalogFilters.merchant.label) }}
+            </label>
+            <AdminReferenceInput
+              v-model="readValues[catalogFilters.merchant.name]"
+              class="catalog-filter-merchant"
+              :input-id="catalogMerchantInputId"
+              :field="catalogFilters.merchant"
+              :request="request"
+            />
+            <label class="catalog-filter-archived">
+              <input v-model="readValues[catalogFilters.archived.name]" type="checkbox" />
+              {{ t(catalogFilters.archived.label, "Inclure les produits inactifs ou archivés") }}
+            </label>
+          </template>
+          <label v-for="field in catalogFilters ? [] : readFields" :key="field.name"
             ><span
               >{{ controlCopy(field.label) }}<small v-if="field.required"> *</small></span
             ><select
@@ -858,8 +882,8 @@ defineExpose({ refresh, openControl, working });
               :min="field.min"
               :max="field.max"
               :step="field.integer ? 1 : 'any'"
-            /><small v-if="field.description">{{ controlCopy(field.description) }}</small></label
-          ><button type="submit" class="secondary" :disabled="loading || busy">
+            /><small v-if="field.description">{{ controlCopy(field.description) }}</small></label>
+          <button type="submit" class="secondary" :disabled="loading || busy">
             <AdminIcon name="search" :size="16" />{{ t('Load records', 'Charger les dossiers') }}
           </button>
         </form>

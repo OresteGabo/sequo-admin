@@ -7,6 +7,7 @@ import RiderPayHistory from './RiderPayHistory.vue'
 import { t } from './adminLocale'
 import { isOwner } from './adminPermissions'
 import type { AdminControlRequest } from './adminControls'
+import type { RiderRosterPane } from './riderRoster'
 
 const props = defineProps<{
   category: 'catalog' | 'riders'
@@ -16,9 +17,9 @@ const props = defineProps<{
   roles: readonly string[]
   request: AdminControlRequest
   refreshKey: number
-  initialPane?: 'options' | 'details'
+  initialPane?: 'options' | RiderRosterPane
 }>()
-const emit = defineEmits<{ changed: [] }>()
+const emit = defineEmits<{ changed: []; openMission: [missionId: string] }>()
 const pane = ref<string>(props.initialPane ?? 'details')
 const controls = ref<InstanceType<typeof OperationsControlPanel>>()
 const media = ref<InstanceType<typeof AdminProductMediaPanel>>()
@@ -32,6 +33,7 @@ const panes = computed(() => isProduct.value ? [
 ] : [
   { id: 'details', label: t('Rider details', 'Détails du livreur') },
   { id: 'availability', label: t('Availability', 'Disponibilité') },
+  { id: 'deliveries', label: t('Delivery history', 'Historique des livraisons') },
   { id: 'pay', label: t('Recorded pay', 'Rémunération enregistrée') },
   ...(isOwner(props.roles) ? [{ id: 'profile', label: t('Edit profile', 'Modifier le profil') }] : []),
   ...(props.linkedUserId ? [{ id: 'enrollment', label: t('Enrollment history', 'Historique d’inscription') }] : []),
@@ -39,6 +41,7 @@ const panes = computed(() => isProduct.value ? [
 const controlId = computed(() => {
   if (isProduct.value) return 'catalog-products'
   if (pane.value === 'availability') return 'courier-availability'
+  if (pane.value === 'deliveries') return 'rider-delivery-history'
   if (pane.value === 'pay') return 'courier-pay-overview'
   if (pane.value === 'profile') return 'owner-couriers'
   if (pane.value === 'enrollment') return 'courier-enrollment'
@@ -49,6 +52,11 @@ const recordValues = computed(() => {
   if (pane.value === 'enrollment') return { userId: props.linkedUserId }
   return { courierId: props.recordId }
 })
+
+function openHistoryMission(row: Record<string, unknown>) {
+  if (typeof row.id === 'string' && row.id) emit('openMission', row.id)
+}
+
 defineExpose({ working })
 </script>
 
@@ -69,7 +77,8 @@ defineExpose({ working })
       :roles="roles" :request="request" :refresh-key="refreshKey" :control-ids="[controlId]"
       :initial-control="controlId" :record-id="isProduct ? recordId : undefined"
       :initial-values="isProduct ? { includeArchived: true } : undefined" :record-values="recordValues"
-      :action-ids="isProduct ? ['edit', 'archive'] : undefined" tool-layer @changed="emit('changed')" />
+      :action-ids="isProduct ? ['edit', 'archive'] : undefined" :open-records="pane === 'deliveries'"
+      tool-layer @changed="emit('changed')" @record-opened="openHistoryMission" />
     <RiderPayHistory v-if="pane === 'pay'" :courier-id="recordId" :request="request" />
   </template>
 </template>

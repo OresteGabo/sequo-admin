@@ -53,6 +53,21 @@ test('path identifiers cannot traverse and query IDs are encoded independently',
     '/api/merchant/sub-orders?merchantId=a%26history%3Dfalse&history=false')
 })
 
+test('rider delivery history requires a courier and requests only recorded completion states', () => {
+  const control = getAdminControl('rider-delivery-history')
+  assert.deepEqual(control.actions, [])
+  assert.deepEqual(buildAdminControlRequest(control.id, null, { courierId: 'rider-a' }), {
+    path: '/api/delivery/missions?courierId=rider-a&status=DELIVERED_TO_CUSTOMER', method: 'GET',
+  })
+  assert.equal(buildAdminControlRequest(control.id, null, {
+    courierId: 'rider-a', status: 'RELEASED_BY_RELAY',
+  }).path, '/api/delivery/missions?courierId=rider-a&status=RELEASED_BY_RELAY')
+  assert.throws(() => buildAdminControlRequest(control.id, null, {}), /required/)
+  assert.throws(() => buildAdminControlRequest(control.id, null, {
+    courierId: 'rider-a', status: 'CREATED',
+  }), /allowed|supported|recognized|valid/i)
+})
+
 test('optional patch fields never acquire create defaults or overwrite absent fields', () => {
   assert.deepEqual(buildAdminControlRequest('catalog-products', 'edit', { productId: 'p', bargainingEnabled: false }), {
     path: '/api/catalog/products/p', method: 'PATCH', body: { bargainingEnabled: false },

@@ -4,7 +4,7 @@ import { t } from "./adminLocale";
 import type { AdminControlField, AdminControlRequest } from "./adminControls";
 import { adminReferenceKinds, rememberLegacyReference, readAdminReferences, resolveAdminReference, type AdminReference } from "./adminReferences";
 import { isValidReference } from "./humanReference";
-const props = defineProps<{ modelValue?: unknown; field: AdminControlField; request: AdminControlRequest; disabled?: boolean }>();
+const props = defineProps<{ modelValue?: unknown; field: AdminControlField; request: AdminControlRequest; disabled?: boolean; inputId?: string }>();
 const emit = defineEmits<{ "update:modelValue": [value: string] }>();
 const listId = useId();
 const options = ref<AdminReference[]>([]), loading = ref(false), loaded = ref(false), error = ref("");
@@ -60,7 +60,7 @@ async function load() {
 </script>
 <template>
   <span class="reference-input">
-    <input :value="input" :disabled="disabled" :list="listId" :required="field.required" :maxlength="legacy ? 128 : 64" :placeholder="legacy ? t('Existing internal ID', 'Identifiant interne existant') : 'XXX-XXX-XXX'" autocomplete="off" :aria-invalid="Boolean(error)" @focus="load" @input="edit(($event.target as HTMLInputElement).value)" />
+    <input :id="inputId" :value="input" :disabled="disabled" :list="listId" :required="field.required" :maxlength="legacy ? 128 : 64" :placeholder="legacy ? t('Existing internal ID', 'Identifiant interne existant') : 'XXX-XXX-XXX'" autocomplete="off" :aria-invalid="Boolean(error)" @focus="load" @input="edit(($event.target as HTMLInputElement).value)" />
     <datalist :id="listId"><option v-for="option in options.filter(row => row.publicReference)" :key="option.id" :value="option.publicReference" :label="option.label" /></datalist>
     <small v-if="resolving || loading" role="status">{{ resolving ? t('Verifying reference…', 'Vérification de la référence…') : t('Loading choices…', 'Chargement des choix…') }}</small><small v-else-if="error" role="status">{{ error }}</small><small v-else-if="selected">{{ selected.label }}</small>
     <label class="legacy-option"><input type="checkbox" :checked="legacy" :disabled="disabled || resolving" @change="legacy = ($event.target as HTMLInputElement).checked; edit('')" />{{ t("Use an existing legacy ID", "Utiliser un ancien identifiant") }}</label>

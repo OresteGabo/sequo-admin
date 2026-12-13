@@ -202,6 +202,19 @@ export const adminControlCatalog: readonly AdminControlDescriptor[] = [
     read: { path: '/api/admin/web/couriers/{courierId}', fields: [idField('courierId', 'Courier ID')], shape: 'record', rowId: 'courier.id',
       columns: cols('payOverview.earnedTotalCfa', 'payOverview.availableBalanceCfa', 'payOverview.onHoldCfa', 'payOverview.reviewRequiredCfa', 'payOverview.unverifiedTransferCfa', 'payOverview.settledMissionCount', 'payOverview.transferStatus') }, actions: [] },
   {
+    id: 'rider-delivery-history', group: 'riders', label: 'Completed delivery history', supported: true,
+    description: 'Recorded customer deliveries and relay releases for the selected rider.',
+    read: {
+      path: '/api/delivery/missions', shape: 'list', rowId: 'id',
+      fields: [
+        idField('courierId', 'Courier ID', 'query', 'courierId'),
+        { ...choice('status', 'Completion status', ['DELIVERED_TO_CUSTOMER', 'RELEASED_BY_RELAY'], 'query'), defaultValue: 'DELIVERED_TO_CUSTOMER' },
+      ],
+      columns: cols('deliveryCode', 'orderId', 'status', 'destinationType', 'updatedAt'),
+    },
+    actions: [],
+  },
+  {
     id: 'relay-site-management', group: 'relay', label: 'Relay sites and assigned operators', supported: true, description: 'Existing relay sites and current operator assignments. Reassign only an authorized existing operator; an assignment does not grant a role or create an account.',
     read: { path: '/api/admin/web/relay-sites', shape: 'list', rowId: 'id', columns: cols('name', 'status', 'operatorDisplayName', 'city', 'neighborhood', 'updatedAt') },
     actions: relayOperatorActions(),

@@ -31,6 +31,8 @@ import AdminSummaryTables from "./AdminSummaryTables.vue";
 import OperationsControlPanel from "./OperationsControlPanel.vue";
 import LocalFixtureGuide from "./LocalFixtureGuide.vue";
 import CatalogRiderRecord from "./CatalogRiderRecord.vue";
+import RiderRoster from "./RiderRoster.vue";
+import type { RiderRosterPane } from "./riderRoster";
 import OwnerAppleLinkDialog from "./OwnerAppleLinkDialog.vue";
 import { adminTierLabel, canManagePersonnel, hasAdminRole, isOwner } from "./adminPermissions";
 import PartnerOnboardingPanel from "./PartnerOnboardingPanel.vue";
@@ -68,9 +70,9 @@ type Section = {
 
 type WorkspaceLayer =
   | { kind: "controls"; control?: string; values?: Record<string, unknown>; deliveryMission?: string }
-  | { kind: "catalog-rider-record"; category: "catalog" | "riders"; id: string; name: string; userId?: string; initialPane?: "details" | "options" }
+  | { kind: "catalog-rider-record"; category: "catalog" | "riders"; id: string; name: string; userId?: string; initialPane?: RiderRosterPane | "options" }
   | { kind: "merchant-payouts"; candidatesOnly: boolean }
-  | { kind: "grouped-deliveries" | "reports" | "finance" | "commission-override" };
+  | { kind: "grouped-deliveries" | "reports" | "finance" | "commission-override" | "rider-directory" };
 
 const layeredSections = new Set<SectionId>(["deliveries", "orders", "merchants", "users", "payments", "commissions", "returns", "notifications", "audit"]);
 type DashboardQueue = "merchant-preparation" | "return-inspection" | "merchant-payouts";
@@ -1968,6 +1970,7 @@ const workspaceLayerTitle = computed(() => {
   const layer = workspaceLayer.value;
   if (layer?.kind === "catalog-rider-record")
     return layer.name || (layer.category === "catalog" ? t("Product details", "Détails du produit") : t("Rider details", "Détails du livreur"));
+  if (layer?.kind === "rider-directory") return t("Rider directory", "Répertoire des livreurs");
   if (layer?.kind === "controls" && activeSection.value === "notifications")
     return t("Notification processing queue", "File de traitement des notifications");
   if (layer?.kind === "controls" && activeSection.value === "audit") {
@@ -2014,7 +2017,7 @@ function openDelivery(missionId: string) {
   showWorkspaceLayer({ kind: "controls", control: "delivery-mission-detail", values: { missionId }, deliveryMission: missionId });
 }
 
-function openCatalogRiderRecord(row: Record<string, unknown>) {
+function openCatalogRiderRecord(row: Record<string, unknown>, initialPane?: RiderRosterPane) {
   const category = activeSection.value;
   if ((category !== "catalog" && category !== "riders") || typeof row.id !== "string" || !row.id) return;
   const name = category === "catalog" ? row.name : row.displayName;
@@ -2024,6 +2027,7 @@ function openCatalogRiderRecord(row: Record<string, unknown>) {
     id: row.id,
     name: typeof name === "string" ? name : "",
     userId: typeof row.userId === "string" ? row.userId : undefined,
+    initialPane,
   });
 }
 
@@ -3426,19 +3430,28 @@ function onWorkspaceLocation() {
             @manage="openPartnerSettings"
           />
           <OperationsControlPanel
-            v-if="currentUser && (active.id === 'catalog' || active.id === 'riders')"
-            :key="`${currentUser.id}:${active.id}:directory`"
-            :category="active.id"
+            v-if="currentUser && active.id === 'catalog'"
+            :key="`${currentUser.id}:catalog:directory`"
+            category="catalog"
             :request="apiRequest"
             :actor-id="currentUser.id"
             :roles="currentUser.roles"
-            :control-ids="[active.id === 'catalog' ? 'catalog-products' : 'couriers']"
-            :action-ids="active.id === 'catalog' ? ['create'] : []"
+            :control-ids="['catalog-products']"
+            :action-ids="['create']"
             :refresh-key="controlRefreshKey"
             open-records
             tool-layer
             @changed="onControlChanged"
             @record-opened="openCatalogRiderRecord"
+          />
+          <RiderRoster
+            v-if="currentUser && active.id === 'riders'"
+            :key="currentUser.id"
+            :request="apiRequest"
+            :refresh-key="controlRefreshKey"
+            @open-rider="openCatalogRiderRecord"
+            @open-mission="openDelivery"
+            @open-directory="showWorkspaceLayer({ kind: 'rider-directory' })"
           />
           <OperationsControlPanel
             v-if="!workspaceLayer && (active.id === 'notifications' || active.id === 'audit')"
@@ -3477,7 +3490,7 @@ function onWorkspaceLocation() {
               v-if="workspaceLayer.kind === 'controls'"
               ref="serviceControls"
               :key="workspaceLayerKey"
-              :category="activeSection"
+              :category="workspaceLayer.deliveryMission ? 'deliveries' : activeSection"
               :request="apiRequest"
               :actor-id="currentUser?.id || ''"
               :roles="currentUser?.roles || []"
@@ -3502,6 +3515,20 @@ function onWorkspaceLocation() {
               :roles="currentUser.roles"
               :refresh-key="controlRefreshKey"
               @changed="onControlChanged"
+              @open-mission="openDelivery"
+            />
+            <OperationsControlPanel
+              v-else-if="workspaceLayer.kind === 'rider-directory' && currentUser"
+              category="riders"
+              :request="apiRequest"
+              :actor-id="currentUser.id"
+              :roles="currentUser.roles"
+              :control-ids="['couriers']"
+              :action-ids="[]"
+              :refresh-key="controlRefreshKey"
+              open-records
+              tool-layer
+              @record-opened="openCatalogRiderRecord"
             />
             <ConsolidationPanel
               v-else-if="workspaceLayer.kind === 'grouped-deliveries'"
