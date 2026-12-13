@@ -93,14 +93,27 @@
   background: var(--dispatch-bar);
   border-color: var(--dispatch-bar-line);
 }
-.admin-shell .topbar-breadcrumb { gap: 8px; color: #e1dccf }
-.admin-shell .topbar-breadcrumb strong { color: #fffdf7; font-weight: 630 }
-.admin-shell .topbar-actions { gap: 9px }
+.admin-shell .topbar-breadcrumb { min-width: 0; gap: 8px; color: #e1dccf }
+.admin-shell .topbar-breadcrumb strong {
+  overflow: hidden;
+  color: #fffdf7;
+  font-weight: 630;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.admin-shell .topbar-actions { flex-shrink: 0; gap: 9px }
 .admin-shell .topbar :is(.workspace-search, .icon-button) { color: #f3efe3 }
 .admin-shell .workspace-search { border-color: #605d50 }
 .admin-shell .topbar :is(.workspace-search, .icon-button):hover { background: #433f34; color: #fffdf7 }
 .admin-shell .workspace-search kbd { background: transparent; border-color: #605d50; color: #e1dccf }
 .admin-shell .topbar-avatar { background: #575247; color: #fffdf7 }
+.admin-shell .topbar .admin-language-switch {
+  --language-switch-background: #24231d;
+  --language-switch-border: #605d50;
+  --language-choice-background: #484439;
+  --language-choice-border: #9c946e;
+  --language-focus: #eed29b;
+}
 .admin-shell .workspace-content { padding: 23px clamp(16px, 2.1vw, 32px) 28px }
 .admin-shell .page-heading {
   align-items: flex-start;
@@ -134,12 +147,6 @@
 }
 .admin-shell :is(input, select, textarea):focus { border-color: var(--dispatch-focus); box-shadow: 0 0 0 2px #ab762e29 }
 .admin-shell :is(input, textarea)::placeholder { color: #746d5e }
-.admin-shell .live-badge {
-  background: var(--dispatch-tint);
-  border-color: var(--line-strong);
-  color: var(--ink-soft);
-}
-.admin-shell .live-badge.paused { background: var(--surface); color: var(--muted) }
 .admin-shell .panel {
   background: var(--surface);
   border: 1px solid var(--line);

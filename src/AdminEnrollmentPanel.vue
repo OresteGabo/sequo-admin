@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "./adminLocale";
 import { referenceText } from "./adminReferences";
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import AdminReferenceInput from './AdminReferenceInput.vue'
@@ -10,19 +11,21 @@ const userId = ref(''), name = ref(''), workforceType = ref(''), vehicleType = r
 const snapshot = ref<EnrollmentSnapshot | null>(null), pending = ref<EnrollmentIntent | null>(null), preview = ref<EnrollmentIntent | null>(null)
 const loading = ref(false), busy = ref(false), recoveryBlocked = ref(false), error = ref(''), notice = ref('')
 let generation = 0
-const title = computed(() => props.kind === 'merchant' ? 'Enroll a merchant' : 'Enroll a rider profile')
+const title = computed(() => props.kind === 'merchant' ? t('Enroll a merchant', 'Inscrire un commerçant') : t('Enroll a rider profile', 'Inscrire un livreur'))
 const locked = computed(() => loading.value || busy.value || recoveryBlocked.value || pending.value !== null)
-const userField = { name: 'userId', label: 'Existing account', type: 'string' as const, location: 'body' as const, maxLength: 128, required: true }
-function message(value: unknown) { return value instanceof Error ? value.message : 'Could not verify enrollment. Refresh and try again.' }
-function storageKey() { if (!props.actorId) throw Error('A verified staff session is required.'); return enrollmentStorageKey(props.actorId, props.kind) }
+const userField = computed(() => ({ name: 'userId', label: t('Existing account', 'Compte existant'), type: 'string' as const, location: 'body' as const, maxLength: 128, required: true }))
+const frenchVehicles: Record<string, string> = { Moto: 'Moto', Bicycle: 'Vélo', Car: 'Voiture', Van: 'Utilitaire' }
+const vehicleLabel = (value: string) => t(value, frenchVehicles[value] ?? value)
+function message(value: unknown) { return value instanceof Error ? value.message : t('Could not verify enrollment. Refresh and try again.', 'Impossible de vérifier l’inscription. Actualisez pour réessayer.') }
+function storageKey() { if (!props.actorId) throw Error(t('A verified staff session is required.', 'Une session de personnel vérifiée est requise.')); return enrollmentStorageKey(props.actorId, props.kind) }
 watch(() => [props.actorId, props.kind, props.initialUserId], () => {
   generation++; userId.value = props.initialUserId ?? ''; snapshot.value = null; pending.value = null; preview.value = null
   name.value = ''; workforceType.value = ''; vehicleType.value = ''; reason.value = ''; error.value = ''; notice.value = ''; loading.value = false; busy.value = false; recoveryBlocked.value = false
   if (!props.actorId) return
   try {
     const saved = sessionStorage.getItem(storageKey())
-    if (saved) { pending.value = restoreEnrollment(saved, props.actorId, props.kind); userId.value = pending.value.userId; notice.value = 'A previously submitted enrollment is saved. Refresh server history before reviewing an exact retry.' }
-  } catch { recoveryBlocked.value = true; error.value = 'The saved enrollment could not be restored. Investigate its server history before starting another; no write was sent. Sign out to clear invalid saved intents after investigation.' }
+    if (saved) { pending.value = restoreEnrollment(saved, props.actorId, props.kind); userId.value = pending.value.userId; notice.value = t('A previously submitted enrollment is saved. Refresh server history before reviewing an exact retry.', 'Une inscription déjà soumise est enregistrée. Actualisez l’historique du serveur avant de vérifier les données à relancer.') }
+  } catch { recoveryBlocked.value = true; error.value = t('The saved enrollment could not be restored. Investigate its server history before starting another; no write was sent. Sign out to clear invalid saved intents after investigation.', 'Impossible de restaurer l’inscription enregistrée. Vérifiez l’historique du serveur avant d’en créer une autre. Aucune modification n’a été envoyée. Déconnectez-vous après vérification pour effacer les données de relance invalides.') }
 }, { immediate: true })
 watch(userId, () => { generation++; loading.value = false; snapshot.value = null; preview.value = null; if (!pending.value) notice.value = '' })
 onBeforeUnmount(() => { generation++ })
@@ -34,28 +37,32 @@ async function load() {
 }
 function discardSaved() {
   if (!pending.value || !snapshot.value || snapshot.value.history.some(h => h.idempotencyKey === pending.value?.body.idempotencyKey)) return
-  try { sessionStorage.removeItem(storageKey()); pending.value = null; preview.value = null; notice.value = 'The saved intent was discarded after checking current server history. Review a new action only if enrollment is still required.' }
-  catch { error.value = 'Could not clear the saved intent. No write was sent.' }
+  try { sessionStorage.removeItem(storageKey()); pending.value = null; preview.value = null; notice.value = t('The saved intent was discarded after checking current server history. Review a new action only if enrollment is still required.', 'L’action enregistrée a été abandonnée après consultation de l’historique du serveur. Vérifiez une nouvelle action uniquement si l’inscription est toujours nécessaire.') }
+  catch { error.value = t('Could not clear the saved intent. No write was sent.', 'Impossible d’effacer les données de relance. Aucune modification n’a été envoyée.') }
 }
 function review() {
   error.value = ''; notice.value = ''
   try {
-    if (recoveryBlocked.value) throw Error('Investigate the invalid saved enrollment before starting another.')
+    if (recoveryBlocked.value) throw Error(t('Investigate the invalid saved enrollment before starting another.', 'Vérifiez l’inscription invalide enregistrée avant d’en créer une autre.'))
     if (pending.value) { preview.value = pending.value; return }
-    if (!snapshot.value || !props.actorId) throw Error('Load the existing account before reviewing enrollment.')
+    if (!snapshot.value || !props.actorId) throw Error(t('Load the existing account before reviewing enrollment.', 'Chargez le compte existant avant de vérifier l’inscription.'))
     preview.value = prepareEnrollment(props.kind, props.actorId, { userId: userId.value.trim(), name: name.value, workforceType: workforceType.value, vehicleType: vehicleType.value, reason: reason.value }, snapshot.value, crypto.randomUUID())
   } catch (failure) { error.value = message(failure) }
 }
 async function confirm() {
   const intent = preview.value; if (!intent || busy.value) return
   try { sessionStorage.setItem(storageKey(), JSON.stringify(intent)) }
-  catch { error.value = 'The exact enrollment could not be saved for safe retry. No write was sent.'; return }
+  catch { error.value = t('The exact enrollment could not be saved for safe retry. No write was sent.', 'Impossible d’enregistrer les données exactes de l’inscription pour une relance. Aucune modification n’a été envoyée.'); return }
   pending.value = intent; preview.value = null; busy.value = true; error.value = ''; const current = generation
   try {
     const result = await submitEnrollment(props.request, intent)
     if (current !== generation) return
     snapshot.value = result.snapshot; sessionStorage.removeItem(storageKey()); pending.value = null
-    notice.value = `Enrollment confirmed by server history: ${referenceText(result.operation, "entityId")}. ${props.kind === 'merchant' ? 'The owner must sign in again for its new scope. Configure the store location and operating hours before taking orders.' : 'The recorded workforce and vehicle are ready for the existing assignment policy; this action records no payment.'}`
+    const confirmed = t('Enrollment confirmed by server history:', 'L’historique du serveur confirme l’inscription :')
+    const next = props.kind === 'merchant'
+      ? t('The owner must sign in again for its new scope. Configure the store location and operating hours before taking orders.', 'Le propriétaire doit se reconnecter pour accéder à sa boutique. Configurez son emplacement et ses horaires avant d’accepter des commandes.')
+      : t('The recorded workforce and vehicle are ready for the existing assignment policy; this action records no payment.', 'Le statut et le véhicule enregistrés sont disponibles pour les règles d’affectation en vigueur. Cette action n’enregistre aucun paiement.')
+    notice.value = `${confirmed} ${referenceText(result.operation, 'entityId')}. ${next}`
     emit('changed', result.operation.entityId)
   } catch (failure) { if (current === generation) error.value = message(failure) }
   finally { if (current === generation) busy.value = false }
@@ -63,25 +70,25 @@ async function confirm() {
 </script>
 <template>
   <section class="panel enrollment-panel">
-    <div class="panel-heading"><div><h2>{{ title }}</h2><p>Choose an existing {{ kind === 'merchant' ? 'merchant' : 'rider' }} account to register its {{ kind === 'merchant' ? 'store' : 'delivery profile' }}.</p></div></div>
-    <p class="subtle">Staff managers approve or suspend personnel in Users. Only an owner can change administrator access.</p>
+    <div class="panel-heading"><div><h2>{{ title }}</h2><p>{{ kind === 'merchant' ? t('Choose an existing merchant account to register its store.', 'Choisissez un compte commerçant existant pour enregistrer sa boutique.') : t('Choose an existing rider account to register its delivery profile.', 'Choisissez un compte livreur existant pour enregistrer son profil de livraison.') }}</p></div></div>
+    <p class="subtle">{{ t('Staff managers approve or suspend personnel in Users. Only an owner can change administrator access.', 'Les responsables du personnel approuvent ou suspendent les membres de l’équipe dans Utilisateurs. Seul un propriétaire peut modifier les accès administrateur.') }}</p>
     <form class="enrollment-lookup" @submit.prevent="load">
-      <label>Existing account<AdminReferenceInput v-if="!pending" v-model="userId" :field="userField" :request="request" /><span v-else>{{ referenceText(snapshot?.user) }}</span></label>
-      <button class="secondary" type="submit" :disabled="loading || busy || !actorId || !userId.trim()">{{ loading ? 'Loading account…' : 'Refresh account and history' }}</button>
+      <label>{{ t('Existing account', 'Compte existant') }}<AdminReferenceInput v-if="!pending" v-model="userId" :field="userField" :request="request" /><span v-else>{{ referenceText(snapshot?.user) }}</span></label>
+      <button class="secondary" type="submit" :disabled="loading || busy || !actorId || !userId.trim()">{{ loading ? t('Loading account…', 'Chargement du compte…') : t('Refresh account and history', 'Actualiser le compte et l’historique') }}</button>
     </form>
     <p v-if="error" class="error-text" role="alert">{{ error }}</p><p v-if="notice" class="status-note" role="status">{{ notice }}</p>
-    <div v-if="snapshot" class="enrollment-account"><strong>{{ snapshot.user.displayName || snapshot.user.email || referenceText(snapshot.user) }}</strong><small>{{ referenceText(snapshot.user) }} · {{ snapshot.user.status }} · {{ snapshot.user.roles.join(', ') }}</small><p v-if="kind === 'courier' && snapshot.courier">Existing rider: {{ referenceText(snapshot.courier) }}. Use the workforce controls to manage it.</p><p v-if="kind === 'merchant' && snapshot.merchants.length">Existing merchants: {{ snapshot.merchants.map(m => `${m.name} (${referenceText(m)})`).join(', ') }}</p></div>
+    <div v-if="snapshot" class="enrollment-account"><strong>{{ snapshot.user.displayName || snapshot.user.email || referenceText(snapshot.user) }}</strong><small>{{ referenceText(snapshot.user) }} · {{ snapshot.user.status }} · {{ snapshot.user.roles.join(', ') }}</small><p v-if="kind === 'courier' && snapshot.courier">{{ t('Existing rider:', 'Livreur existant :') }} {{ referenceText(snapshot.courier) }}{{ t('. Use the workforce controls to manage it.', '. Utilisez les commandes de gestion des livreurs pour le modifier.') }}</p><p v-if="kind === 'merchant' && snapshot.merchants.length">{{ t('Existing merchants:', 'Commerçants existants :') }} {{ snapshot.merchants.map(m => `${m.name} (${referenceText(m)})`).join(', ') }}</p></div>
     <form v-if="snapshot || pending" @submit.prevent="review">
       <fieldset class="action-field-grid" :disabled="locked">
-        <label v-if="kind === 'merchant'">Merchant name<input v-model="name" required maxlength="160" /></label>
-        <template v-else><label>Recorded workforce<select v-model="workforceType" required><option value="" disabled>Choose workforce</option><option value="SequoSalaried">SEQUO salaried</option><option value="Freelancer">Independent rider</option></select></label><label>Vehicle<select v-model="vehicleType" required><option value="" disabled>Choose vehicle</option><option v-for="v in ['Moto','Bicycle','Car','Van']" :key="v" :value="v">{{ v }}</option></select></label></template>
-        <label>Enrollment reason<textarea v-model="reason" required maxlength="1000" rows="3" /></label>
+        <label v-if="kind === 'merchant'">{{ t('Merchant name', 'Nom du commerçant') }}<input v-model="name" required maxlength="160" /></label>
+        <template v-else><label>{{ t('Recorded workforce', 'Statut du livreur') }}<select v-model="workforceType" required><option value="" disabled>{{ t('Choose workforce', 'Choisissez un statut') }}</option><option value="SequoSalaried">{{ t('SEQUO salaried', 'Salarié SEQUO') }}</option><option value="Freelancer">{{ t('Independent rider', 'Livreur indépendant') }}</option></select></label><label>{{ t('Vehicle', 'Véhicule') }}<select v-model="vehicleType" required><option value="" disabled>{{ t('Choose vehicle', 'Choisissez un véhicule') }}</option><option v-for="v in ['Moto','Bicycle','Car','Van']" :key="v" :value="v">{{ vehicleLabel(v) }}</option></select></label></template>
+        <label>{{ t('Enrollment reason', 'Motif de l’inscription') }}<textarea v-model="reason" required maxlength="1000" rows="3" /></label>
       </fieldset>
-      <button v-if="!pending" type="submit" class="secondary" :disabled="locked || !actorId">Review enrollment</button>
+      <button v-if="!pending" type="submit" class="secondary" :disabled="locked || !actorId">{{ t('Review enrollment', 'Vérifier l’inscription') }}</button>
     </form>
-    <div v-if="pending" class="pending-action-tools"><p>Your reviewed details are saved for retry. Refresh to check whether registration completed.</p><button class="secondary" type="button" :disabled="loading || busy" @click="review">Review exact saved enrollment</button><button v-if="snapshot && !snapshot.history.some(h => h.idempotencyKey === pending?.body.idempotencyKey)" class="secondary" type="button" :disabled="loading || busy" @click="discardSaved">Discard saved intent after checking history</button></div>
-    <details v-if="snapshot?.history.length"><summary>Enrollment actor history</summary><ul><li v-for="entry in snapshot.history" :key="entry.id">{{ entry.kind }} · {{ referenceText(entry, 'entityId') }} · {{ referenceText(entry, 'actorUserId') }} · {{ entry.createdAt }}<p>{{ entry.reason }}</p></li></ul></details>
-    <div v-if="preview" class="enrollment-review" role="region" aria-label="Review enrollment"><h3>Confirm {{ kind === 'merchant' ? 'merchant' : 'rider' }} enrollment</h3><dl><dt>Existing account</dt><dd>{{ referenceText(snapshot?.user) }}</dd><dt v-if="kind === 'merchant'">Merchant name</dt><dd v-if="kind === 'merchant'">{{ preview.body.name }}</dd><template v-else><dt>Workforce and vehicle</dt><dd>{{ preview.body.workforceType }} · {{ preview.body.vehicleType }}</dd></template><dt>Reason</dt><dd>{{ preview.body.reason }}</dd></dl><p>Confirm the selected account and these details before saving.</p><button type="button" class="secondary" :disabled="busy" @click="preview = null">Cancel</button><button type="button" class="secondary" :disabled="busy" @click="confirm">Confirm enrollment</button></div>
+    <div v-if="pending" class="pending-action-tools"><p>{{ t('Your reviewed details are saved for retry. Refresh to check whether registration completed.', 'Les données vérifiées sont enregistrées pour une relance. Actualisez pour vérifier si l’inscription a abouti.') }}</p><button class="secondary" type="button" :disabled="loading || busy" @click="review">{{ t('Review exact saved enrollment', 'Vérifier les données enregistrées') }}</button><button v-if="snapshot && !snapshot.history.some(h => h.idempotencyKey === pending?.body.idempotencyKey)" class="secondary" type="button" :disabled="loading || busy" @click="discardSaved">{{ t('Discard saved intent after checking history', 'Abandonner l’action après vérification de l’historique') }}</button></div>
+    <details v-if="snapshot?.history.length"><summary>{{ t('Enrollment actor history', 'Historique des inscriptions') }}</summary><ul><li v-for="entry in snapshot.history" :key="entry.id">{{ entry.kind }} · {{ referenceText(entry, 'entityId') }} · {{ referenceText(entry, 'actorUserId') }} · {{ entry.createdAt }}<p>{{ entry.reason }}</p></li></ul></details>
+    <div v-if="preview" class="enrollment-review" role="region" :aria-label="t('Review enrollment', 'Vérifier l’inscription')"><h3>{{ kind === 'merchant' ? t('Confirm merchant enrollment', 'Confirmer l’inscription du commerçant') : t('Confirm rider enrollment', 'Confirmer l’inscription du livreur') }}</h3><dl><dt>{{ t('Existing account', 'Compte existant') }}</dt><dd>{{ referenceText(snapshot?.user) }}</dd><dt v-if="kind === 'merchant'">{{ t('Merchant name', 'Nom du commerçant') }}</dt><dd v-if="kind === 'merchant'">{{ preview.body.name }}</dd><template v-else><dt>{{ t('Workforce and vehicle', 'Statut et véhicule') }}</dt><dd>{{ preview.body.workforceType }} · {{ vehicleLabel(String(preview.body.vehicleType)) }}</dd></template><dt>{{ t('Reason', 'Motif') }}</dt><dd>{{ preview.body.reason }}</dd></dl><p>{{ t('Confirm the selected account and these details before saving.', 'Confirmez le compte sélectionné et ces informations avant d’enregistrer.') }}</p><button type="button" class="secondary" :disabled="busy" @click="preview = null">{{ t('Cancel', 'Annuler') }}</button><button type="button" class="secondary" :disabled="busy" @click="confirm">{{ t('Confirm enrollment', 'Confirmer l’inscription') }}</button></div>
   </section>
 </template>
 <style scoped>

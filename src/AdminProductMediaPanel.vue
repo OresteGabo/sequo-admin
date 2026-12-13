@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatAdminDateTime, t } from './adminLocale'
 import { referenceText } from "./adminReferences";
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import type { AdminControlRequest, AdminControlField } from './adminControls.ts'
@@ -8,7 +9,7 @@ import { decodeProductMedia, genericUploadIntent, mediaIntent, mediaPath, type P
 const props = defineProps<{ request: AdminControlRequest; actorId: string; initialProductId?: string }>()
 const emit = defineEmits<{ changed: [] }>()
 const productId = ref(props.initialProductId ?? '')
-const productField: AdminControlField = { name: 'productId', label: 'Product', type: 'string', location: 'path', required: true, maxLength: 128 }
+const productField = computed<AdminControlField>(() => ({ name: 'productId', label: t('Product', 'Produit'), type: 'string', location: 'path', required: true, maxLength: 128 }))
 const state = shallowRef<ProductMediaState | null>(null)
 const busy = ref(false); const error = ref(''); const message = ref(''); const reason = ref('')
 const video = ref<HTMLVideoElement | null>(null)
@@ -18,13 +19,17 @@ const genericFile = shallowRef<{ file: File; url: string } | null>(null); const 
 const pending = shallowRef<{ path: string; body: unknown } | null>(null)
 let generation = 0
 const preview = computed(() => capture.value?.url ?? genericFile.value?.url ?? state.value?.previewDataUrl ?? (state.value?.product.imageUrl === state.value?.approvedGenericImageUrl ? state.value?.approvedGenericImageUrl : null))
+const frenchMediaLabels: Record<string, string> = {
+  ACTIVE: 'Actif', INACTIVE: 'Inactif', ARCHIVED: 'Archivé', SellerSpecific: 'Produit propre au vendeur', GenericSealedItem: 'Produit standard scellé',
+}
+const mediaLabel = (value: string) => t(value, frenchMediaLabels[value] ?? value)
 function stopCamera() { stream?.getTracks().forEach(track => track.stop()); stream = null; streaming.value = false }
 function clearCapture() { if (capture.value) URL.revokeObjectURL(capture.value.url); if (genericFile.value) URL.revokeObjectURL(genericFile.value.url); capture.value = null; genericFile.value = null; genericApproved.value = false }
 function reset() { generation++; stopCamera(); clearCapture(); state.value = null; pending.value = null; reason.value = ''; error.value = ''; message.value = ''; busy.value = false }
 watch(() => [props.actorId, props.initialProductId], () => { reset(); productId.value = props.initialProductId ?? '' })
 watch(productId, () => reset())
 onBeforeUnmount(reset)
-function fail(value: unknown) { error.value = value instanceof Error ? value.message : 'Product media could not be read. Try again.' }
+function fail(value: unknown) { error.value = value instanceof Error ? value.message : t('Product media could not be read. Try again.', 'Impossible de consulter les images du produit. Réessayez.') }
 async function readback(id: string, version: number) {
   const result = await props.request<unknown>(mediaPath(id))
   if (version !== generation) return false
@@ -41,19 +46,19 @@ async function load() {
 async function startCamera() {
   if (!state.value || pending.value || busy.value || cameraStarting.value) return
   const version = generation; error.value = ''; stopCamera(); clearCapture()
-  if (!navigator.mediaDevices?.getUserMedia) { error.value = 'Live camera capture requires camera access on HTTPS or localhost. Use a supported browser and allow the camera.'; return }
+  if (!navigator.mediaDevices?.getUserMedia) { error.value = t('Live camera capture requires camera access on HTTPS or localhost. Use a supported browser and allow the camera.', 'La prise de photo nécessite l’accès à l’appareil photo sur une page HTTPS ou sur localhost. Utilisez un navigateur compatible et autorisez cet accès.'); return }
   cameraStarting.value = true
   try {
     const camera = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false })
     if (version !== generation) { camera.getTracks().forEach(track => track.stop()); return }
     stream = camera; streaming.value = true; await nextTick()
     if (video.value) { video.value.srcObject = camera; await video.value.play() }
-  } catch { if (version === generation) { stopCamera(); error.value = 'The camera could not start. Allow camera access or use another camera-enabled browser.' } }
+  } catch { if (version === generation) { stopCamera(); error.value = t('The camera could not start. Allow camera access or use another camera-enabled browser.', 'Impossible de démarrer l’appareil photo. Autorisez son accès ou utilisez un autre navigateur compatible.') } }
   finally { cameraStarting.value = false }
 }
 async function takePhoto() {
   const source = video.value
-  if (!source?.videoWidth || !source.videoHeight) { error.value = 'Wait for a live camera image, then capture again.'; return }
+  if (!source?.videoWidth || !source.videoHeight) { error.value = t('Wait for a live camera image, then capture again.', 'Attendez que l’image s’affiche, puis reprenez la photo.'); return }
   const version = generation
   const factor = Math.min(1, 1920 / Math.max(source.videoWidth, source.videoHeight))
   const canvas = document.createElement('canvas'); canvas.width = Math.max(1, Math.floor(source.videoWidth * factor)); canvas.height = Math.max(1, Math.floor(source.videoHeight * factor))
@@ -62,7 +67,7 @@ async function takePhoto() {
   const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9))
   if (version !== generation) return
   stopCamera()
-  if (!blob || blob.size > 8 * 1024 * 1024) { error.value = 'The camera image could not be prepared within the 8 MiB limit. Capture again.'; return }
+  if (!blob || blob.size > 8 * 1024 * 1024) { error.value = t('The camera image could not be prepared within the 8 MiB limit. Capture again.', 'Impossible de préparer la photo dans la limite de 8 Mio. Reprenez la photo.'); return }
   clearCapture()
   capture.value = { file: new File([blob], 'camera.jpg', { type: 'image/jpeg' }), capturedAt: new Date().toISOString(), deviceId: `admin-camera-${crypto.randomUUID()}`, url: URL.createObjectURL(blob) }
 }
@@ -70,7 +75,7 @@ function chooseGeneric(event: Event) {
   const file = (event.target as HTMLInputElement).files?.[0]
   clearCapture(); error.value = ''
   if (!file) return
-  if (file.type !== 'image/jpeg' || !/\.jpe?g$/i.test(file.name) || file.size <= 0 || file.size > 8 * 1024 * 1024) { error.value = 'Choose a JPEG image of at most 8 MiB.'; return }
+  if (file.type !== 'image/jpeg' || !/\.jpe?g$/i.test(file.name) || file.size <= 0 || file.size > 8 * 1024 * 1024) { error.value = t('Choose a JPEG image of at most 8 MiB.', 'Choisissez une image JPEG de 8 Mio maximum.'); return }
   genericFile.value = { file, url: URL.createObjectURL(file) }
 }
 async function submit(intent: { path: string; body: unknown }) {
@@ -80,9 +85,9 @@ async function submit(intent: { path: string; body: unknown }) {
     await props.request(intent.path, true, 'POST', intent.body)
     if (version !== generation) return
     state.value = null
-    if (await readback(id, version)) { pending.value = null; clearCapture(); message.value = 'Server state read back. Review the recorded photo and publication status below.'; emit('changed') }
+    if (await readback(id, version)) { pending.value = null; clearCapture(); message.value = t('Server state read back. Review the recorded photo and publication status below.', 'Données du serveur vérifiées. Vérifiez la photo enregistrée et le statut de publication ci-dessous.'); emit('changed') }
   } catch (e) {
-    if (version === generation) { state.value = null; fail(e); error.value += ' The change may have reached the server. Retry the identical action or refresh and review; no local success is assumed.' }
+    if (version === generation) { state.value = null; fail(e); error.value += t(' The change may have reached the server. Retry the identical action or refresh and review; no local success is assumed.', ' La modification a peut-être atteint le serveur. Relancez exactement la même action ou actualisez pour vérifier son résultat.') }
   } finally { if (version === generation) busy.value = false }
 }
 async function act(action: 'generic' | 'generic-file' | 'camera' | 'ACTIVE' | 'INACTIVE') {
@@ -91,7 +96,7 @@ async function act(action: 'generic' | 'generic-file' | 'camera' | 'ACTIVE' | 'I
     const key = crypto.randomUUID()
     let intent: { path: string; body: unknown }
     if (action === 'camera') {
-      if (!capture.value) throw new Error('Capture an actual camera photograph first.')
+      if (!capture.value) throw new Error(t('Capture an actual camera photograph first.', 'Prenez d’abord une photo avec l’appareil photo.'))
       // Shared validation keeps reason, revision and retry identity identical to other media writes.
       const base = mediaIntent(current, reason.value, key, 'INACTIVE').body
       const body = new FormData()
@@ -99,10 +104,15 @@ async function act(action: 'generic' | 'generic-file' | 'camera' | 'ACTIVE' | 'I
       body.set('file', capture.value.file); body.set('capturedAt', capture.value.capturedAt); body.set('deviceId', capture.value.deviceId)
       intent = { path: mediaPath(current.product.id) + '/photos/camera', body }
     } else if (action === 'generic-file') {
-      if (!genericFile.value) throw new Error('Choose the standard product image to approve first.')
+      if (!genericFile.value) throw new Error(t('Choose the standard product image to approve first.', 'Choisissez d’abord l’image du produit standard à approuver.'))
       intent = genericUploadIntent(current, reason.value, key, genericFile.value.file, genericApproved.value)
     } else intent = mediaIntent(current, reason.value, key, action)
-    if (!window.confirm(`${action === 'camera' ? 'Upload this actual camera photograph' : action === 'generic' || action === 'generic-file' ? 'Approve and attach this generic image' : action === 'ACTIVE' ? 'Publish this product' : 'Deactivate this product'} for “${current.product.name}”? The server will record your identity and reason.`)) return
+    const operation = action === 'camera'
+      ? t('Upload this actual camera photograph', 'Importer cette photo prise avec l’appareil photo')
+      : action === 'generic' || action === 'generic-file'
+        ? t('Approve and attach this generic image', 'Approuver et joindre cette image générique')
+        : action === 'ACTIVE' ? t('Publish this product', 'Publier ce produit') : t('Deactivate this product', 'Désactiver ce produit')
+    if (!window.confirm(t(`${operation} for “${current.product.name}”? The server will record your identity and reason.`, `${operation} · « ${current.product.name} » ? Le serveur enregistrera votre identité et votre motif.`))) return
     await submit(intent)
   } catch (e) { fail(e) }
 }
@@ -114,7 +124,7 @@ async function retry() {
   try {
     await props.request(intent.path, true, 'POST', intent.body)
     if (version !== generation) return
-    if (await readback(id, version)) { pending.value = null; clearCapture(); message.value = 'Server state read back after retry.'; emit('changed') }
+    if (await readback(id, version)) { pending.value = null; clearCapture(); message.value = t('Server state read back after retry.', 'Données du serveur vérifiées après la relance.'); emit('changed') }
   } catch (e) { if (version === generation) { state.value = null; fail(e) } }
   finally { if (version === generation) busy.value = false }
 }
@@ -123,18 +133,18 @@ async function reviewUncertain() { pending.value = null; await load() }
 
 <template>
   <section class="media-panel" aria-labelledby="media-panel-heading">
-    <header><div><h3 id="media-panel-heading">Product photos and publication</h3><p>Use a live photograph when the product policy requires it, or the SEQUO-approved image for a standard product.</p></div></header>
-    <form class="media-load" @submit.prevent="load"><label>Product<AdminReferenceInput v-model="productId" :field="productField" :request="request" :disabled="busy || !!pending" /></label><button :disabled="busy || !!pending" type="submit">{{ busy ? 'Reading…' : 'Read product' }}</button></form>
+    <header><div><h3 id="media-panel-heading">{{ t('Product photos and publication', 'Photos et publication du produit') }}</h3><p>{{ t('Use a live photograph when the product policy requires it, or the SEQUO-approved image for a standard product.', 'Prenez une photo lorsque la règle du produit l’exige, ou utilisez l’image approuvée par SEQUO pour un produit standard.') }}</p></div></header>
+    <form class="media-load" @submit.prevent="load"><label>{{ t('Product', 'Produit') }}<AdminReferenceInput v-model="productId" :field="productField" :request="request" :disabled="busy || !!pending" /></label><button :disabled="busy || !!pending" type="submit">{{ busy ? t('Reading…', 'Chargement…') : t('Read product', 'Consulter le produit') }}</button></form>
     <p v-if="error" role="alert" class="media-error">{{ error }}</p><p v-if="message" role="status">{{ message }}</p>
-    <div v-if="pending" class="media-warning"><p>The result is unconfirmed. Retry keeps your original photo and details. Check the recorded history before leaving this page; reloading clears the pending upload.</p><button :disabled="busy" @click="retry">Retry identical action</button><button :disabled="busy" @click="reviewUncertain">Refresh and review server state</button></div>
+    <div v-if="pending" class="media-warning"><p>{{ t('The result is unconfirmed. Retry keeps your original photo and details. Check the recorded history before leaving this page; reloading clears the pending upload.', 'Le résultat reste à confirmer. La relance conserve la photo et les données d’origine. Vérifiez l’historique avant de quitter la page. Recharger la page efface l’envoi en attente.') }}</p><button :disabled="busy" @click="retry">{{ t('Retry identical action', 'Relancer la même action') }}</button><button :disabled="busy" @click="reviewUncertain">{{ t('Refresh and review server state', 'Actualiser et vérifier les données du serveur') }}</button></div>
     <div v-if="state" class="media-state">
-      <div><h4>{{ state.product.name }}</h4><p>{{ state.product.status }} · {{ state.product.kind }} · {{ state.product.photoRequired ? 'Camera photo required' : 'Existing product photo policy' }}</p><p>Recorded capture: {{ state.product.cameraVerified ? 'Uploaded through camera validation' : 'No validated camera upload' }}<span v-if="state.product.capturedAtLabel"> · {{ state.product.capturedAtLabel }}</span></p></div>
-      <img v-if="preview" :src="preview" alt="Current or newly captured product photograph" class="media-preview" /><p v-else>No preview is available for this product.</p>
-      <div v-if="state.product.kind === 'SellerSpecific'" class="media-camera"><video v-if="streaming" ref="video" autoplay playsinline muted aria-label="Live product camera" /><button :disabled="busy || !!pending || streaming || cameraStarting" @click="startCamera">Start live camera</button><button v-if="streaming" :disabled="busy" @click="takePhoto">Capture photograph</button><button v-if="streaming" @click="stopCamera">Cancel camera</button><p>JPEG photos up to 8 MB.</p></div>
-      <div v-else><label>Standard product image (JPEG, up to 8 MiB)<input type="file" accept="image/jpeg,.jpg,.jpeg" :disabled="busy || !!pending" @change="chooseGeneric" /></label><label class="generic-approval"><input v-model="genericApproved" type="checkbox" :disabled="busy || !!pending || !genericFile" />I approve this generic image for this standard product on behalf of SEQUO.</label><p v-if="!state.approvedGenericImageUrl">No preset generic image is configured. You can explicitly approve and upload a standard product image here.</p></div>
-      <label>Reason for change<textarea v-model="reason" maxlength="1000" :disabled="busy || !!pending" /></label>
-      <div class="media-actions"><button v-if="state.product.kind === 'SellerSpecific'" :disabled="busy || !!pending || !capture || !reason.trim()" @click="act('camera')">Upload captured photo</button><template v-else><button :disabled="busy || !!pending || !genericFile || !genericApproved || !reason.trim()" @click="act('generic-file')">Approve and upload generic image</button><button v-if="state.approvedGenericImageUrl" :disabled="busy || !!pending || !reason.trim()" @click="act('generic')">Use preset approved image</button></template><button :disabled="busy || !!pending || !reason.trim() || state.product.status === 'ACTIVE'" @click="act('ACTIVE')">Publish product</button><button :disabled="busy || !!pending || !reason.trim() || state.product.status !== 'ACTIVE'" @click="act('INACTIVE')">Deactivate product</button></div>
-      <details><summary>Recorded media and publication history ({{ state.history.length }})</summary><ul><li v-for="event in state.history" :key="event.id">{{ event.createdAt }} · {{ event.action }} · {{ referenceText(event, 'actorUserId') }} — {{ event.reason }}</li></ul><p v-if="!state.history.length">No new media audit events. Existing legacy photos are retained.</p></details>
+      <div><h4>{{ state.product.name }}</h4><p>{{ mediaLabel(state.product.status) }} · {{ mediaLabel(state.product.kind) }} · {{ state.product.photoRequired ? t('Camera photo required', 'Prise de photo requise') : t('Existing product photo policy', 'Règle photo actuelle du produit') }}</p><p>{{ t('Recorded capture:', 'Photo enregistrée :') }} {{ state.product.cameraVerified ? t('Uploaded through camera validation', 'Photo prise et validée via l’appareil photo') : t('No validated camera upload', 'Aucune prise de photo validée') }}<span v-if="state.product.capturedAtLabel"> · {{ state.product.capturedAtLabel }}</span></p></div>
+      <img v-if="preview" :src="preview" :alt="t('Current or newly captured product photograph', 'Photo actuelle ou nouvellement prise du produit')" class="media-preview" /><p v-else>{{ t('No preview is available for this product.', 'Aucun aperçu disponible pour ce produit.') }}</p>
+      <div v-if="state.product.kind === 'SellerSpecific'" class="media-camera"><video v-if="streaming" ref="video" autoplay playsinline muted :aria-label="t('Live product camera', 'Aperçu de l’appareil photo')" /><button :disabled="busy || !!pending || streaming || cameraStarting" @click="startCamera">{{ t('Start live camera', 'Ouvrir l’appareil photo') }}</button><button v-if="streaming" :disabled="busy" @click="takePhoto">{{ t('Capture photograph', 'Prendre une photo') }}</button><button v-if="streaming" @click="stopCamera">{{ t('Cancel camera', 'Fermer l’appareil photo') }}</button><p>{{ t('JPEG photos up to 8 MB.', 'Photos JPEG de 8 Mo maximum.') }}</p></div>
+      <div v-else><label>{{ t('Standard product image (JPEG, up to 8 MiB)', 'Image du produit standard (JPEG, 8 Mio maximum)') }}<input type="file" accept="image/jpeg,.jpg,.jpeg" :disabled="busy || !!pending" @change="chooseGeneric" /></label><label class="generic-approval"><input v-model="genericApproved" type="checkbox" :disabled="busy || !!pending || !genericFile" />{{ t('I approve this generic image for this standard product on behalf of SEQUO.', 'J’approuve cette image générique pour ce produit standard au nom de SEQUO.') }}</label><p v-if="!state.approvedGenericImageUrl">{{ t('No preset generic image is configured. You can explicitly approve and upload a standard product image here.', 'Aucune image générique prédéfinie. Vous pouvez approuver et importer une image pour ce produit standard ici.') }}</p></div>
+      <label>{{ t('Reason for change', 'Motif de la modification') }}<textarea v-model="reason" maxlength="1000" :disabled="busy || !!pending" /></label>
+      <div class="media-actions"><button v-if="state.product.kind === 'SellerSpecific'" :disabled="busy || !!pending || !capture || !reason.trim()" @click="act('camera')">{{ t('Upload captured photo', 'Importer la photo prise') }}</button><template v-else><button :disabled="busy || !!pending || !genericFile || !genericApproved || !reason.trim()" @click="act('generic-file')">{{ t('Approve and upload generic image', 'Approuver et importer l’image générique') }}</button><button v-if="state.approvedGenericImageUrl" :disabled="busy || !!pending || !reason.trim()" @click="act('generic')">{{ t('Use preset approved image', 'Utiliser l’image prédéfinie approuvée') }}</button></template><button :disabled="busy || !!pending || !reason.trim() || state.product.status === 'ACTIVE'" @click="act('ACTIVE')">{{ t('Publish product', 'Publier le produit') }}</button><button :disabled="busy || !!pending || !reason.trim() || state.product.status !== 'ACTIVE'" @click="act('INACTIVE')">{{ t('Deactivate product', 'Désactiver le produit') }}</button></div>
+      <details><summary>{{ t('Recorded media and publication history', 'Historique des images et de la publication') }} ({{ state.history.length }})</summary><ul><li v-for="event in state.history" :key="event.id">{{ t(event.createdAt, formatAdminDateTime(event.createdAt)) }} · {{ event.action }} · {{ referenceText(event, 'actorUserId') }} — {{ event.reason }}</li></ul><p v-if="!state.history.length">{{ t('No new media audit events. Existing legacy photos are retained.', 'Aucun nouvel événement lié aux images. Les anciennes photos sont conservées.') }}</p></details>
     </div>
   </section>
 </template>

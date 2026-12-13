@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, ref } from "vue";
+import { adminLanguage, t } from "./adminLocale";
+import { computed, nextTick, onBeforeUnmount, ref } from "vue";
 
 const props = defineProps<{
   request: () => Promise<{ linkToken: string; expiresAt: string }>;
@@ -8,20 +9,33 @@ const props = defineProps<{
 const dialog = ref<HTMLDialogElement | null>(null);
 const copyButton = ref<HTMLButtonElement | null>(null);
 const linkToken = ref("");
-const expiryLabel = ref("");
-const status = ref("");
-const error = ref("");
+const messages = {
+  expired: ["This linking key expired. Generate a new one to try again.", "Cette clé d’association a expiré. Générez-en une nouvelle pour réessayer."],
+  signInRequired: ["Sign out, then sign in again as Owner using an email code or phone approval before generating a key.", "Déconnectez-vous, puis reconnectez-vous en tant que propriétaire avec un code par e-mail ou une approbation sur téléphone avant de générer une clé."],
+  generationFailed: ["Could not generate an Apple linking key. Try again.", "Impossible de générer une clé d’association Apple. Réessayez."],
+  copied: ["Linking key copied.", "Clé d’association copiée."],
+  manualCopy: ["Select the linking key and copy it manually.", "Sélectionnez la clé d’association et copiez-la manuellement."],
+} as const;
+function displayMessage(key: keyof typeof messages): string {
+  const [english, french] = messages[key];
+  return t(english, french);
+}
+const status = ref<keyof typeof messages | "">("");
+const error = ref<keyof typeof messages | "">("");
 const pending = ref(false);
-let expiresAt = 0;
+const expiresAt = ref(0);
+const expiryLabel = computed(() => new Date(expiresAt.value).toLocaleTimeString(
+  adminLanguage.value === 'fr' ? 'fr-FR' : undefined,
+  { hour: 'numeric', minute: '2-digit' },
+));
 let expiryTimer: number | undefined;
 let generation = 0;
 
 function clearKey() {
   window.clearTimeout(expiryTimer);
   expiryTimer = undefined;
-  expiresAt = 0;
+  expiresAt.value = 0;
   linkToken.value = "";
-  expiryLabel.value = "";
 }
 
 function reset() {
@@ -39,7 +53,7 @@ function closeDialog() {
 
 function expireKey() {
   clearKey();
-  status.value = "This linking key expired. Generate a new one to try again.";
+  status.value = "expired";
 }
 
 async function generateKey() {
@@ -59,9 +73,8 @@ async function generateKey() {
       expireKey();
       return;
     }
-    expiresAt = expiry;
+    expiresAt.value = expiry;
     linkToken.value = result.linkToken;
-    expiryLabel.value = new Date(expiry).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
     expiryTimer = window.setTimeout(expireKey, expiry - Date.now());
     await nextTick();
     if (requestGeneration === generation) copyButton.value?.focus();
@@ -69,9 +82,7 @@ async function generateKey() {
     if (requestGeneration === generation) {
       const needsOwnerSignIn = failure instanceof Error && "code" in failure &&
         failure.code === "apple_link_admin_session_required";
-      error.value = needsOwnerSignIn
-        ? "Sign out, then sign in again as Owner using an email code or phone approval before generating a key."
-        : "Could not generate an Apple linking key. Try again.";
+      error.value = needsOwnerSignIn ? "signInRequired" : "generationFailed";
     }
   } finally {
     if (requestGeneration === generation) pending.value = false;
@@ -80,16 +91,16 @@ async function generateKey() {
 
 async function copyKey() {
   if (!linkToken.value) return;
-  if (Date.now() >= expiresAt) {
+  if (Date.now() >= expiresAt.value) {
     expireKey();
     return;
   }
   const requestGeneration = generation;
   try {
     await navigator.clipboard.writeText(linkToken.value);
-    if (requestGeneration === generation && linkToken.value) status.value = "Linking key copied.";
+    if (requestGeneration === generation && linkToken.value) status.value = "copied";
   } catch {
-    if (requestGeneration === generation && linkToken.value) status.value = "Select the linking key and copy it manually.";
+    if (requestGeneration === generation && linkToken.value) status.value = "manualCopy";
   }
 }
 
@@ -98,7 +109,7 @@ onBeforeUnmount(reset);
 
 <template>
   <button class="text-button apple-link-trigger" type="button" @click="dialog?.showModal()">
-    Link Apple to Owner account
+    {{ t('Link Apple to Owner account', 'Associer Apple au compte Propriétaire') }}
   </button>
   <dialog
     ref="dialog"
@@ -108,28 +119,34 @@ onBeforeUnmount(reset);
     @cancel.prevent="closeDialog"
     @keydown.stop
   >
-    <h2 id="apple-link-title">Link Apple to Owner account</h2>
-    <p id="apple-link-instructions">
+    <h2 id="apple-link-title">{{ t('Link Apple to Owner account', 'Associer Apple au compte Propriétaire') }}</h2>
+    <p v-if="adminLanguage === 'fr'" id="apple-link-instructions">
+      Sur l’écran de connexion de l’application Sequo sur iPhone, ouvrez <strong>… Autres options</strong>
+      et choisissez <strong>Associer Apple au compte Propriétaire</strong>. Collez la clé, puis sélectionnez
+      <strong>Partager mon adresse e-mail</strong> en utilisant l’adresse de votre compte propriétaire.
+      Si vous êtes déjà connecté, allez d’abord dans <strong>Réglages → Changer de compte</strong>.
+    </p>
+    <p v-else id="apple-link-instructions">
       On the Sequo Customer sign-in screen on iPhone, open <strong>… More sign-in options</strong>
       and select <strong>Link Apple to Owner account</strong>. Paste the key, then choose
       <strong>Share My Email</strong> with your Owner address.
       If you’re already signed in, go to <strong>Settings → Switch account</strong> first.
     </p>
-    <p>The key works once and expires in 5 minutes.</p>
+    <p>{{ t('The key works once and expires in 5 minutes.', 'La clé est à usage unique et expire après 5 minutes.') }}</p>
     <div v-if="linkToken" class="apple-link-key">
-      <label for="owner-apple-link-key">One-time linking key</label>
+      <label for="owner-apple-link-key">{{ t('One-time linking key', 'Clé d’association à usage unique') }}</label>
       <div>
         <input id="owner-apple-link-key" :value="linkToken" readonly autocomplete="off" :spellcheck="false" />
-        <button ref="copyButton" class="secondary" type="button" @click="copyKey">Copy key</button>
+        <button ref="copyButton" class="secondary" type="button" @click="copyKey">{{ t('Copy key', 'Copier la clé') }}</button>
       </div>
-      <small>Expires at {{ expiryLabel }}</small>
+      <small>{{ t('Expires at', 'Expire à') }} {{ expiryLabel }}</small>
     </div>
-    <p v-if="status" class="notice-text" role="status">{{ status }}</p>
-    <p v-if="error" class="error-text" role="alert">{{ error }}</p>
+    <p v-if="status" class="notice-text" role="status">{{ displayMessage(status) }}</p>
+    <p v-if="error" class="error-text" role="alert">{{ displayMessage(error) }}</p>
     <div class="dialog-actions">
-      <button class="secondary" type="button" @click="closeDialog">Close</button>
+      <button class="secondary" type="button" @click="closeDialog">{{ t('Close', 'Fermer') }}</button>
       <button v-if="!linkToken" type="button" :disabled="pending" autofocus @click="generateKey">
-        {{ pending ? "Generating…" : "Generate key" }}
+        {{ pending ? t('Generating…', 'Génération…') : t('Generate key', 'Générer une clé') }}
       </button>
     </div>
   </dialog>

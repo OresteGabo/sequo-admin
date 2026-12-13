@@ -2,6 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { canManageAccount, grantableRoles, hasAdminRole, isOwner } from "./adminPermissions";
 import AdminIcon from "./AdminIcon.vue";
+import { adminLanguage, formatAdminDateTime, t } from "./adminLocale";
+import { translateAdminControlCopy } from "./adminControlCopy";
 import AdminReferenceInput from "./AdminReferenceInput.vue";
 import { hasAdminReference, referenceText, referenceDisplayValue, referenceDisplayTree, referenceForId, referenceSearchQuery, humanRecordEntries } from "./adminReferences";
 import CatalogOptionsEditor from "./CatalogOptionsEditor.vue";
@@ -65,7 +67,10 @@ type PendingIntent = {
 const pending = ref<PendingIntent | null>(null);
 const loadedProductId = ref("");
 const loadedMerchantId = ref("");
-const lastReadAt = ref("");
+const lastReadAt = ref<number>();
+const lastReadTime = computed(() => lastReadAt.value === undefined ? "" : new Date(lastReadAt.value).toLocaleTimeString(
+  adminLanguage.value === "fr" ? "fr-FR" : undefined, { hour: "2-digit", minute: "2-digit" },
+));
 let generation = 0;
 const action = computed(() =>
   selected.value?.actions.find((item) => item.id === actionId.value),
@@ -189,6 +194,12 @@ function text(value: unknown): string {
       .join(" · ");
   return String(value);
 }
+function controlCopy(value: string): string {
+  return translateAdminControlCopy(value, adminLanguage.value);
+}
+function enumLabel(value: string): string {
+  return controlCopy(human(value));
+}
 function human(value: string): string {
   const tiers: Record<string, string> = { ADMIN: "Operations (support included)", STAFF_MANAGER: "Staff manager", SUPER_ADMIN: "Owner", SUPPORT_AGENT: "Legacy support (read only)" };
   if (tiers[value]) return tiers[value]!;
@@ -200,12 +211,12 @@ function human(value: string): string {
 function format(value: unknown, kind?: string): string {
   if (value === null || value === undefined) return "—";
   if (kind === "money" && typeof value === "number")
-    return `${value.toLocaleString()} CFA`;
+    return `${value.toLocaleString(adminLanguage.value === "fr" ? "fr-FR" : undefined)} CFA`;
   if (kind === "date" && typeof value === "string")
     return Number.isNaN(Date.parse(value))
       ? value
-      : new Date(value).toLocaleString();
-  if (kind === "boolean") return value ? "Yes" : "No";
+      : adminLanguage.value === "fr" ? formatAdminDateTime(value) : new Date(value).toLocaleString();
+  if (kind === "boolean") return value ? t("Yes", "Oui") : t("No", "Non");
   if (Array.isArray(value)) {
     if (
       value.every((item) =>
@@ -213,10 +224,10 @@ function format(value: unknown, kind?: string): string {
       ) &&
       value.join(", ").length <= 80
     )
-      return value.join(", ") || "None";
-    return `${value.length} ${value.length === 1 ? "entry" : "entries"}`;
+      return value.join(", ") || t("None", "Aucun");
+    return `${value.length} ${value.length === 1 ? t("entry", "entrée") : t("entries", "entrées")}`;
   }
-  if (typeof value === "object") return `${Object.keys(value).length} fields`;
+  if (typeof value === "object") return `${Object.keys(value).length} ${t("fields", "champs")}`;
   return text(value);
 }
 function reset(
@@ -273,7 +284,7 @@ const selectedIncident = computed(() => {
   return {
     holder,
     canResolveBeforePickup,
-    holderLabel: incidentHolders[holder] ?? incidentHolders.UNKNOWN,
+    holderLabel: incidentHolders[holder] ?? "Unconfirmed",
     reason: incidentReasons[reasonCode] ?? 'Field problem reported',
     note: typeof note === 'string' ? note.trim() : '',
     instruction: canResolveBeforePickup
@@ -325,7 +336,7 @@ function openRecord(row: Record<string, unknown>) {
 }
 function chooseAction(id: string) {
   if (pending.value) {
-    error.value = "Review the pending action before starting another one.";
+    error.value = t("Review the pending action before starting another one.", "Examinez l’action en attente avant d’en commencer une autre.");
     return;
   }
   actionId.value = id;
@@ -348,7 +359,7 @@ async function refresh() {
     error.value =
       failure instanceof Error
         ? failure.message
-        : "Choose a record to continue.";
+        : t("Choose a record to continue.", "Sélectionnez un dossier pour continuer.");
     return;
   }
   loading.value = true;
@@ -373,10 +384,7 @@ async function refresh() {
     if (!sameRecord && !pending.value && action.value && service.read.shape === "record") {
       reset(actionValues, action.value.fields, selectedRecord.value);
     }
-    lastReadAt.value = new Date().toLocaleTimeString([], {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
+    lastReadAt.value = Date.now();
     loadedProductId.value =
       typeof parameters.productId === "string" ? parameters.productId : "";
     loadedMerchantId.value =
@@ -391,7 +399,7 @@ async function refresh() {
     error.value =
       failure instanceof Error
         ? failure.message
-        : "Could not load these records. Try again.";
+        : t("Could not load these records. Try again.", "Impossible de charger ces dossiers. Réessayez.");
   } finally {
     if (requestGeneration === generation) loading.value = false;
   }
@@ -408,7 +416,7 @@ function prepareAction() {
   try {
     const values = structuredClone({ ...readValues, ...actionValues });
     if (action.value.id === 'resolve-cancellation' && !availableMerchantCancellationDecisions(selectedRecord.value).includes(String(values.decision))) {
-      throw new Error('Choose a decision offered by the current cancellation case.');
+      throw new Error(t("Choose a decision offered by the current cancellation case.", "Choisissez une décision proposée dans ce dossier d’annulation."));
     }
     buildAdminControlRequest(selected.value.id, action.value.id, values);
     reviewedValues.value = values;
@@ -419,10 +427,10 @@ function prepareAction() {
       action.value.fields.some((field) =>
         ["expectedUpdatedAt", "expectedRevision"].includes(field.name) && !actionValues[field.name],
       )
-        ? "Select the current record above before reviewing this action."
+        ? t("Select the current record above before reviewing this action.", "Sélectionnez le dossier actuel ci-dessus avant d’examiner l’action.")
         : failure instanceof Error
           ? failure.message
-          : "Check the highlighted details.";
+          : t("Check the highlighted details.", "Vérifiez les informations signalées.");
   }
 }
 function storageKey(controlId = selected.value?.id) {
@@ -436,7 +444,7 @@ function resolveAfterReview() {
   if (!pending.value || busy.value) return;
   if (
     !window.confirm(
-      "Have you checked the current server records for this action? Resolving this review will not repeat the request.",
+      t("Have you checked the current server records for this action? Resolving this review will not repeat the request.", "Avez-vous vérifié les données serveur actuelles pour cette action ? Clore cet examen laisse la demande au même état."),
     )
   )
     return;
@@ -498,8 +506,8 @@ async function confirmAction() {
       uncertain.value = false;
       completed.value = true;
       notice.value = response.readback
-        ? "Action confirmed and current server records refreshed."
-        : "The server acknowledged the action. Review the recorded result below.";
+        ? t("Action confirmed and current server records refreshed.", "Action confirmée et données serveur actualisées.")
+        : t("The server acknowledged the action. Review the recorded result below.", "Le serveur a confirmé l’action. Vérifiez le résultat enregistré ci-dessous.");
       if (response.readback?.controlId === selected.value.id) {
         records.value = response.readback.rows;
         const id =
@@ -524,7 +532,7 @@ async function confirmAction() {
   } catch (failure) {
     if (requestGeneration !== generation) return;
     uncertain.value = true;
-    error.value = `${failure instanceof Error ? failure.message : "The request was not confirmed."} Refresh and inspect the record before trying again.`;
+    error.value = `${failure instanceof Error ? failure.message : t("The request was not confirmed.", "La demande n’a pas été confirmée.")} ${t("Refresh and inspect the record before trying again.", "Actualisez et examinez le dossier avant de réessayer.")}`;
   } finally {
     if (requestGeneration === generation) busy.value = false;
   }
@@ -570,11 +578,11 @@ function activateService(service?: AdminControlDescriptor) {
           if (stored.values[field.name] !== undefined)
             readValues[field.name] = stored.values[field.name];
         notice.value =
-          "A previously submitted action needs review. Its original request has been preserved; inspect the server records before continuing.";
+          t("A previously submitted action needs review. Its original request has been preserved; inspect the server records before continuing.", "Une action déjà envoyée doit être examinée. Sa demande initiale est conservée. Consultez les données du serveur avant de continuer.");
       }
     } catch {
       error.value =
-        "Could not read the previous action review. Inspect the server records before repeating an action.";
+        t("Could not read the previous action review. Inspect the server records before repeating an action.", "Impossible de lire l’examen précédent. Consultez les données du serveur avant de répéter l’action.");
       uncertain.value = true;
     }
   }
@@ -626,7 +634,7 @@ async function openAction(
 ) {
   await openControl(controlId, {});
   if (pending.value || busy.value) {
-    error.value = "Review the pending action before starting another one.";
+    error.value = t("Review the pending action before starting another one.", "Examinez l’action en attente avant d’en commencer une autre.");
     return;
   }
   chooseAction(nextActionId);
@@ -659,22 +667,22 @@ defineExpose({ refresh, openControl, openAction });
   <section
     v-if="services.length"
     class="operations-controls"
-    aria-label="Service controls"
+    :aria-label="t('Service controls', 'Commandes opérationnelles')"
   >
     <div class="section-caption">
       <div>
-        <span class="eyebrow">Manage this service</span>
-        <h2>Operational controls</h2>
+        <span class="eyebrow">{{ t('Manage this service', 'Gérer ce service') }}</span>
+        <h2>{{ t('Operational controls', 'Gestion opérationnelle') }}</h2>
       </div>
       <span class="subtle"
         >{{ services.length }}
-        {{ services.length === 1 ? "workspace" : "workspaces" }}</span
+        {{ services.length === 1 ? t('workspace', 'espace de gestion') : t('workspaces', 'espaces de gestion') }}</span
       >
     </div>
     <div
       class="control-services"
       role="tablist"
-      aria-label="Service workspaces"
+      :aria-label="t('Service workspaces', 'Espaces de gestion')"
     >
       <button
         v-for="service in services"
@@ -691,25 +699,24 @@ defineExpose({ refresh, openControl, openAction });
           ><AdminIcon
             :name="service.supported ? 'catalog' : 'lock'"
             :size="17" /></span
-        ><strong>{{ service.label }}</strong
+        ><strong>{{ controlCopy(service.label) }}</strong
         ><AdminIcon name="chevron_right" :size="16" />
       </button>
     </div>
     <article v-if="selected" class="panel control-workspace">
       <div class="panel-heading">
         <div>
-          <h3>{{ selected.label }}</h3>
-          <p>{{ selected.description }}</p>
+          <h3>{{ controlCopy(selected.label) }}</h3>
+          <p>{{ controlCopy(selected.description) }}</p>
         </div>
-        <span v-if="lastReadAt" class="subtle">Updated {{ lastReadAt }}</span>
+        <span v-if="lastReadTime" class="subtle">{{ t("Updated", "Mis à jour à") }} {{ lastReadTime }}</span>
       </div>
       <div v-if="!selected.supported" class="empty-state compact-empty">
         <AdminIcon name="lock" :size="28" />
-        <h3>Not available yet</h3>
+        <h3>{{ t('Not available yet', 'Bientôt disponible') }}</h3>
         <p>
           {{
-            selected.reason ||
-            "This capability needs a supported server workflow before it can be controlled here."
+            selected.reason ? controlCopy(selected.reason) : t("This capability needs a supported server workflow before it can be controlled here.", "Cette fonctionnalité nécessite un parcours serveur compatible.")
           }}
         </p>
       </div>
@@ -721,7 +728,7 @@ defineExpose({ refresh, openControl, openAction });
         >
           <label v-for="field in selected.read.fields" :key="field.name"
             ><span
-              >{{ field.label }}<small v-if="field.required"> *</small></span
+              >{{ controlCopy(field.label) }}<small v-if="field.required"> *</small></span
             ><select
               v-if="field.type === 'boolean'"
               v-model="readValues[field.name]"
@@ -730,21 +737,21 @@ defineExpose({ refresh, openControl, openAction });
                 v-if="!field.required && field.defaultValue === undefined"
                 :value="undefined"
               >
-                Any
+                {{ t('Any', 'Tous') }}
               </option>
-              <option :value="true">Yes</option>
-              <option :value="false">No</option></select
+              <option :value="true">{{ t('Yes', 'Oui') }}</option>
+              <option :value="false">{{ t('No', 'Non') }}</option></select
             ><select
               v-else-if="field.type === 'enum'"
               v-model="readValues[field.name]"
             >
-              <option v-if="!field.required" value="">Any</option>
+              <option v-if="!field.required" value="">{{ t('Any', 'Tous') }}</option>
               <option
                 v-for="option in fieldOptions(field)"
                 :key="option"
                 :value="option"
               >
-                {{ human(option) }}
+                {{ enumLabel(option) }}
               </option></select
             ><AdminReferenceInput
               v-else-if="hasAdminReference(field.name)"
@@ -762,28 +769,26 @@ defineExpose({ refresh, openControl, openAction });
                     : 'text'
               "
               :required="field.required"
-              :placeholder="field.placeholder"
+              :placeholder="field.placeholder && controlCopy(field.placeholder)"
               :maxlength="field.maxLength"
               :min="field.min"
               :max="field.max"
               :step="field.integer ? 1 : 'any'"
-            /><small v-if="field.description">{{
-              field.description
-            }}</small></label
+            /><small v-if="field.description">{{ controlCopy(field.description) }}</small></label
           ><button type="submit" class="secondary" :disabled="loading || busy">
-            <AdminIcon name="search" :size="16" />Load records
+            <AdminIcon name="search" :size="16" />{{ t('Load records', 'Charger les dossiers') }}
           </button>
         </form>
         <p v-if="error" class="error-text" role="alert">{{ error }}</p>
         <p v-if="notice" class="notice-text" role="status">{{ notice }}</p>
         <p v-if="selected.id === 'account-deletion-case' && selectedRecord?.accessRevocationDeferred" class="notice-text" role="status">
-          Access remains active while protected responsibilities are reassigned. Check the linked account before approving this request.
+          {{ t('Access remains active while protected responsibilities are reassigned. Check the linked account before approving this request.', 'L’accès reste actif pendant la réaffectation des responsabilités protégées. Vérifiez le compte associé avant d’approuver la demande.') }}
         </p>
         <div v-if="selected.read" class="resource-toolbar">
           <div>
             <strong>{{ visibleRecords.length }}</strong>
             <span class="subtle">{{
-              visibleRecords.length === 1 ? "record" : "records"
+              visibleRecords.length === 1 ? t('record', 'dossier') : t('records', 'dossiers')
             }}</span>
           </div>
           <div class="resource-toolbar-actions">
@@ -791,13 +796,13 @@ defineExpose({ refresh, openControl, openAction });
               ><AdminIcon name="search" :size="16" /><input
                 v-model="search"
                 type="search"
-                aria-label="Search loaded service records"
-                placeholder="Search records…" /></label
+                :aria-label="t('Search loaded service records', 'Rechercher dans les dossiers chargés')"
+                :placeholder="t('Search records…', 'Rechercher des dossiers…')" /></label
             ><button
               class="icon-button secondary"
               type="button"
               :disabled="loading || busy"
-              aria-label="Refresh service records"
+              :aria-label="t('Refresh service records', 'Actualiser les dossiers')"
               @click="refresh"
             >
               <AdminIcon
@@ -809,19 +814,19 @@ defineExpose({ refresh, openControl, openAction });
           </div>
         </div>
         <div v-if="loading" class="empty-state compact-empty" role="status">
-          <span class="loader" />Loading current records…
+          <span class="loader" />{{ t('Loading current records…', 'Chargement des dossiers actuels…') }}
         </div>
         <div
           v-else-if="selected.read && !visibleRecords.length && !error"
           class="empty-state compact-empty"
         >
           <AdminIcon name="inventory_2" :size="28" />
-          <h3>No records to show</h3>
+          <h3>{{ t('No records to show', 'Aucun dossier à afficher') }}</h3>
           <p>
             {{
               selected.read.fields?.some((field) => field.required)
-                ? "Choose the required filters, then load records."
-                : "Records will appear here when this service has activity."
+                ? t('Choose the required filters, then load records.', 'Choisissez les filtres requis puis chargez les dossiers.')
+                : t('Records will appear here when this service has activity.', 'Les dossiers apparaîtront ici dès que le service aura de l’activité.')
             }}
           </p>
         </div>
@@ -833,9 +838,9 @@ defineExpose({ refresh, openControl, openAction });
             <thead>
               <tr>
                 <th v-for="column in selected.read.columns" :key="column.key">
-                  {{ column.label }}
+                  {{ controlCopy(column.label) }}
                 </th>
-                <th><span class="sr-only">Open record</span></th>
+                <th><span class="sr-only">{{ t('Open record', 'Ouvrir le dossier') }}</span></th>
               </tr>
             </thead>
             <tbody>
@@ -853,7 +858,7 @@ defineExpose({ refresh, openControl, openAction });
                     class="text-button"
                     @click="openRecord(row)"
                   >
-                    {{ caseQueues.includes(selected.id) ? 'Open case' : 'Manage' }}<AdminIcon name="chevron_right" :size="15" />
+                    {{ caseQueues.includes(selected.id) ? t('Open case', 'Ouvrir le dossier') : t('Manage', 'Gérer') }}<AdminIcon name="chevron_right" :size="15" />
                   </button>
                 </td>
               </tr>
@@ -868,7 +873,7 @@ defineExpose({ refresh, openControl, openAction });
             type="button"
             @click="openControl(link.id, link.values)"
           >
-            {{ link.label }}<AdminIcon name="arrow_forward" :size="15" />
+            {{ controlCopy(link.label) }}<AdminIcon name="arrow_forward" :size="15" />
           </button>
         </div>
         <MerchantStoreEditor
@@ -901,11 +906,11 @@ defineExpose({ refresh, openControl, openAction });
             emit('changed');
           "
         />
-        <aside v-if="selectedIncident" class="notice-text" aria-label="Reported delivery problem">
-          <strong>{{ selectedIncident.reason }}</strong>
-          <p>Parcel holder: {{ selectedIncident.holderLabel }}</p>
+        <aside v-if="selectedIncident" class="notice-text" :aria-label="t('Reported delivery problem', 'Problème de livraison signalé')">
+          <strong>{{ controlCopy(selectedIncident.reason) }}</strong>
+          <p>{{ t("Parcel holder:", "Détenteur du colis :") }} {{ controlCopy(selectedIncident.holderLabel) }}</p>
           <p v-if="selectedIncident.note">{{ selectedIncident.note }}</p>
-          <p>{{ selectedIncident.instruction }}</p>
+          <p>{{ controlCopy(selectedIncident.instruction) }}</p>
         </aside>
         <div
           v-if="
@@ -915,28 +920,28 @@ defineExpose({ refresh, openControl, openAction });
         >
           <div class="section-caption">
             <div>
-              <h3>Actions</h3>
+              <h3>{{ t('Actions', 'Actions') }}</h3>
               <p>
                 {{
                   selectedRecord
-                    ? "Review the selected record, then choose an action."
-                    : "Select a record above or choose a creation action."
+                    ? t('Review the selected record, then choose an action.', 'Examinez le dossier sélectionné puis choisissez une action.')
+                    : t('Select a record above or choose a creation action.', 'Sélectionnez un dossier ou choisissez une action de création.')
                 }}
               </p>
             </div>
             <select
               :value="actionId"
               :disabled="busy || confirmationOpen || !!pending"
-              aria-label="Choose service action"
+              :aria-label="t('Choose service action', 'Choisir une action')"
               @change="chooseAction(($event.target as HTMLSelectElement).value)"
             >
-              <option value="">Choose an action…</option>
+              <option value="">{{ t('Choose an action…', 'Choisir une action…') }}</option>
               <option
                 v-for="item in selected.actions"
                 :key="item.id"
                 :value="item.id"
               >
-                {{ item.label }}{{ canAct(item) ? "" : " · unavailable" }}
+                {{ controlCopy(item.label) }}{{ canAct(item) ? "" : t(' · unavailable', ' · indisponible') }}
               </option>
             </select>
           </div>
@@ -947,12 +952,11 @@ defineExpose({ refresh, openControl, openAction });
           >
             <p v-if="!canAct(action)" class="notice-text">
               {{
-                action.reason ||
-                (selectedIncident ? "Review the recorded parcel holder before taking this action." : "This action needs an additional administrator permission.")
+                action.reason ? controlCopy(action.reason) : (selectedIncident ? t("Review the recorded parcel holder before taking this action.", "Vérifiez qui détient le colis avant cette action.") : t("This action needs an additional administrator permission.", "Cette action exige une autorisation supplémentaire."))
               }}
             </p>
             <p v-else-if="action.description" class="subtle">
-              {{ action.description }}
+              {{ controlCopy(action.description) }}
             </p>
             <fieldset
               :disabled="
@@ -968,30 +972,30 @@ defineExpose({ refresh, openControl, openAction });
                   v-for="field in action.fields.filter(showActionField)"
                   :key="field.name"
                   ><span
-                    >{{ field.label
+                    >{{ controlCopy(field.label)
                     }}<small v-if="field.required || field.name === 'completionEvidence'"> *</small></span
                   ><select
                     v-if="field.type === 'boolean'"
                     v-model="actionValues[field.name]"
                   >
                     <option v-if="!field.required || field.requireTrue" :value="undefined">
-                      {{ field.requireTrue ? "Select…" : "Leave unchanged" }}
+                      {{ field.requireTrue ? t('Select…', 'Sélectionner…') : t('Leave unchanged', 'Conserver') }}
                     </option>
-                    <option :value="true">Yes</option>
-                    <option v-if="!field.requireTrue" :value="false">No</option></select
+                    <option :value="true">{{ t('Yes', 'Oui') }}</option>
+                    <option v-if="!field.requireTrue" :value="false">{{ t('No', 'Non') }}</option></select
                   ><select
                     v-else-if="field.type === 'enum'"
                     v-model="actionValues[field.name]"
                   >
                     <option value="">
-                      {{ field.required ? "Select…" : "Leave unchanged" }}
+                      {{ field.required ? t('Select…', 'Sélectionner…') : t('Leave unchanged', 'Conserver') }}
                     </option>
                     <option
                       v-for="option in fieldOptions(field, action)"
                       :key="option"
                       :value="option"
                     >
-                      {{ human(option) }}
+                      {{ enumLabel(option) }}
                     </option></select
                   ><textarea
                     v-else-if="
@@ -1005,12 +1009,12 @@ defineExpose({ refresh, openControl, openAction });
                     "
                     :required="field.required || field.name === 'completionEvidence'"
                     :maxlength="field.maxLength"
-                    :placeholder="field.placeholder"
+                    :placeholder="field.placeholder && controlCopy(field.placeholder)"
                     rows="3"
                   /><input
                     v-else-if="field.name === 'messageId'"
-                    :value="actionValues.messageId ? selectedRecord?.title ?? 'Selected message' : ''"
-                    readonly required placeholder="Select a message above"
+                    :value="actionValues.messageId ? selectedRecord?.title ?? t('Selected message', 'Message sélectionné') : ''"
+                    readonly required :placeholder="t('Select a message above', 'Sélectionnez un message ci-dessus')"
                   /><AdminReferenceInput
                     v-else-if="hasAdminReference(field.name)"
                     v-model="actionValues[field.name]"
@@ -1028,19 +1032,17 @@ defineExpose({ refresh, openControl, openAction });
                           : 'text'
                     "
                     :required="field.required"
-                    :placeholder="field.placeholder"
+                    :placeholder="field.placeholder && controlCopy(field.placeholder)"
                     :maxlength="field.maxLength"
                     :min="field.min"
                     :max="field.max"
                     :step="field.integer ? 1 : 'any'"
-                  /><small v-if="field.description">{{
-                    field.description
-                  }}</small></label
+                  /><small v-if="field.description">{{ controlCopy(field.description) }}</small></label
                 >
               </div>
               <div class="form-footer">
                 <p class="subtle">
-                  Changes are checked and recorded by the server.
+                  {{ t('Changes are checked and recorded by the server.', 'Le serveur vérifie et enregistre les modifications.') }}
                 </p>
                 <button
                   type="submit"
@@ -1050,7 +1052,7 @@ defineExpose({ refresh, openControl, openAction });
                     v-else
                     name="check"
                     :size="16"
-                  />{{ busy ? "Saving…" : "Review action" }}
+                  />{{ busy ? t('Saving…', 'Enregistrement…') : t('Review action', 'Examiner l’action') }}
                 </button>
               </div>
             </fieldset>
@@ -1061,7 +1063,7 @@ defineExpose({ refresh, openControl, openAction });
                 :disabled="busy"
                 @click="refresh"
               >
-                Refresh server records</button
+                {{ t('Refresh server records', 'Actualiser les données du serveur') }}</button
               ><button
                 v-if="
                   pending &&
@@ -1072,7 +1074,7 @@ defineExpose({ refresh, openControl, openAction });
                 :disabled="busy"
                 @click="reviewRetry"
               >
-                Review exact retry</button
+                {{ t('Review exact retry', 'Examiner la relance à l’identique') }}</button
               ><button
                 v-if="pending"
                 type="button"
@@ -1080,7 +1082,7 @@ defineExpose({ refresh, openControl, openAction });
                 :disabled="busy"
                 @click="resolveAfterReview"
               >
-                Resolve after review
+                {{ t('Resolve after review', 'Clore après examen') }}
               </button>
             </div>
             <button
@@ -1089,21 +1091,21 @@ defineExpose({ refresh, openControl, openAction });
               class="secondary"
               @click="chooseAction(actionId)"
             >
-              Start another action
+              {{ t('Start another action', 'Commencer une autre action') }}
             </button>
           </form>
         </div>
         <details v-if="selectedRecord" class="record-details">
-          <summary>Selected record details</summary>
+          <summary>{{ t('Selected record details', 'Détails du dossier sélectionné') }}</summary>
           <dl>
             <div v-for="([key, value]) in humanRecordEntries(selectedRecord)" :key="key">
-              <dt>{{ human(String(key)) }}</dt>
+              <dt>{{ enumLabel(String(key)) }}</dt>
               <dd>{{ text(referenceDisplayValue(selectedRecord!, String(key))) }}</dd>
             </div>
           </dl>
         </details>
         <details v-if="result !== null" class="record-details">
-          <summary>Recorded server result</summary>
+          <summary>{{ t('Recorded server result', 'Résultat enregistré sur le serveur') }}</summary>
           <pre>{{ JSON.stringify(referenceDisplayTree(result), null, 2) }}</pre>
         </details>
       </template>
@@ -1124,11 +1126,11 @@ defineExpose({ refresh, openControl, openAction });
         tabindex="-1"
       >
         <div class="confirm-icon"><AdminIcon name="shield" :size="25" /></div>
-        <h2 id="control-confirm-title">{{ action.label }}?</h2>
-        <p>{{ action.confirmation }}</p>
+        <h2 id="control-confirm-title">{{ controlCopy(action.label) }}{{ t("?", " ?") }}</h2>
+        <p>{{ controlCopy(action.confirmation) }}</p>
         <dl class="confirmation-values">
-          <div v-if="action.id === 'review-deletion'"><dt>Account</dt><dd>{{ referenceText(selectedRecord, 'userId') }}</dd></div>
-          <div v-if="action.id === 'resolve-cancellation'"><dt>Merchant order</dt><dd>{{ referenceText(selectedRecord, 'subOrderId') }}</dd></div>
+          <div v-if="action.id === 'review-deletion'"><dt>{{ t('Account', 'Compte') }}</dt><dd>{{ referenceText(selectedRecord, 'userId') }}</dd></div>
+          <div v-if="action.id === 'resolve-cancellation'"><dt>{{ t('Merchant order', 'Commande du commerçant') }}</dt><dd>{{ referenceText(selectedRecord, 'subOrderId') }}</dd></div>
           <div
             v-for="field in action.fields.filter(
               (field) =>
@@ -1140,8 +1142,8 @@ defineExpose({ refresh, openControl, openAction });
             )"
             :key="field.name"
           >
-            <dt>{{ field.label }}</dt>
-            <dd>{{ field.name === 'messageId' ? selectedRecord?.title ?? 'Selected message' : hasAdminReference(field.name) ? referenceForId(field.name, reviewedValues?.[field.name]) : text(reviewedValues?.[field.name]) }}</dd>
+            <dt>{{ controlCopy(field.label) }}</dt>
+            <dd>{{ field.name === 'messageId' ? selectedRecord?.title ?? t("Selected message", "Message sélectionné") : hasAdminReference(field.name) ? referenceForId(field.name, reviewedValues?.[field.name]) : text(reviewedValues?.[field.name]) }}</dd>
           </div>
         </dl>
         <div class="dialog-actions">
@@ -1151,9 +1153,9 @@ defineExpose({ refresh, openControl, openAction });
             autofocus
             @click="confirmationOpen = false"
           >
-            Cancel</button
+            {{ t('Cancel', 'Annuler') }}</button
           ><button type="button" :disabled="busy" @click="confirmAction">
-            Confirm action<AdminIcon name="arrow_forward" :size="16" />
+            {{ t('Confirm action', 'Confirmer l’action') }}<AdminIcon name="arrow_forward" :size="16" />
           </button>
         </div>
       </section>

@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import AdminLanguageSwitch from "./AdminLanguageSwitch.vue";
+import { adminLanguage, t } from "./adminLocale";
+import { translateAdminControlCopy } from "./adminControlCopy";
+import { workspaceText as w } from "./workspaceFrench";
 import { inspectForbiddenSession } from "./forbiddenSession";
 import { referenceText, clearAdminReferenceCache, referenceSearchQuery } from "./adminReferences";
 import { readAdminDirectory, type AdminDirectoryPage } from "./adminDirectory";
@@ -362,14 +366,14 @@ const canVerifyEmailCode = computed(
 );
 const googleLoginReady = computed(() => Boolean(googleWebClientId));
 const loginStatusLabel = computed(() => {
-  if (!loginStatus.value) return "Ready";
+  if (!loginStatus.value) return w("Ready");
   return humanize(loginStatus.value);
 });
 const loginCountdownLabel = computed(() => {
   if (!loginExpiresAt.value) return "";
   const remainingMs =
     new Date(loginExpiresAt.value).getTime() - currentTimeMs.value;
-  if (remainingMs <= 0) return "Expired";
+  if (remainingMs <= 0) return w("Expired");
   const totalSeconds = Math.ceil(remainingMs / 1000);
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = String(totalSeconds % 60).padStart(2, "0");
@@ -577,7 +581,7 @@ const dashboardCards = computed<DashboardCard[]>(() => {
     {
       label: "Merchant packages waiting",
       value: formatKnownCount(snapshot?.merchantFulfillment?.sellerBacklog),
-      detail: `${formatKnownCount(snapshot?.merchantFulfillment?.readyForPickup)} ready for pickup`,
+      detail: `${formatKnownCount(snapshot?.merchantFulfillment?.readyForPickup)} ${t("ready for pickup", "prêts pour la collecte")}`,
     },
     {
       label: "Active deliveries",
@@ -587,7 +591,7 @@ const dashboardCards = computed<DashboardCard[]>(() => {
     {
       label: "Relay overdue packages",
       value: formatKnownCount(snapshot?.relayOperations?.delayedParcels),
-      detail: `${formatKnownCount(snapshot?.relayOperations?.problemParcels)} relay problems`,
+      detail: `${formatKnownCount(snapshot?.relayOperations?.problemParcels)} ${t("relay problems", "incidents en point relais")}`,
     },
     {
       label: "Returns awaiting handoff",
@@ -645,6 +649,7 @@ const displayedOrders = computed(() => {
       order.paymentStatus,
       order.orderStatus,
       order.customerFacingStatus,
+      ...[order.serviceLevel, order.route, order.paymentStatus, order.orderStatus].map(humanize),
     ].some((value) => String(value).toLowerCase().includes(query));
   });
 });
@@ -698,7 +703,6 @@ onMounted(() => {
   window.addEventListener("pageshow", onWorkspacePageShow);
   workspacePollTimer = window.setInterval(() => {
     if (
-      autoRefresh.value &&
       isAuthenticated.value &&
       !activeLoading.value &&
       document.visibilityState === "visible"
@@ -1192,10 +1196,7 @@ async function loadRead<T>(
     const data = await read();
     if (version === sessionVersion) {
       apply(data);
-      lastUpdatedAt.value = new Date().toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
-      });
+      lastUpdatedAt.value = new Date();
     }
   } catch {
     if (version === sessionVersion) {
@@ -1240,7 +1241,7 @@ async function loadDirectory<T>(
     const data = await readAdminDirectory<T>(directory, filters, (path) => apiRequest(path));
     if (isCurrent()) {
       apply(data);
-      lastUpdatedAt.value = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      lastUpdatedAt.value = new Date();
     }
   } catch {
     if (isCurrent()) {
@@ -1457,13 +1458,15 @@ async function signOut() {
 }
 
 function formatCount(value: number): string {
-  return new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(
-    value,
-  );
+  return value.toLocaleString(t("en-US", "fr-FR"), { maximumFractionDigits: 0 });
+}
+
+function formatAmount(value: number, englishLocale?: string): string {
+  return value.toLocaleString(adminLanguage.value === "fr" ? "fr-FR" : englishLocale);
 }
 
 function humanize(value?: string | null): string {
-  if (!value) return "Not available";
+  if (!value) return w("Not available");
   const specialLabels: Record<string, string> = {
     ADMIN: "Operations (support included)",
     STAFF_MANAGER: "Staff manager",
@@ -1494,7 +1497,7 @@ function humanize(value?: string | null): string {
     YAS_TOGO: "Yas Togo",
     MOOV_AFRICA: "Moov Africa",
   };
-  return (
+  return w(
     specialLabels[value] ??
     value
       .toLowerCase()
@@ -1523,7 +1526,7 @@ function clearSession() {
   localFixtureTarget.value = null;
   commandOpen.value = false;
   mobileNavOpen.value = false;
-  lastUpdatedAt.value = "";
+  lastUpdatedAt.value = null;
   sectionRequest++;
   refreshInFlight = null;
   dashboardOverview.value = null;
@@ -1624,7 +1627,6 @@ const mobileNavOpen = ref(false);
 const commandOpen = ref(false);
 const commandQuery = ref("");
 const commandSearchInput = ref<HTMLInputElement | null>(null);
-const autoRefresh = ref(true);
 const partnerOnboarding = ref<InstanceType<typeof PartnerOnboardingPanel> | null>(null);
 const partnerSections: Partial<Record<SectionId, { kind: PartnerKind; label: string; icon: string }>> = {
   merchants: { kind: "VENDOR", label: "Add merchant", icon: "storefront" },
@@ -1646,7 +1648,14 @@ function pendingApplicationCount(kind?: PartnerKind): number {
 }
 
 function pendingApplicationDescription(kind: PartnerKind, count: number): string {
-  return `${formatCount(count)} pending ${kind === "HUB" ? "hub" : kind === "RIDER" ? "rider" : "merchant"} ${count === 1 ? "application" : "applications"}`;
+  const formattedCount = formatCount(count);
+  const kindLabel = kind === "HUB"
+    ? t("hub", "point relais")
+    : kind === "RIDER" ? t("rider", "livreur") : t("merchant", "commerçant");
+  return t(
+    `${formattedCount} pending ${kindLabel} ${count === 1 ? "application" : "applications"}`,
+    `${formattedCount} ${count === 1 ? "candidature" : "candidatures"} de ${kindLabel} en attente`,
+  );
 }
 
 async function loadPendingApplications() {
@@ -1672,7 +1681,14 @@ const controlRefreshKey = ref(0);
 const serviceControls = ref<InstanceType<typeof OperationsControlPanel> | null>(
   null,
 );
-const lastUpdatedAt = ref("");
+const lastUpdatedAt = ref<Date | null>(null);
+const lastSyncLabel = computed(() => {
+  if (!lastUpdatedAt.value) return w("Waiting for server records");
+  const time = lastUpdatedAt.value.toLocaleTimeString(adminLanguage.value === "fr" ? "fr-FR" : undefined, {
+    hour: "2-digit", minute: "2-digit",
+  });
+  return t(`Last synced ${time}`, `Dernière actualisation à ${time}`);
+});
 let workspacePollTimer: ReturnType<typeof window.setInterval> | null = null;
 const navigationGroups = computed(() =>
   [
@@ -1698,7 +1714,7 @@ const navigationGroups = computed(() =>
 );
 const commandResults = computed(() =>
   sections.filter((section) =>
-    `${section.label} ${section.description}`
+    `${w(section.label)} ${w(section.description)} ${section.label} ${section.description}`
       .toLowerCase()
       .includes(commandQuery.value.trim().toLowerCase()),
   ),
@@ -1712,7 +1728,7 @@ const userInitials = computed(() =>
     .join(""),
 );
 const todayLabel = computed(() =>
-  new Intl.DateTimeFormat("en-GB", {
+  new Intl.DateTimeFormat(t("en-GB", "fr-FR"), {
     day: "numeric",
     month: "long",
     year: "numeric",
@@ -1775,7 +1791,7 @@ const orderActivity = computed(() => {
     end.setDate(end.getDate() + 1);
     return {
       key: day.toISOString(),
-      label: day.toLocaleDateString("en-GB", { weekday: "short" }),
+      label: day.toLocaleDateString(t("en-GB", "fr-FR"), { weekday: "short" }),
       count: adminOrders.value.filter(
         (order) =>
           order.createdAt &&
@@ -1793,9 +1809,15 @@ const chartTotal = computed(() =>
 );
 const activityChartLabel = computed(() =>
   orderActivity.value
-    .map((day) => `${day.label}: ${day.count} orders`)
+    .map((day) => dailyOrdersLabel(day))
     .join(", "),
 );
+function dailyOrdersLabel(day: { label: string; count: number }): string {
+  return t(`${day.label}: ${day.count} orders`, `${day.label} : ${day.count} ${day.count === 1 ? "commande" : "commandes"}`);
+}
+function workspaceGroupLabel(label: string): string {
+  return translateAdminControlCopy(w(label), adminLanguage.value);
+}
 const exportRows = computed<Record<string, unknown>[]>(() =>
   activeSection.value === "users"
     ? (usersLoading.value || usersError.value ? [] : adminUsers.value)
@@ -1827,13 +1849,13 @@ watch(commandOpen, async (open) => {
 });
 function formatTimestamp(value?: string): string {
   return value && !Number.isNaN(Date.parse(value))
-    ? new Date(value).toLocaleString("en-GB", {
+    ? new Date(value).toLocaleString(t("en-GB", "fr-FR"), {
         day: "numeric",
         month: "short",
         hour: "2-digit",
         minute: "2-digit",
       })
-    : "Time unavailable";
+    : w("Time unavailable");
 }
 function statusTone(value: string): string {
   const status = value.toUpperCase();
@@ -2058,23 +2080,23 @@ function onWorkspaceLocation() {
 </script>
 
 <template>
-  <main v-if="!isAuthenticated" class="auth-shell" aria-label="Admin login">
+  <main v-if="!isAuthenticated" class="auth-shell" :aria-label="w('Admin login')">
     <section class="auth-story">
       <div class="auth-brand">
-        <span class="brand-lockup"><img class="brand-logo" src="/brand/sequo-logo-horizontal.svg" alt="SEQUO" /><span class="brand-caption">OPERATIONS</span></span>
+        <span class="brand-lockup"><img class="brand-logo" src="/brand/sequo-logo-horizontal.svg" alt="SEQUO" /><span class="brand-caption">{{ w("OPERATIONS") }}</span></span>
       </div>
       <div class="auth-story-content">
         <span class="auth-kicker"
-          ><span class="status-dot" /> One connected workspace</span
+          ><span class="status-dot" /> {{ w("One connected workspace") }}</span
         >
         <h1>
-          Everything in view.<br /><span>Every handoff<br />in control.</span>
+          {{ w("Everything in view.") }}<br /><span>{{ w("Every handoff") }}<br />{{ w("in control.") }}</span>
         </h1>
         <p>
-          Your merchants, deliveries and everyday decisions.<br
+          {{ w("Your merchants, deliveries and everyday decisions.") }}<br
             class="desktop-only"
           />
-          Together in one clear workspace.
+          {{ w("Together in one clear workspace.") }}
         </p>
         <div class="network-art" aria-hidden="true">
           <div class="network-grid" />
@@ -2096,7 +2118,7 @@ function onWorkspaceLocation() {
           </svg>
           <div class="network-node merchant-node">
             <AdminIcon name="storefront" :size="22" /><span
-              >Merchants<small>Ready for collection</small></span
+              >{{ w("Merchants") }}<small>{{ w("Ready for collection") }}</small></span
             ><span class="node-check"
               ><AdminIcon name="check" :size="13"
             /></span>
@@ -2105,37 +2127,38 @@ function onWorkspaceLocation() {
             <span class="node-icon"
               ><AdminIcon name="local_shipping" :size="24" /></span
             ><span
-              >Connected logistics<small>Every step, accounted for</small></span
+              >{{ w("Connected logistics") }}<small>{{ w("Every step, accounted for") }}</small></span
             >
           </div>
           <div class="network-node relay-node">
-            <AdminIcon name="inventory_2" :size="21" /><span>Relay points</span>
+            <AdminIcon name="inventory_2" :size="21" /><span>{{ w("Relay points") }}</span>
           </div>
         </div>
       </div>
       <div class="auth-story-footer">
-        <span>Built for the SEQUO team.</span>
+        <span>{{ w("Built for the SEQUO team.") }}</span>
       </div>
     </section>
     <section class="auth-form-panel">
       <div class="auth-topline">
-        <span>Administrator access</span
-        ><span v-if="developmentAccess" class="environment-badge"
-          >Local development</span
-        >
+        <span>{{ w("Administrator access") }}</span
+        ><div class="auth-topline-controls">
+          <span v-if="developmentAccess" class="environment-badge">{{ w("Local development") }}</span>
+          <AdminLanguageSwitch />
+        </div>
       </div>
       <div class="auth-form-wrap">
         <div class="auth-heading">
           <div class="auth-symbol"><AdminIcon name="shield" :size="25" /></div>
-          <h2>Welcome back</h2>
-          <p>Sign in to your SEQUO workspace.</p>
+          <h2>{{ w("Welcome back") }}</h2>
+          <p>{{ w("Sign in to your SEQUO workspace.") }}</p>
         </div>
         <div
           v-if="authLoading && accessToken && !currentUser"
           class="auth-restoring"
           role="status"
         >
-          <span class="loader" />Restoring your secure session…
+          <span class="loader" />{{ w("Restoring your secure session…") }}
         </div>
         <div v-if="developmentAccess" class="development-entry">
           <div>
@@ -2143,8 +2166,8 @@ function onWorkspaceLocation() {
               ><AdminIcon name="activity" :size="18"
             /></span>
             <div>
-              <strong>Your development workspace</strong>
-              <p>Explore the controls with isolated local data.</p>
+              <strong>{{ w("Your development workspace") }}</strong>
+              <p>{{ w("Explore the controls with isolated local data.") }}</p>
             </div>
           </div>
           <button
@@ -2154,14 +2177,14 @@ function onWorkspaceLocation() {
             @click="enterDevelopmentWorkspace"
           >
             <span v-if="developmentLoading" class="loader small" />{{
-              developmentLoading
+              w(developmentLoading
                 ? "Opening workspace…"
-                : "Enter development workspace"
+                : "Enter development workspace")
             }}<AdminIcon name="arrow_forward" :size="17" /></button
-          ><small>No password needed. Production access stays protected.</small>
+          ><small>{{ w("No password needed. Production access stays protected.") }}</small>
         </div>
         <div v-if="developmentAccess" class="auth-divider">
-          <span>or use your staff account</span>
+          <span>{{ w("or use your staff account") }}</span>
         </div>
         <button
           v-if="googleLoginReady"
@@ -2172,17 +2195,17 @@ function onWorkspaceLocation() {
         >
           <span class="google-letter" aria-hidden="true">G</span
           >{{
-            socialLoginLoading === "GOOGLE"
+            w(socialLoginLoading === "GOOGLE"
               ? "Opening Google…"
-              : "Continue with Google"
+              : "Continue with Google")
           }}
         </button>
         <div v-if="googleLoginReady" class="auth-divider">
-          <span>or continue with email</span>
+          <span>{{ w("or continue with email") }}</span>
         </div>
         <form class="staff-login-form" @submit.prevent="requestPhoneLogin">
           <label for="work-email"
-            >Work email<input
+            >{{ w("Work email") }}<input
               id="work-email"
               v-model="email"
               type="email"
@@ -2194,14 +2217,14 @@ function onWorkspaceLocation() {
           <div v-if="loginCode" class="approval-code-card" aria-live="polite">
             <AdminIcon name="phone" :size="24" />
             <div>
-              <small>Approval code</small><strong>{{ loginCode }}</strong>
-              <p>Match this code in your SEQUO mobile app.</p>
+              <small>{{ w("Approval code") }}</small><strong>{{ loginCode }}</strong>
+              <p>{{ w("Match this code in your SEQUO mobile app.") }}</p>
             </div>
           </div>
           <div v-if="loginRequestId" class="approval-status">
             <span class="status-pill">{{ loginStatusLabel }}</span
             ><span v-if="loginCountdownLabel"
-              >Expires in {{ loginCountdownLabel }}</span
+              >{{ w("Expires in") }} {{ loginCountdownLabel }}</span
             >
           </div>
           <button
@@ -2210,18 +2233,18 @@ function onWorkspaceLocation() {
             :disabled="!canRequestPhoneLogin || developmentLoading"
           >
             <span v-if="authLoading" class="loader small" />{{
-              authLoading
+              w(authLoading
                 ? "Requesting…"
                 : hasPendingPhoneLogin
                   ? "Request new code"
-                  : "Continue with email"
+                  : "Continue with email")
             }}<AdminIcon name="arrow_forward" :size="17" />
           </button>
         </form>
         <p v-if="authNotice" class="notice-text" role="status">
-          {{ authNotice }}
+          {{ w(authNotice) }}
         </p>
-        <p v-if="authError" class="error-text" role="alert">{{ authError }}</p>
+        <p v-if="authError" class="error-text" role="alert">{{ w(authError) }}</p>
         <div class="auth-alternatives">
           <button
             v-if="!emailFallbackOpen"
@@ -2229,19 +2252,19 @@ function onWorkspaceLocation() {
             type="button"
             @click="openEmailFallback"
           >
-            I cannot access my phone</button
+            {{ w("I cannot access my phone") }}</button
           ><button
             v-if="loginRequestId"
             class="text-button"
             type="button"
             @click="resetPhoneLogin"
           >
-            Use another email
+            {{ w("Use another email") }}
           </button>
         </div>
         <form v-if="emailFallbackOpen" class="email-fallback-card" @submit.prevent="verifyEmailCode">
-          <h3>Email verification</h3>
-          <p>Receive a one-time code at your staff email.</p>
+          <h3>{{ w("Email verification") }}</h3>
+          <p>{{ w("Receive a one-time code at your staff email.") }}</p>
           <button
             type="button"
             class="secondary"
@@ -2249,19 +2272,19 @@ function onWorkspaceLocation() {
             @click="requestEmailCode"
           >
             {{
-              emailCodeLoading && !emailCodeRequested
+              w(emailCodeLoading && !emailCodeRequested
                 ? "Sending…"
                 : emailCodeRequested
                   ? "Send new code"
-                  : "Send email code"
+                  : "Send email code")
             }}</button
           ><small
             v-if="
               emailCodeRequested && !canRequestEmailCode && emailCodeRetryLabel
             "
-            >Resend in {{ emailCodeRetryLabel }}</small
+            >{{ w("Resend in") }} {{ emailCodeRetryLabel }}</small
           ><label v-if="emailCodeRequested"
-            >Email code<input
+            >{{ w("Email code") }}<input
               v-model="emailCode"
               autocomplete="one-time-code"
               inputmode="text"
@@ -2271,31 +2294,30 @@ function onWorkspaceLocation() {
           ><span
             v-if="emailCodeRequested && emailCodeCountdownLabel"
             class="subtle"
-            >Expires in {{ emailCodeCountdownLabel }}</span
+            >{{ w("Expires in") }} {{ emailCodeCountdownLabel }}</span
           ><button
             v-if="emailCodeRequested"
             type="submit"
             :disabled="!canVerifyEmailCode"
           >
             {{
-              emailCodeLoading ? "Checking…" : "Verify and open workspace"
+              w(emailCodeLoading ? "Checking…" : "Verify and open workspace")
             }}</button
           ><button
             class="text-button"
             type="button"
             @click="resetEmailFallback"
           >
-            Back to phone approval
+            {{ w("Back to phone approval") }}
           </button>
         </form>
         <p class="auth-help">
-          <AdminIcon name="lock" :size="14" />Access is restricted to authorized
-          SEQUO staff.
+          <AdminIcon name="lock" :size="14" />{{ w("Access is restricted to authorized SEQUO staff.") }}
         </p>
       </div>
       <footer class="auth-bottom">
         <span>© {{ new Date().getFullYear() }} SEQUO</span
-        ><span>Commerce. Connected.</span>
+        ><span>{{ w("Commerce. Connected.") }}</span>
       </footer>
     </section>
   </main>
@@ -2309,15 +2331,15 @@ function onWorkspaceLocation() {
       v-if="mobileNavOpen"
       class="nav-scrim"
       type="button"
-      aria-label="Close navigation"
+      :aria-label="w('Close navigation')"
       @click="mobileNavOpen = false"
     />
     <aside class="sidebar">
       <div class="brand">
-        <span class="brand-lockup"><img class="brand-logo" src="/brand/sequo-logo-light.svg" alt="SEQUO" /><small class="brand-caption">ADMIN WORKSPACE</small></span><button
+        <span class="brand-lockup"><img class="brand-logo" src="/brand/sequo-logo-light.svg" alt="SEQUO" /><small class="brand-caption">{{ w("ADMIN WORKSPACE") }}</small></span><button
           type="button"
           class="icon-button sidebar-close"
-          aria-label="Close navigation"
+          :aria-label="w('Close navigation')"
           @click="mobileNavOpen = false"
         >
           <AdminIcon name="close" />
@@ -2325,19 +2347,19 @@ function onWorkspaceLocation() {
       </div>
       <div class="workspace-switch">
         <img class="workspace-mark" src="/brand/sequo-app-icon.svg" alt="" /><span
-          ><strong>SEQUO Operations</strong
+          ><strong>{{ w("SEQUO Operations") }}</strong
           ><small>{{
-            developmentAccess ? "Development workspace" : "Management workspace"
+            w(developmentAccess ? "Development workspace" : "Management workspace")
           }}</small></span
         >
       </div>
-      <nav class="nav-list" aria-label="Admin sections">
+      <nav class="nav-list" :aria-label="w('Admin sections')">
         <div
           v-for="group in navigationGroups"
           :key="group.label"
           class="nav-group"
         >
-          <p class="nav-group-label">{{ group.label }}</p>
+          <p class="nav-group-label">{{ w(group.label) }}</p>
           <button
             v-for="section in group.items"
             :key="section.id"
@@ -2349,7 +2371,7 @@ function onWorkspaceLocation() {
             @click="selectSection(section.id)"
           >
             <AdminIcon :name="section.icon" :size="19" /><span class="nav-copy"
-              ><strong>{{ section.label }}</strong></span
+              ><strong>{{ w(section.label) }}</strong></span
             ><span
               v-if="
                 section.id === 'returns' &&
@@ -2369,7 +2391,7 @@ function onWorkspaceLocation() {
       </nav>
       <div class="sidebar-bottom">
         <div v-if="releaseId && releaseEnvironment" class="release-identity">
-          <span class="status-dot" />{{ releaseEnvironmentLabel
+          <span class="status-dot" />{{ w(releaseEnvironmentLabel)
           }}<span class="build-id" :title="releaseId">{{ releaseId }}</span>
         </div>
         <div class="sidebar-account">
@@ -2377,13 +2399,13 @@ function onWorkspaceLocation() {
           ><span
             ><strong>{{ currentUser?.displayName || "SEQUO Admin" }}</strong
             ><small>{{
-              adminTierLabel(currentUser?.roles || [])
+              w(adminTierLabel(currentUser?.roles || []))
             }}</small></span
           ><button
             class="icon-button"
             type="button"
-            aria-label="Sign out"
-            title="Sign out"
+            :aria-label="w('Sign out')"
+            :title="w('Sign out')"
             @click="signOut"
           >
             <AdminIcon name="logout" :size="18" />
@@ -2408,36 +2430,37 @@ function onWorkspaceLocation() {
           <button
             class="icon-button mobile-menu"
             type="button"
-            aria-label="Open navigation"
+            :aria-label="w('Open navigation')"
             :aria-expanded="mobileNavOpen"
             @click="mobileNavOpen = true"
           >
             <AdminIcon name="menu" /></button
-          ><span>Workspace</span
+          ><span>{{ w("Workspace") }}</span
           ><AdminIcon name="chevron_right" :size="14" /><strong>{{
-            active.label
+            w(active.label)
           }}</strong>
         </div>
         <div class="topbar-actions">
           <button
             class="workspace-search"
             type="button"
+            :aria-label="w('Search workspace')"
             @click="commandOpen = true"
           >
-            <AdminIcon name="search" :size="17" /><span>Search workspace</span
+            <AdminIcon name="search" :size="17" /><span>{{ w("Search workspace") }}</span
             ><kbd>⌘ K</kbd></button
           ><span v-if="developmentAccess" class="environment-badge"
-            >Development</span
+            >{{ w("Development") }}</span
           ><button
             class="icon-button"
             type="button"
-            aria-label="Open notifications"
+            :aria-label="w('Open notifications')"
             @click="selectSection('notifications')"
           >
             <AdminIcon name="notifications" /></button
-          ><span
+            ><AdminLanguageSwitch /><span
             class="topbar-avatar"
-            :title="currentUser?.displayName || 'Administrator'"
+            :title="currentUser?.displayName || w('Administrator')"
             >{{ userInitials }}</span
           >
         </div>
@@ -2449,8 +2472,8 @@ function onWorkspaceLocation() {
               <AdminIcon :name="partnerEntry.icon" :size="26" />
             </span>
             <div>
-              <h1>{{ active.id === "dashboard" ? "Operations overview" : active.label }}</h1>
-              <p>{{ active.description }}</p>
+              <h1>{{ w(active.id === "dashboard" ? "Operations overview" : active.label) }}</h1>
+              <p>{{ w(active.description) }}</p>
             </div>
           </div>
           <div class="page-actions">
@@ -2462,32 +2485,22 @@ function onWorkspaceLocation() {
               :aria-describedby="pendingApplicationCount(partnerEntry.kind) ? `partner-pending-${partnerEntry.kind}` : undefined"
               @click="openPartnerOnboarding"
             >
-              <span class="partner-plus" aria-hidden="true">+</span> {{ partnerEntry.label }}
+              <span class="partner-plus" aria-hidden="true">+</span> {{ w(partnerEntry.label) }}
               <span v-if="pendingApplicationCount(partnerEntry.kind)" class="partner-count" aria-hidden="true">
                 {{ formatCount(pendingApplicationCount(partnerEntry.kind)) }}
               </span>
             </button>
             <button
-              class="live-badge"
-              :class="{ paused: !autoRefresh }"
-              :aria-pressed="autoRefresh"
-              type="button"
-              @click="autoRefresh = !autoRefresh"
-            >
-              <span class="status-dot" />{{
-                autoRefresh ? "Auto-refresh on" : "Refresh paused"
-              }}</button
-            ><button
               v-if="exportRows.length"
               class="secondary"
               type="button"
               @click="exportVisibleRows"
             >
-              <AdminIcon name="download" :size="16" />Export</button
+              <AdminIcon name="download" :size="16" />{{ w("Export") }}</button
             ><button
               type="button"
               class="secondary icon-button"
-              aria-label="Refresh workspace"
+              :aria-label="w('Refresh workspace')"
               :disabled="activeLoading"
               @click="refreshWorkspace"
             >
@@ -2505,23 +2518,19 @@ function onWorkspaceLocation() {
             <div class="date-label">
               <AdminIcon name="calendar" :size="16" />{{ todayLabel }}
             </div>
-            <span class="subtle">{{
-              lastUpdatedAt
-                ? `Last synced ${lastUpdatedAt}`
-                : "Waiting for server records"
-            }}</span>
+            <span class="subtle">{{ lastSyncLabel }}</span>
           </div>
           <p v-if="dashboardError" class="error-text" role="alert">
-            {{ dashboardError }}
+            {{ w(dashboardError) }}
           </p>
-          <section class="metrics-grid" aria-label="Admin dashboard cards">
+          <section class="metrics-grid" :aria-label="w('Admin dashboard cards')">
             <article
               v-for="(card, index) in overviewKpis"
               :key="card.label"
               class="metric-card"
             >
               <div class="metric-label">
-                <span>{{ card.label }}</span
+                <span>{{ w(card.label) }}</span
                 ><AdminIcon
                   :name="
                     [
@@ -2538,36 +2547,36 @@ function onWorkspaceLocation() {
                 :class="{ skeleton: dashboardLoading && !dashboardOverview }"
                 >{{ card.value }}</strong
               >
-              <p>{{ card.detail }}</p>
+              <p>{{ w(card.detail) }}</p>
             </article>
           </section>
           <section class="dashboard-columns">
             <article class="panel activity-panel">
               <div class="panel-heading">
                 <div>
-                  <h2>Order activity</h2>
-                  <p>The last seven days · loaded server records</p>
+                  <h2>{{ w("Order activity") }}</h2>
+                  <p>{{ w("The last seven days · loaded server records") }}</p>
                 </div>
-                <span class="period-chip">Last 7 days</span>
+                <span class="period-chip">{{ w("Last 7 days") }}</span>
               </div>
               <div
                 v-if="ordersLoading && !adminOrders.length"
                 class="empty-state chart-empty"
                 role="status"
               >
-                <span class="loader" />Loading order activity…
+                <span class="loader" />{{ w("Loading order activity…") }}
               </div>
               <div v-else-if="ordersError" class="empty-state chart-empty">
                 <AdminIcon name="warning" :size="24" />
-                <p>{{ ordersError }}</p>
+                <p>{{ w(ordersError) }}</p>
                 <button class="text-button" type="button" @click="loadOrders">
-                  Try again
+                  {{ w("Try again") }}
                 </button>
               </div>
               <template v-else
                 ><div class="chart-summary">
-                  <strong>{{ chartTotal.toLocaleString() }}</strong
-                  ><span>orders in this period</span>
+                  <strong>{{ formatCount(chartTotal) }}</strong
+                  ><span>{{ w("orders in this period") }}</span>
                 </div>
                 <div
                   class="activity-chart"
@@ -2586,14 +2595,14 @@ function onWorkspaceLocation() {
                       <span
                         class="chart-bar"
                         :style="{ height: `${day.height}%` }"
-                        :title="`${day.label}: ${day.count} orders`"
+                        :title="dailyOrdersLabel(day)"
                         ><small v-if="day.count">{{ day.count }}</small></span
                       >
                     </div>
                     <span class="chart-day">{{ day.label }}</span>
                   </div>
                   <div v-if="chartTotal === 0" class="chart-no-data">
-                    No orders recorded in this period
+                    {{ w("No orders recorded in this period") }}
                   </div>
                 </div></template
               >
@@ -2601,8 +2610,8 @@ function onWorkspaceLocation() {
             <article class="panel attention-panel">
               <div class="panel-heading">
                 <div>
-                  <h2>Needs attention</h2>
-                  <p>Keep the next handoff moving.</p>
+                  <h2>{{ w("Needs attention") }}</h2>
+                  <p>{{ w("Keep the next handoff moving.") }}</p>
                 </div>
                 <span class="attention-dot" />
               </div>
@@ -2616,14 +2625,14 @@ function onWorkspaceLocation() {
                 <span class="attention-icon"
                   ><AdminIcon :name="item.icon" :size="18" /></span
                 ><span
-                  ><strong>{{ item.label }}</strong
-                  ><small>{{ item.detail }}</small></span
+                  ><strong>{{ w(item.label) }}</strong
+                  ><small>{{ w(item.detail) }}</small></span
                 ><b>{{ item.value }}</b
                 ><AdminIcon name="chevron_right" :size="15" />
               </button>
               <div class="attention-footer">
                 <AdminIcon name="shield" :size="16" /><span
-                  >Actions are verified by the server.</span
+                  >{{ w("Actions are verified by the server.") }}</span
                 >
               </div>
             </article>
@@ -2631,15 +2640,15 @@ function onWorkspaceLocation() {
           <section class="panel recent-orders">
             <div class="panel-heading">
               <div>
-                <h2>Recent orders</h2>
-                <p>A live view of your latest customer orders.</p>
+                <h2>{{ w("Recent orders") }}</h2>
+                <p>{{ w("A live view of your latest customer orders.") }}</p>
               </div>
               <button
                 type="button"
                 class="secondary compact-button"
                 @click="selectSection('orders')"
               >
-                View all orders<AdminIcon name="arrow_forward" :size="15" />
+                {{ w("View all orders") }}<AdminIcon name="arrow_forward" :size="15" />
               </button>
             </div>
             <div
@@ -2647,26 +2656,26 @@ function onWorkspaceLocation() {
               class="empty-state compact-empty"
               role="status"
             >
-              <span class="loader" />Loading orders…
+              <span class="loader" />{{ w("Loading orders…") }}
             </div>
-            <p v-else-if="ordersError" class="error-text">{{ ordersError }}</p>
+            <p v-else-if="ordersError" class="error-text">{{ w(ordersError) }}</p>
             <div v-else-if="!recentOrders.length" class="empty-state">
               <span class="empty-icon"
                 ><AdminIcon name="receipt_long" :size="27"
               /></span>
-              <h3>No orders yet</h3>
-              <p>New orders will appear here as your operation gets moving.</p>
+              <h3>{{ w("No orders yet") }}</h3>
+              <p>{{ w("New orders will appear here as your operation gets moving.") }}</p>
             </div>
             <div v-else class="resource-table-wrap">
               <table class="resource-table">
                 <thead>
                   <tr>
-                    <th>Order</th>
-                    <th>Delivery</th>
-                    <th>Amount</th>
-                    <th>Payment</th>
-                    <th>Status</th>
-                    <th><span class="sr-only">Open order</span></th>
+                    <th>{{ w("Order") }}</th>
+                    <th>{{ w("Delivery") }}</th>
+                    <th>{{ w("Amount") }}</th>
+                    <th>{{ w("Payment") }}</th>
+                    <th>{{ w("Status") }}</th>
+                    <th><span class="sr-only">{{ w("Open order") }}</span></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -2680,7 +2689,7 @@ function onWorkspaceLocation() {
                       }}<small>{{ humanize(order.serviceLevel) }}</small>
                     </td>
                     <td class="money-cell">
-                      {{ order.totalCfa.toLocaleString() }} CFA
+                      {{ formatAmount(order.totalCfa) }} CFA
                     </td>
                     <td>
                       <span
@@ -2700,7 +2709,7 @@ function onWorkspaceLocation() {
                       <button
                         type="button"
                         class="icon-button"
-                        aria-label="Open order details"
+                        :aria-label="w('Open order details')"
                         @click="openOrder(order)"
                       >
                         <AdminIcon name="arrow_forward" :size="16" />
@@ -2719,12 +2728,8 @@ function onWorkspaceLocation() {
           />
           <div class="overview-footer">
             <span
-              ><span class="status-dot" />{{
-                autoRefresh
-                  ? "Overview refreshes every 30 seconds while visible"
-                  : "Automatic refresh is paused"
-              }}</span
-            ><span>SEQUO Operations</span>
+              ><span class="status-dot" />{{ w("Overview refreshes every 30 seconds while visible") }}</span
+            ><span>{{ w("SEQUO Operations") }}</span>
           </div>
         </template>
         <template v-else>
@@ -2732,8 +2737,8 @@ function onWorkspaceLocation() {
           <article v-if="active.id === 'users'" class="panel">
             <div class="panel-heading">
               <div>
-                <p class="eyebrow">Accounts</p>
-                <h2>Users and roles</h2>
+                <p class="eyebrow">{{ w("Accounts") }}</p>
+                <h2>{{ w("Users and roles") }}</h2>
               </div>
               <button
                 class="secondary"
@@ -2742,28 +2747,28 @@ function onWorkspaceLocation() {
                 @click="loadUsers()"
               >
                 <AdminIcon name="refresh" :size="16" />
-                {{ usersLoading ? "Refreshing..." : "Refresh" }}
+                {{ w(usersLoading ? "Refreshing..." : "Refresh") }}
               </button>
             </div>
-            <p v-if="usersError" class="error-text">{{ usersError }}</p>
-            <p v-else-if="usersLoading" role="status">Loading users…</p>
+            <p v-if="usersError" class="error-text">{{ w(usersError) }}</p>
+            <p v-else-if="usersLoading" role="status">{{ w("Loading users…") }}</p>
             <p v-else-if="!adminUsers.length" role="status">
-              No users match this search.
+              {{ w("No users match this search.") }}
             </p>
             <div class="filters">
               <input
                 v-model="userSearch"
                 type="search"
                 maxlength="160"
-                aria-label="Search all users"
-                placeholder="Search by name, email, phone or reference"
+                :aria-label="w('Search all users')"
+                :placeholder="w('Search by name, email, phone or reference')"
               />
               <select
                 v-model="userRoleFilter"
-                aria-label="Filter users by role"
+                :aria-label="w('Filter users by role')"
               >
                 <option v-for="role in roleOptions" :key="role" :value="role">
-                  {{ role === "ALL" ? "All roles" : humanize(role) }}
+                  {{ role === "ALL" ? w("All roles") : humanize(role) }}
                 </option>
               </select>
             </div>
@@ -2771,13 +2776,13 @@ function onWorkspaceLocation() {
               v-if="!usersLoading && !usersError && adminUsers.length"
               class="table"
               role="table"
-              aria-label="Users and roles"
+              :aria-label="w('Users and roles')"
             >
               <div class="table-row users-row table-head" role="row">
-                <span role="columnheader">User</span>
-                <span role="columnheader">Provider</span>
-                <span role="columnheader">Roles</span>
-                <span role="columnheader">State</span>
+                <span role="columnheader">{{ w("User") }}</span>
+                <span role="columnheader">{{ w("Provider") }}</span>
+                <span role="columnheader">{{ w("Roles") }}</span>
+                <span role="columnheader">{{ w("State") }}</span>
               </div>
               <div
                 v-for="user in adminUsers"
@@ -2801,7 +2806,7 @@ function onWorkspaceLocation() {
                 >
                 <span role="cell">{{ humanizeRoles(user.roles) }}</span>
                 <span role="cell"
-                  >{{ !user.active && user.status === "ACTIVE" ? "Inactive" : humanize(user.status)
+                  >{{ !user.active && user.status === "ACTIVE" ? w("Inactive") : humanize(user.status)
                   }}<button
                     class="text-button"
                     type="button"
@@ -2811,25 +2816,25 @@ function onWorkspaceLocation() {
                       })
                     "
                   >
-                    Manage access<AdminIcon
+                    {{ w("Manage access") }}<AdminIcon
                       name="chevron_right"
                       :size="14"
                     /></button
                 ></span>
               </div>
             </div>
-            <nav v-if="userPage || moreUsers" class="filters directory-pages" aria-label="User pages">
-              <button type="button" class="secondary" :disabled="usersLoading || userPage === 0" @click="loadUsers(userPage - 1)">Previous</button>
-              <span aria-live="polite">Page {{ userPage + 1 }}</span>
-              <button type="button" class="secondary" :disabled="usersLoading || !moreUsers" @click="loadUsers(userPage + 1)">Next</button>
+            <nav v-if="userPage || moreUsers" class="filters directory-pages" :aria-label="w('User pages')">
+              <button type="button" class="secondary" :disabled="usersLoading || userPage === 0" @click="loadUsers(userPage - 1)">{{ w("Previous") }}</button>
+              <span aria-live="polite">{{ w("Page") }} {{ userPage + 1 }}</span>
+              <button type="button" class="secondary" :disabled="usersLoading || !moreUsers" @click="loadUsers(userPage + 1)">{{ w("Next") }}</button>
             </nav>
           </article>
 
           <article v-else-if="active.id === 'merchants'" class="panel">
             <div class="panel-heading">
               <div>
-                <p class="eyebrow">Commerce operations</p>
-                <h2>Merchants</h2>
+                <p class="eyebrow">{{ w("Commerce operations") }}</p>
+                <h2>{{ w("Merchants") }}</h2>
               </div>
               <button
                 class="secondary"
@@ -2838,25 +2843,25 @@ function onWorkspaceLocation() {
                 @click="loadMerchants()"
               >
                 <AdminIcon name="refresh" :size="16" />
-                {{ merchantsLoading ? "Refreshing..." : "Refresh" }}
+                {{ w(merchantsLoading ? "Refreshing..." : "Refresh") }}
               </button>
             </div>
-            <p v-if="merchantsError" class="error-text">{{ merchantsError }}</p>
-            <p v-else-if="merchantsLoading" role="status">Loading merchants…</p>
+            <p v-if="merchantsError" class="error-text">{{ w(merchantsError) }}</p>
+            <p v-else-if="merchantsLoading" role="status">{{ w("Loading merchants…") }}</p>
             <p v-else-if="!adminMerchants.length" role="status">
-              No merchants match this search.
+              {{ w("No merchants match this search.") }}
             </p>
             <input
               v-model="merchantSearch"
               type="search"
               maxlength="160"
-              aria-label="Search all merchants"
-              placeholder="Search by merchant, owner or reference"
+              :aria-label="w('Search all merchants')"
+              :placeholder="w('Search by merchant, owner or reference')"
             />
-            <nav v-if="merchantPage || moreMerchants" class="filters directory-pages" aria-label="Merchant pages">
-              <button type="button" class="secondary" :disabled="merchantsLoading || merchantPage === 0" @click="loadMerchants(merchantPage - 1)">Previous</button>
-              <span aria-live="polite">Page {{ merchantPage + 1 }}</span>
-              <button type="button" class="secondary" :disabled="merchantsLoading || !moreMerchants" @click="loadMerchants(merchantPage + 1)">Next</button>
+            <nav v-if="merchantPage || moreMerchants" class="filters directory-pages" :aria-label="w('Merchant pages')">
+              <button type="button" class="secondary" :disabled="merchantsLoading || merchantPage === 0" @click="loadMerchants(merchantPage - 1)">{{ w("Previous") }}</button>
+              <span aria-live="polite">{{ w("Page") }} {{ merchantPage + 1 }}</span>
+              <button type="button" class="secondary" :disabled="merchantsLoading || !moreMerchants" @click="loadMerchants(merchantPage + 1)">{{ w("Next") }}</button>
             </nav>
             <div
               v-if="
@@ -2866,11 +2871,11 @@ function onWorkspaceLocation() {
               "
               class="split-panel"
             >
-              <div class="table" role="table" aria-label="Merchant list">
+              <div class="table" role="table" :aria-label="w('Merchant list')">
                 <div class="table-row merchant-row table-head" role="row">
-                  <span role="columnheader">Merchant</span>
+                  <span role="columnheader">{{ w("Merchant") }}</span>
                   <span role="columnheader">Commission</span>
-                  <span role="columnheader">Status</span>
+                  <span role="columnheader">{{ w("Status") }}</span>
                 </div>
                 <button
                   v-for="merchant in adminMerchants"
@@ -2890,7 +2895,7 @@ function onWorkspaceLocation() {
                 </button>
               </div>
               <aside v-if="selectedMerchant" class="detail-card">
-                <p class="eyebrow">Merchant detail</p>
+                <p class="eyebrow">{{ w("Merchant detail") }}</p>
                 <h3>{{ selectedMerchant.name }}</h3>
                 <button
                   class="text-button"
@@ -2901,7 +2906,7 @@ function onWorkspaceLocation() {
                     })
                   "
                 >
-                  Manage store<AdminIcon
+                  {{ w("Manage store") }}<AdminIcon
                     name="chevron_right"
                     :size="14"
                   /></button
@@ -2914,19 +2919,19 @@ function onWorkspaceLocation() {
                     })
                   "
                 >
-                  Manage team<AdminIcon name="chevron_right" :size="14" />
+                  {{ w("Manage team") }}<AdminIcon name="chevron_right" :size="14" />
                 </button>
                 <dl>
                   <div>
-                    <dt>Owner</dt>
+                    <dt>{{ w("Owner") }}</dt>
                     <dd>
                       {{ referenceText(selectedMerchant, "ownerUserId") }}
                     </dd>
                   </div>
                   <div>
-                    <dt>Wallet</dt>
+                    <dt>{{ w("Wallet") }}</dt>
                     <dd>
-                      {{ selectedMerchant.walletProvider || "Not configured" }}
+                      {{ selectedMerchant.walletProvider || w("Not configured") }}
                     </dd>
                   </div>
                 </dl>
@@ -2937,8 +2942,8 @@ function onWorkspaceLocation() {
           <article v-else-if="active.id === 'orders'" class="panel">
             <div class="panel-heading">
               <div>
-                <p class="eyebrow">Internal logistics</p>
-                <h2>Orders and delivery tracking</h2>
+                <p class="eyebrow">{{ w("Internal logistics") }}</p>
+                <h2>{{ w("Orders and delivery tracking") }}</h2>
               </div>
               <button
                 class="secondary"
@@ -2947,29 +2952,29 @@ function onWorkspaceLocation() {
                 @click="loadOrders"
               >
                 <AdminIcon name="refresh" :size="16" />
-                {{ ordersLoading ? "Refreshing..." : "Refresh" }}
+                {{ w(ordersLoading ? "Refreshing..." : "Refresh") }}
               </button>
             </div>
-            <p v-if="ordersError" class="error-text">{{ ordersError }}</p>
-            <p v-else-if="ordersLoading" role="status">Loading orders…</p>
+            <p v-if="ordersError" class="error-text">{{ w(ordersError) }}</p>
+            <p v-else-if="ordersLoading" role="status">{{ w("Loading orders…") }}</p>
             <p v-else-if="!displayedOrders.length" role="status">
-              No orders to display.
+              {{ w("No orders to display.") }}
             </p>
             <input
               v-model="orderSearch"
               type="search"
-              placeholder="Search order, customer, route, payment, status"
+              :placeholder="w('Search order, customer, route, payment, status')"
             />
             <div
               v-if="!ordersLoading && !ordersError && displayedOrders.length"
               class="split-panel"
             >
-              <div class="table" role="table" aria-label="Order list">
+              <div class="table" role="table" :aria-label="w('Order list')">
                 <div class="table-row order-row table-head" role="row">
-                  <span role="columnheader">Order</span>
-                  <span role="columnheader">Payment</span>
+                  <span role="columnheader">{{ w("Order") }}</span>
+                  <span role="columnheader">{{ w("Payment") }}</span>
                   <span role="columnheader">Total</span>
-                  <span role="columnheader">Status</span>
+                  <span role="columnheader">{{ w("Status") }}</span>
                 </div>
                 <button
                   v-for="order in displayedOrders"
@@ -2986,19 +2991,19 @@ function onWorkspaceLocation() {
                     >
                   </span>
                   <span>{{ humanize(order.paymentStatus) }}</span>
-                  <span>{{ order.totalCfa.toLocaleString("en-US") }} CFA</span>
+                  <span>{{ formatAmount(order.totalCfa, "en-US") }} CFA</span>
                   <span>{{ humanize(order.orderStatus) }}</span>
                 </button>
               </div>
               <aside v-if="selectedOrder" class="detail-card">
-                <p class="eyebrow">Order detail</p>
+                <p class="eyebrow">{{ w("Order detail") }}</p>
                 <h3>{{ selectedOrder.customerFacingStatus }}</h3>
                 <button
                   class="text-button"
                   type="button"
                   @click="openOrder(selectedOrder)"
                 >
-                  Open recorded order<AdminIcon
+                  {{ w("Open recorded order") }}<AdminIcon
                     name="chevron_right"
                     :size="14"
                   />
@@ -3012,23 +3017,23 @@ function onWorkspaceLocation() {
                     </dd>
                   </div>
                   <div>
-                    <dt>Items</dt>
+                    <dt>{{ w("Items") }}</dt>
                     <dd>
                       {{
-                        selectedOrder.itemSubtotalCfa.toLocaleString("en-US")
+                        formatAmount(selectedOrder.itemSubtotalCfa, "en-US")
                       }}
                       CFA
                     </dd>
                   </div>
                   <div>
-                    <dt>Delivery</dt>
+                    <dt>{{ w("Delivery") }}</dt>
                     <dd>
-                      {{ selectedOrder.deliveryFeeCfa.toLocaleString("en-US") }}
+                      {{ formatAmount(selectedOrder.deliveryFeeCfa, "en-US") }}
                       CFA
                     </dd>
                   </div>
                   <div>
-                    <dt>Provider</dt>
+                    <dt>{{ w("Provider") }}</dt>
                     <dd>{{ humanize(selectedOrder.paymentProvider) }}</dd>
                   </div>
                 </dl>
@@ -3050,15 +3055,12 @@ function onWorkspaceLocation() {
             <template #parcels>
               <article class="panel relay-parcel-panel">
                 <section class="detail-card">
-                  <h3>Relay operations</h3>
+                  <h3>{{ w("Relay operations") }}</h3>
                   <p v-if="localDevelopmentPage && developmentAccess">
-                    The local relay tool uses your verified development session.
-                    Pickup and return test values are in the practice guide.
+                    {{ w("The local relay tool uses your verified development session. Pickup and return test values are in the practice guide.") }}
                   </p>
                   <p v-else>
-                    Use the relay web module for pickup, overdue decisions and
-                    physical seller returns. Sign in there with an authorized relay
-                    or SEQUO account; the server checks access for each action.
+                    {{ w("Use the relay web module for pickup, overdue decisions and physical seller returns. Sign in there with an authorized relay or SEQUO account; the server checks access for each action.") }}
                   </p>
                   <a
                     :href="relayOperationsUrl"
@@ -3068,14 +3070,14 @@ function onWorkspaceLocation() {
                         : '_blank'
                     "
                     rel="noopener noreferrer"
-                    >Open relay operations</a
+                    >{{ w("Open relay operations") }}</a
                   >
                 </section>
                 <p v-if="sectionLoading" role="status">
-                  Loading {{ active.label.toLowerCase() }}…
+                  {{ w("Loading") }} {{ w(active.label).toLowerCase() }}…
                 </p>
                 <p v-else-if="sectionError" class="error-text" role="alert">
-                  {{ sectionError }}
+                  {{ w(sectionError) }}
                 </p>
                 <template v-else>
                   <section
@@ -3083,24 +3085,24 @@ function onWorkspaceLocation() {
                     :key="group.title"
                     class="settings-grid"
                   >
-                    <h3>{{ group.title }}</h3>
-                    <p>Records across all relay points.</p>
+                    <h3>{{ workspaceGroupLabel(group.title) }}</h3>
+                    <p>{{ w("Records across all relay points.") }}</p>
                     <p v-if="group.summary">{{ group.summary }}</p>
                     <p v-if="!group.rows.length" role="status">
-                      No records to display.
+                      {{ w("No records to display.") }}
                     </p>
                     <div
                       v-else
                       class="table"
                       role="table"
-                      :aria-label="group.title"
+                      :aria-label="workspaceGroupLabel(group.title)"
                     >
                       <div class="table-row table-head" role="row">
                         <span
                           v-for="column in group.columns"
                           :key="column"
                           role="columnheader"
-                          >{{ column }}</span
+                          >{{ workspaceGroupLabel(column) }}</span
                         >
                       </div>
                       <div
@@ -3136,14 +3138,14 @@ function onWorkspaceLocation() {
               <div>
                 <p class="eyebrow">
                   {{
-                    ["deliveries", "returns", "commissions"].includes(
+                    w(["deliveries", "returns", "commissions"].includes(
                       active.id,
                     )
                       ? "Operations"
-                      : "Read only"
+                      : "Read only")
                   }}
                 </p>
-                <h2>{{ active.label }}</h2>
+                <h2>{{ w(active.label) }}</h2>
               </div>
               <button
                 v-if="active.id !== 'returns'"
@@ -3153,7 +3155,7 @@ function onWorkspaceLocation() {
                 @click="selectSection(active.id)"
               >
                 <AdminIcon name="refresh" :size="16" />
-                {{ sectionLoading ? "Refreshing..." : "Refresh" }}
+                {{ w(sectionLoading ? "Refreshing..." : "Refresh") }}
               </button>
             </div>
             <form
@@ -3162,8 +3164,8 @@ function onWorkspaceLocation() {
               @submit.prevent="preparePolicyAssignment"
             >
               <label
-                >Mission reference<AdminReferenceInput
-                  v-model="assignmentMissionId" :field="{ name: 'missionId', label: 'Mission reference', type: 'string', location: 'body', required: true }" :request="apiRequest"
+                >{{ w("Mission reference") }}<AdminReferenceInput
+                  v-model="assignmentMissionId" :field="{ name: 'missionId', label: w('Mission reference'), type: 'string', location: 'body', required: true }" :request="apiRequest"
                   required
                   maxlength="128"
                   autocomplete="off"
@@ -3172,7 +3174,7 @@ function onWorkspaceLocation() {
                 type="submit"
                 :disabled="sectionLoading || !assignmentMissionId.trim()"
               >
-                Assign available courier
+                {{ w("Assign available courier") }}
               </button>
             </form>
             <ConsolidationPanel
@@ -3207,10 +3209,10 @@ function onWorkspaceLocation() {
               :request="apiRequest"
             />
             <p v-if="sectionLoading" role="status">
-              Loading {{ active.label.toLowerCase() }}…
+              {{ w("Loading") }} {{ w(active.label).toLowerCase() }}…
             </p>
             <p v-else-if="sectionError" class="error-text" role="alert">
-              {{ sectionError }}
+              {{ w(sectionError) }}
             </p>
             <template v-else>
               <section
@@ -3219,23 +3221,23 @@ function onWorkspaceLocation() {
                 class="settings-grid"
                 :class="{ 'parameter-inventory': active.id === 'settings' }"
               >
-                <h3>{{ group.title }}</h3>
+                <h3>{{ workspaceGroupLabel(group.title) }}</h3>
                 <p v-if="group.summary">{{ group.summary }}</p>
                 <p v-if="!group.rows.length" role="status">
-                  No records to display.
+                  {{ w("No records to display.") }}
                 </p>
                 <div
                   v-else
                   class="table"
                   role="table"
-                  :aria-label="group.title"
+                  :aria-label="workspaceGroupLabel(group.title)"
                 >
                   <div class="table-row table-head" role="row">
                     <span
                       v-for="column in group.columns"
                       :key="column"
                       role="columnheader"
-                      >{{ column }}</span
+                      >{{ workspaceGroupLabel(column) }}</span
                     >
                   </div>
                   <div
@@ -3301,8 +3303,8 @@ function onWorkspaceLocation() {
           <AdminIcon name="search" /><input
             ref="commandSearchInput"
             v-model="commandQuery"
-            placeholder="Find a workspace…"
-            aria-label="Find a workspace"
+            :placeholder="w('Find a workspace…')"
+            :aria-label="w('Find a workspace')"
           /><button
             type="button"
             class="key-button"
@@ -3311,7 +3313,7 @@ function onWorkspaceLocation() {
             Esc
           </button>
         </div>
-        <p id="command-title" class="nav-group-label">Navigate to</p>
+        <p id="command-title" class="nav-group-label">{{ w("Navigate to") }}</p>
         <div class="command-results">
           <button
             v-for="section in commandResults"
@@ -3323,16 +3325,16 @@ function onWorkspaceLocation() {
             "
           >
             <AdminIcon :name="section.icon" :size="18" /><span
-              ><strong>{{ section.label }}</strong
-              ><small>{{ section.description }}</small></span
+              ><strong>{{ w(section.label) }}</strong
+              ><small>{{ w(section.description) }}</small></span
             ><AdminIcon name="arrow_forward" :size="15" />
           </button>
           <p v-if="!commandResults.length" class="empty-state compact-empty">
-            No matching workspace.
+            {{ w("No matching workspace.") }}
           </p>
         </div>
         <footer>
-          Search pages here. Use each workspace's filters to find records.
+          {{ w("Search pages here. Use each workspace's filters to find records.") }}
         </footer>
       </section>
     </div>

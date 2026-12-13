@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import type { AdminControlRequest } from './adminControls'
+import { adminLanguage, formatAdminDateTime, t } from './adminLocale'
 import {
   blankPartnerDraft, draftFromDetails, partnerDetails, partnerRejectionEmailMessage,
   preparePartnerIntent, restorePartnerIntent, sendPartnerIntent, verifyPartnerOperation,
@@ -10,8 +11,25 @@ import {
 const props = defineProps<{ kind: PartnerKind; request: AdminControlRequest; actorId: string; pendingCount?: number }>()
 const emit = defineEmits<{ changed: []; manage: [operation: PartnerOperation] }>()
 const label = computed(() => ({ VENDOR: 'vendor', RIDER: 'rider', HUB: 'hub' }[props.kind]))
+const frenchLabel = computed(() => ({ VENDOR: 'commerçant', RIDER: 'livreur', HUB: 'point relais' }[props.kind]))
 const modes = [{ id: 'DIRECT', label: 'New' }, { id: 'APPLICATIONS', label: 'Applications' }] as const
-const states = { PENDING: 'Pending', APPROVED: 'Approved', REJECTED: 'Declined' } as const
+const states = computed(() => ({ PENDING: t('Pending', 'En attente'), APPROVED: t('Approved', 'Approuvée'), REJECTED: t('Declined', 'Refusée') }))
+const vehicleLabels: Readonly<Record<string, string>> = { Moto: 'Moto', Bicycle: 'Vélo', Car: 'Voiture', Van: 'Camionnette' }
+const actionLabels: Readonly<Record<string, string>> = { SUBMIT: 'Dépôt', APPROVE: 'Approbation', REJECT: 'Refus', REGISTER: 'Inscription' }
+const validationMessages: Readonly<Record<string, string>> = {
+  'Enter the person’s name, city and neighborhood.': 'Indiquez le nom de la personne, sa ville et son quartier.',
+  'Provide an email or international phone number.': 'Indiquez une adresse e-mail ou un numéro de téléphone international.',
+  'Check the email address.': 'Vérifiez l’adresse e-mail.',
+  'Use an international phone number, for example +228…': 'Utilisez un numéro de téléphone international, par exemple +228…',
+  'Enter the shop or hub name.': 'Indiquez le nom de la boutique ou du point relais.',
+  'Choose the rider vehicle.': 'Sélectionnez le véhicule du livreur.',
+  'Enter both valid coordinates or leave both empty.': 'Saisissez deux coordonnées valides ou laissez les deux champs vides.',
+  'Confirm the hub coordinates before approval.': 'Confirmez les coordonnées du point relais avant l’approbation.',
+  'Confirm the review reason and workforce.': 'Confirmez le motif de la décision et le statut du livreur.',
+  'Refresh this application before reviewing it.': 'Actualisez cette candidature avant de l’examiner.',
+  'The saved partner review is invalid. Inspect server history before clearing it.': 'La décision enregistrée pour ce partenaire est invalide. Consultez l’historique du serveur avant de l’effacer.',
+  'The server did not confirm the reviewed partner operation. Retry the saved intent.': 'Le serveur n’a pas confirmé l’opération examinée. Réessayez l’action enregistrée.',
+}
 const declineReasonLimit = 240
 const dialog = ref<HTMLDialogElement | null>(null)
 const focusTarget = ref<HTMLElement | null>(null)
@@ -21,7 +39,10 @@ const state = ref<PartnerApplication['state']>('PENDING')
 const rows = ref<PartnerApplication[]>([])
 const queuePendingCount = ref<number>()
 const count = computed(() => props.pendingCount ?? queuePendingCount.value)
-const countDescription = computed(() => count.value === undefined ? '' : `${count.value} pending application${count.value === 1 ? '' : 's'}`)
+const countDescription = computed(() => count.value === undefined ? '' : t(
+  `${count.value} pending application${count.value === 1 ? '' : 's'}`,
+  `${count.value} candidature${count.value === 1 ? '' : 's'} en attente`,
+))
 const selected = ref<PartnerApplication | null>(null)
 const draft = reactive(blankPartnerDraft())
 const reason = ref('')
@@ -43,7 +64,27 @@ let generation = 0
 let queueRequest = 0
 
 function message(error: unknown) {
-  return error instanceof Error ? error.message : 'The partner action could not be confirmed.'
+  if (!(error instanceof Error)) return t('The partner action could not be confirmed.', 'L’action concernant le partenaire n’a pas pu être confirmée.')
+  return t(error.message, Object.hasOwn(validationMessages, error.message) ? validationMessages[error.message]! : error.message)
+}
+function vehicleLabel(vehicle: string | null | undefined) {
+  return vehicle && Object.hasOwn(vehicleLabels, vehicle) ? t(vehicle, vehicleLabels[vehicle]!) : vehicle
+}
+function actionLabel(action: string) {
+  return Object.hasOwn(actionLabels, action) ? t(action, actionLabels[action]!) : action
+}
+function rejectionEmailMessage(operation: PartnerOperation): string | null {
+  if (adminLanguage.value === 'en') return partnerRejectionEmailMessage(operation)
+  if (operation.action !== 'REJECT') return null
+  const recipient = operation.details?.email?.trim()
+  switch (operation.rejectionEmailStatus) {
+    case 'QUEUED': return recipient ? `E-mail mis en file d’attente pour ${recipient}.` : 'E-mail de refus mis en file d’attente.'
+    case 'SENT': return recipient ? `Le prestataire de messagerie a accepté le message destiné à ${recipient}.` : 'Le prestataire de messagerie a accepté le message.'
+    case 'FAILED': return 'L’e-mail de refus n’a pas pu être envoyé.'
+    case 'NO_EMAIL': return 'Aucune adresse e-mail n’a été fournie dans la candidature.'
+    case 'NOT_QUEUED': return 'Aucun e-mail de refus n’a été mis en file d’attente.'
+    default: return null
+  }
 }
 function clearDraft() {
   Object.assign(draft, blankPartnerDraft())
@@ -126,7 +167,7 @@ function returnToQueue(later = false) {
   step.value = 'QUEUE'
   error.value = ''
   clearDraft()
-  notice.value = later ? 'No decision recorded. The application stays pending.' : ''
+  notice.value = later ? t('No decision recorded. The application stays pending.', 'Aucune décision enregistrée. La candidature reste en attente.') : ''
   void focusView()
 }
 async function review() {
@@ -137,7 +178,7 @@ async function review() {
   busy.value = true
   try {
     const details = partnerDetails(props.kind, draft)
-    if (!reason.value.trim()) throw Error('Add the reason for this registration or approval.')
+    if (!reason.value.trim()) throw Error(t('Add the reason for this registration or approval.', 'Indiquez le motif de cette inscription ou approbation.'))
     const data = await props.request<PartnerPreview>('/api/admin/web/onboarding/preview', true, 'POST', { kind: props.kind, details })
     if (current !== generation) return
     preview.value = data
@@ -153,7 +194,7 @@ function reviewReject() {
   if (locked.value || selected.value?.state !== 'PENDING') return
   const applicantReason = reason.value.trim()
   if (!applicantReason || applicantReason.length > declineReasonLimit) {
-    error.value = `Enter an applicant-facing reason of up to ${declineReasonLimit} characters.`
+    error.value = t(`Enter an applicant-facing reason of up to ${declineReasonLimit} characters.`, `Indiquez un motif destiné à la personne candidate, en ${declineReasonLimit} caractères maximum.`)
     return
   }
   error.value = ''
@@ -193,9 +234,9 @@ async function applyResult(operation: PartnerOperation, recovered = false) {
     step.value = 'QUEUE'
     state.value = 'PENDING'
   }
-  notice.value = recovered ? 'The saved action is confirmed in server history.' : operation.action === 'REJECT'
-    ? 'Application rejected. The review was recorded.'
-    : 'Registration recorded. The person can sign in through their own app to obtain the approved access.'
+  notice.value = recovered ? t('The saved action is confirmed in server history.', 'L’historique du serveur confirme l’action enregistrée.') : operation.action === 'REJECT'
+    ? t('Application rejected. The review was recorded.', 'Candidature refusée. La décision a été enregistrée.')
+    : t('Registration recorded. The person can sign in through their own app to obtain the approved access.', 'Inscription enregistrée. La personne peut se connecter à son application pour accéder aux fonctions approuvées.')
   emit('changed')
   if (mode.value === 'APPLICATIONS') await loadQueue()
   void focusView()
@@ -206,7 +247,7 @@ async function confirm() {
   try {
     sessionStorage.setItem(storageKey.value, JSON.stringify(intent))
   } catch {
-    error.value = 'The reviewed action could not be saved for retry. No request was sent.'
+    error.value = t('The reviewed action could not be saved for retry. No request was sent.', 'L’action examinée n’a pas pu être enregistrée pour un nouvel essai. Aucune requête n’a été envoyée.')
     return
   }
   pending.value = intent
@@ -219,7 +260,7 @@ async function confirm() {
     const operation = await sendPartnerIntent(props.request, intent)
     if (current === generation) await applyResult(operation)
   } catch (failure) {
-    if (current === generation) error.value = `${message(failure)} The exact reviewed action is retained for recovery.`
+    if (current === generation) error.value = `${message(failure)} ${t('The exact reviewed action is retained for recovery.', 'L’action examinée a été conservée à l’identique pour permettre sa reprise.')}`
   } finally {
     if (current === generation) busy.value = false
   }
@@ -238,7 +279,7 @@ async function checkPending() {
       await applyResult(verifyPartnerOperation(data.operation, intent), true)
     } else {
       absent.value = true
-      notice.value = 'No committed operation was found. Retry the same action, or return to the current record before editing.'
+      notice.value = t('No committed operation was found. Retry the same action, or return to the current record before editing.', 'Aucune opération enregistrée n’a été trouvée. Réessayez la même action ou revenez au dossier actuel avant de le modifier.')
     }
   } catch (failure) {
     if (current === generation) error.value = message(failure)
@@ -257,7 +298,7 @@ async function editUnrecorded() {
       const currentApplications = await props.request<PartnerApplication[]>(`/api/admin/web/partner-applications?kind=${props.kind}&state=PENDING`)
       if (current !== generation) return
       const application = currentApplications.find(row => row.id === intent.applicationId)
-      if (!application) throw Error('The saved application is no longer pending in this queue. Check its server history before retrying.')
+      if (!application) throw Error(t('The saved application is no longer pending in this queue. Check its server history before retrying.', 'La candidature enregistrée n’est plus en attente. Consultez son historique sur le serveur avant de réessayer.'))
       selected.value = application
       mode.value = 'APPLICATIONS'
       step.value = intent.action === 'REJECT' ? 'DECLINE' : 'APPROVE'
@@ -308,7 +349,7 @@ watch(() => [props.actorId, props.kind], () => {
     const saved = sessionStorage.getItem(storageKey.value)
     if (saved) {
       pending.value = restorePartnerIntent(saved, props.actorId, props.kind)
-      notice.value = 'A reviewed action is saved. Check its result or retry the same details.'
+      notice.value = t('A reviewed action is saved. Check its result or retry the same details.', 'Une action examinée est enregistrée. Vérifiez le résultat ou réessayez avec les mêmes informations.')
     }
   } catch (failure) { error.value = message(failure) }
 }, { immediate: true })
@@ -319,84 +360,84 @@ defineExpose({ open })
 <template>
   <dialog ref="dialog" class="confirm-dialog partner-onboarding" aria-labelledby="partner-onboarding-title" @cancel.prevent="close" @keydown.stop>
     <header class="partner-header">
-      <h2 id="partner-onboarding-title">Add a {{ label }}</h2>
-      <button type="button" class="secondary" :disabled="busy" @click="close">Close</button>
+      <h2 id="partner-onboarding-title">{{ t(`Add a ${label}`, `Ajouter un ${frenchLabel}`) }}</h2>
+      <button type="button" class="secondary" :disabled="busy" @click="close">{{ t('Close', 'Fermer') }}</button>
     </header>
-    <nav class="partner-modes" aria-label="Onboarding view">
+    <nav class="partner-modes" :aria-label="t('Onboarding view', 'Inscription des partenaires')">
       <button
         v-for="item in modes" :key="item.id" type="button" class="secondary"
         :aria-pressed="mode === item.id" :disabled="locked"
         :aria-describedby="item.id === 'APPLICATIONS' && countDescription ? 'partner-onboarding-pending-count' : undefined"
         @click="chooseMode(item.id)"
-      >{{ item.label }}<span v-if="item.id === 'APPLICATIONS' && count" class="partner-count" aria-hidden="true">{{ count }}</span></button>
+      >{{ item.id === 'DIRECT' ? t(item.label, 'Nouvelle inscription') : t(item.label, 'Candidatures') }}<span v-if="item.id === 'APPLICATIONS' && count" class="partner-count" aria-hidden="true">{{ count }}</span></button>
       <span v-if="countDescription" id="partner-onboarding-pending-count" hidden>{{ countDescription }}</span>
     </nav>
     <p v-if="error" class="error-text" role="alert">{{ error }}</p>
     <p v-if="notice" class="notice-text" role="status">{{ notice }}</p>
 
     <section v-if="result" class="partner-result">
-      <h3 ref="focusTarget" tabindex="-1">{{ result.action === 'REJECT' ? 'Review recorded' : `${label[0]!.toUpperCase() + label.slice(1)} profile ready` }}</h3>
-      <p>{{ result.entityReference || result.applicationId }}<span v-if="result.userReference"> · Account {{ result.userReference }}</span></p>
+      <h3 ref="focusTarget" tabindex="-1">{{ result.action === 'REJECT' ? t('Review recorded', 'Décision enregistrée') : t(`${label[0]!.toUpperCase() + label.slice(1)} profile ready`, `Profil du ${frenchLabel} prêt`) }}</h3>
+      <p>{{ result.entityReference || result.applicationId }}<span v-if="result.userReference"> · {{ t('Account', 'Compte') }} {{ result.userReference }}</span></p>
       <p>{{ result.details.displayName }}<span v-if="result.details.businessName"> · {{ result.details.businessName }}</span></p>
-      <p>Recorded by {{ result.actorReference || 'Applicant' }} · {{ new Date(result.createdAt).toLocaleString() }}</p>
+      <p>{{ t('Recorded by', 'Enregistré par') }} {{ result.actorReference || t('Applicant', 'Personne candidate') }} · {{ formatAdminDateTime(result.createdAt) }}</p>
       <p>{{ result.reason }}</p>
-      <p v-if="partnerRejectionEmailMessage(result)">{{ partnerRejectionEmailMessage(result) }}</p>
+      <p v-if="rejectionEmailMessage(result)">{{ rejectionEmailMessage(result) }}</p>
       <div class="partner-actions">
-        <button v-if="result.entityId" type="button" @click="manage(result)">Open {{ label }} settings</button>
-        <button type="button" class="secondary" @click="chooseMode(mode === 'DIRECT' ? 'DIRECT' : 'APPLICATIONS')">{{ mode === 'DIRECT' ? `Add another ${label}` : 'Back to applications' }}</button>
+        <button v-if="result.entityId" type="button" @click="manage(result)">{{ t(`Open ${label} settings`, `Ouvrir les paramètres du ${frenchLabel}`) }}</button>
+        <button type="button" class="secondary" @click="chooseMode(mode === 'DIRECT' ? 'DIRECT' : 'APPLICATIONS')">{{ mode === 'DIRECT' ? t(`Add another ${label}`, `Ajouter un autre ${frenchLabel}`) : t('Back to applications', 'Retour aux candidatures') }}</button>
       </div>
     </section>
 
     <section v-else-if="pending" class="partner-review">
-      <h3 ref="focusTarget" tabindex="-1">Saved action awaiting confirmation</h3>
-      <p>{{ pending.body.details?.displayName || pending.applicationId }} · {{ pending.body.details?.businessName || pending.body.details?.email || pending.action }}</p>
+      <h3 ref="focusTarget" tabindex="-1">{{ t('Saved action awaiting confirmation', 'Action enregistrée en attente de confirmation') }}</h3>
+      <p>{{ pending.body.details?.displayName || pending.applicationId }} · {{ pending.body.details?.businessName || pending.body.details?.email || actionLabel(pending.action) }}</p>
       <p>{{ pending.body.reason }}</p>
-      <p>Check server history before changing these reviewed details.</p>
+      <p>{{ t('Check server history before changing these reviewed details.', 'Consultez l’historique du serveur avant de modifier les informations examinées.') }}</p>
       <div class="partner-actions">
-        <button type="button" class="secondary" :disabled="busy" @click="checkPending">Check saved result</button>
-        <button type="button" :disabled="busy" @click="confirm">Retry exact action</button>
-        <button v-if="absent" type="button" class="secondary" :disabled="busy" @click="editUnrecorded">Return to details after checking</button>
+        <button type="button" class="secondary" :disabled="busy" @click="checkPending">{{ t('Check saved result', 'Vérifier le résultat enregistré') }}</button>
+        <button type="button" :disabled="busy" @click="confirm">{{ t('Retry exact action', 'Réessayer la même action') }}</button>
+        <button v-if="absent" type="button" class="secondary" :disabled="busy" @click="editUnrecorded">{{ t('Return to details after checking', 'Revenir aux détails après vérification') }}</button>
       </div>
     </section>
 
     <section v-else-if="reviewed" class="partner-review">
-      <h3 ref="focusTarget" tabindex="-1">{{ reviewed.action === 'REJECT' ? 'Reject this application?' : `Confirm ${label} ${selected ? 'approval' : 'registration'}` }}</h3>
+      <h3 ref="focusTarget" tabindex="-1">{{ reviewed.action === 'REJECT' ? t('Reject this application?', 'Refuser cette candidature ?') : t(`Confirm ${label} ${selected ? 'approval' : 'registration'}`, `Confirmer ${selected ? 'l’approbation' : 'l’inscription'} du ${frenchLabel}`) }}</h3>
       <template v-if="reviewed.action === 'REJECT'">
         <p>{{ selected?.details.displayName }}</p>
-        <p v-if="applicantEmail"><strong>Email recipient</strong> {{ applicantEmail }}</p>
-        <p v-else>Email unavailable. The application can still be rejected.</p>
-        <p><strong>Applicant-facing reason</strong> {{ reviewed.body.reason }}</p>
+        <p v-if="applicantEmail"><strong>{{ t('Email recipient', 'Destinataire de l’e-mail') }}</strong> {{ applicantEmail }}</p>
+        <p v-else>{{ t('Email unavailable. The application can still be rejected.', 'Aucune adresse e-mail disponible. La candidature peut tout de même être refusée.') }}</p>
+        <p><strong>{{ t('Applicant-facing reason', 'Motif communiqué à la personne candidate') }}</strong> {{ reviewed.body.reason }}</p>
       </template>
       <template v-else>
-        <p v-if="preview?.existingAccount"><strong>Existing account matched</strong> {{ preview.existingAccount.displayName || preview.existingAccount.email || preview.existingAccount.phoneNumber }} · {{ preview.existingAccount.publicReference }}. Its identity details are retained.</p>
-        <p v-else>A new account will be created with the reviewed contact details.</p>
-        <p>{{ reviewed.body.details?.displayName }} · {{ reviewed.body.details?.email || 'No email' }} · {{ reviewed.body.details?.phoneNumber || 'No phone' }}</p>
-        <p>{{ reviewed.body.details?.businessName }} · {{ reviewed.body.details?.city }}, {{ reviewed.body.details?.neighborhood }}<span v-if="kind === 'RIDER'"> · {{ reviewed.body.details?.vehicleType }} · {{ reviewed.body.workforceType === 'SequoSalaried' ? 'SEQUO salaried' : 'Independent rider' }}</span></p>
+        <p v-if="preview?.existingAccount"><strong>{{ t('Existing account matched', 'Compte existant trouvé') }}</strong> {{ preview.existingAccount.displayName || preview.existingAccount.email || preview.existingAccount.phoneNumber }} · {{ preview.existingAccount.publicReference }}{{ t('. Its identity details are retained.', '. Ses informations d’identité sont conservées.') }}</p>
+        <p v-else>{{ t('A new account will be created with the reviewed contact details.', 'Un nouveau compte sera créé à partir des coordonnées examinées.') }}</p>
+        <p>{{ reviewed.body.details?.displayName }} · {{ reviewed.body.details?.email || t('No email', 'Sans e-mail') }} · {{ reviewed.body.details?.phoneNumber || t('No phone', 'Sans téléphone') }}</p>
+        <p>{{ reviewed.body.details?.businessName }} · {{ reviewed.body.details?.city }}, {{ reviewed.body.details?.neighborhood }}<span v-if="kind === 'RIDER'"> · {{ vehicleLabel(reviewed.body.details?.vehicleType) }} · {{ reviewed.body.workforceType === 'SequoSalaried' ? t('SEQUO salaried', 'Salarié SEQUO') : t('Independent rider', 'Livreur indépendant') }}</span></p>
         <p>{{ reviewed.body.reason }}</p>
       </template>
       <div class="partner-actions">
-        <button type="button" class="secondary" @click="editReview">{{ reviewed.action === 'REJECT' ? 'Edit reason' : 'Back to details' }}</button>
-        <button type="button" @click="confirm">{{ reviewed.action === 'REJECT' ? 'Reject application' : 'Confirm and register' }}</button>
-        <button v-if="selected" type="button" class="secondary" @click="deferReview">Review later</button>
+        <button type="button" class="secondary" @click="editReview">{{ reviewed.action === 'REJECT' ? t('Edit reason', 'Modifier le motif') : t('Back to details', 'Retour aux détails') }}</button>
+        <button type="button" @click="confirm">{{ reviewed.action === 'REJECT' ? t('Reject application', 'Refuser la candidature') : t('Confirm and register', 'Confirmer et inscrire') }}</button>
+        <button v-if="selected" type="button" class="secondary" @click="deferReview">{{ t('Review later', 'Examiner plus tard') }}</button>
       </div>
     </section>
 
     <section v-else-if="mode === 'APPLICATIONS' && step === 'QUEUE'" class="partner-queue">
       <div class="partner-queue-tools">
-        <h3 ref="focusTarget" tabindex="-1">Partner applications</h3>
-        <label>Status<select v-model="state" @change="loadQueue"><option v-for="(text, key) in states" :key="key" :value="key">{{ text }}</option></select></label>
-        <button type="button" class="secondary" :disabled="loading" @click="loadQueue">Refresh applications</button>
+        <h3 ref="focusTarget" tabindex="-1">{{ t('Partner applications', 'Candidatures de partenaires') }}</h3>
+        <label>{{ t('Status', 'Statut') }}<select v-model="state" @change="loadQueue"><option v-for="(text, key) in states" :key="key" :value="key">{{ text }}</option></select></label>
+        <button type="button" class="secondary" :disabled="loading" @click="loadQueue">{{ t('Refresh applications', 'Actualiser les candidatures') }}</button>
       </div>
-      <p v-if="loading" role="status">Loading applications…</p>
-      <p v-else-if="!error && !rows.length" class="subtle">No {{ states[state].toLowerCase() }} applications.</p>
+      <p v-if="loading" role="status">{{ t('Loading applications…', 'Chargement des candidatures…') }}</p>
+      <p v-else-if="!error && !rows.length" class="subtle">{{ t(`No ${states[state].toLowerCase()} applications.`, `Aucune candidature ${states[state].toLowerCase()}.`) }}</p>
       <ul v-else-if="rows.length" class="partner-application-list">
         <li v-for="row in rows" :key="row.id">
           <div>
             <strong>{{ row.details.businessName || row.details.displayName }}</strong>
             <p>{{ row.details.displayName }} · {{ row.details.phoneNumber || row.details.email }} · {{ row.details.city }}, {{ row.details.neighborhood }}</p>
-            <small>{{ new Date(row.submittedAt).toLocaleString() }} · {{ states[row.state] }}</small>
+            <small>{{ formatAdminDateTime(row.submittedAt) }} · {{ states[row.state] }}</small>
           </div>
-          <button type="button" class="secondary" @click="reviewApplication(row)">{{ row.state === 'PENDING' ? 'Review application' : 'View review' }}</button>
+          <button type="button" class="secondary" @click="reviewApplication(row)">{{ row.state === 'PENDING' ? t('Review application', 'Examiner la candidature') : t('View review', 'Voir la décision') }}</button>
         </li>
       </ul>
     </section>
@@ -404,67 +445,67 @@ defineExpose({ open })
     <section v-else-if="mode === 'APPLICATIONS' && selected && step === 'DETAIL'" class="partner-review">
       <h3 ref="focusTarget" tabindex="-1">{{ selected.details.businessName || selected.details.displayName }} · {{ states[selected.state] }}</h3>
       <dl class="partner-summary">
-        <dt>Application</dt><dd>{{ selected.id }}</dd>
-        <dt>Applicant</dt><dd>{{ selected.details.displayName }}</dd>
-        <dt>Email</dt><dd>{{ applicantEmail || '—' }}</dd>
-        <dt>Phone</dt><dd>{{ selected.details.phoneNumber || '—' }}</dd>
-        <dt>Location</dt><dd>{{ selected.details.city }}, {{ selected.details.neighborhood }}</dd>
-        <template v-if="selected.details.landmark"><dt>Directions</dt><dd>{{ selected.details.landmark }}</dd></template>
-        <template v-if="selected.details.vehicleType"><dt>Vehicle</dt><dd>{{ selected.details.vehicleType }}</dd></template>
-        <template v-if="selected.details.latitude !== null && selected.details.longitude !== null"><dt>Coordinates</dt><dd>{{ selected.details.latitude }}, {{ selected.details.longitude }}</dd></template>
+        <dt>{{ t('Application', 'Candidature') }}</dt><dd>{{ selected.id }}</dd>
+        <dt>{{ t('Applicant', 'Personne candidate') }}</dt><dd>{{ selected.details.displayName }}</dd>
+        <dt>{{ t('Email', 'E-mail') }}</dt><dd>{{ applicantEmail || '—' }}</dd>
+        <dt>{{ t('Phone', 'Téléphone') }}</dt><dd>{{ selected.details.phoneNumber || '—' }}</dd>
+        <dt>{{ t('Location', 'Localisation') }}</dt><dd>{{ selected.details.city }}, {{ selected.details.neighborhood }}</dd>
+        <template v-if="selected.details.landmark"><dt>{{ t('Directions', 'Indications d’accès') }}</dt><dd>{{ selected.details.landmark }}</dd></template>
+        <template v-if="selected.details.vehicleType"><dt>{{ t('Vehicle', 'Véhicule') }}</dt><dd>{{ vehicleLabel(selected.details.vehicleType) }}</dd></template>
+        <template v-if="selected.details.latitude !== null && selected.details.longitude !== null"><dt>{{ t('Coordinates', 'Coordonnées') }}</dt><dd>{{ selected.details.latitude }}, {{ selected.details.longitude }}</dd></template>
       </dl>
-      <p v-if="selected.reviewReason"><strong>Review reason</strong> {{ selected.reviewReason }}</p>
-      <p v-if="selected.operation && partnerRejectionEmailMessage(selected.operation)">{{ partnerRejectionEmailMessage(selected.operation) }}</p>
+      <p v-if="selected.reviewReason"><strong>{{ t('Review reason', 'Motif de la décision') }}</strong> {{ selected.reviewReason }}</p>
+      <p v-if="selected.operation && rejectionEmailMessage(selected.operation)">{{ rejectionEmailMessage(selected.operation) }}</p>
       <details v-if="selected.history.length">
-        <summary>Application history</summary>
-        <ul><li v-for="entry in selected.history" :key="entry.id">{{ entry.action }} · {{ entry.actorReference || 'Applicant submission' }} · {{ new Date(entry.createdAt).toLocaleString() }}<p>{{ entry.reason }}</p></li></ul>
+        <summary>{{ t('Application history', 'Historique de la candidature') }}</summary>
+        <ul><li v-for="entry in selected.history" :key="entry.id">{{ actionLabel(entry.action) }} · {{ entry.actorReference || t('Applicant submission', 'Dépôt par la personne candidate') }} · {{ formatAdminDateTime(entry.createdAt) }}<p>{{ entry.reason }}</p></li></ul>
       </details>
       <div class="partner-actions">
         <template v-if="selected.state === 'PENDING'">
-          <button type="button" @click="showDecision('APPROVE')">Approve application</button>
-          <button type="button" class="secondary" @click="showDecision('DECLINE')">Decline application</button>
-          <button type="button" class="secondary" @click="returnToQueue(true)">Review later</button>
+          <button type="button" @click="showDecision('APPROVE')">{{ t('Approve application', 'Approuver la candidature') }}</button>
+          <button type="button" class="secondary" @click="showDecision('DECLINE')">{{ t('Decline application', 'Refuser la candidature') }}</button>
+          <button type="button" class="secondary" @click="returnToQueue(true)">{{ t('Review later', 'Examiner plus tard') }}</button>
         </template>
         <template v-else>
-          <button v-if="selected.operation?.entityId" type="button" @click="manage(selected.operation)">Open {{ label }} settings</button>
-          <button type="button" class="secondary" @click="returnToQueue()">Back to applications</button>
+          <button v-if="selected.operation?.entityId" type="button" @click="manage(selected.operation)">{{ t(`Open ${label} settings`, `Ouvrir les paramètres du ${frenchLabel}`) }}</button>
+          <button type="button" class="secondary" @click="returnToQueue()">{{ t('Back to applications', 'Retour aux candidatures') }}</button>
         </template>
       </div>
     </section>
 
     <form v-else-if="mode === 'APPLICATIONS' && selected && step === 'DECLINE'" @submit.prevent="reviewReject">
-      <h3 ref="focusTarget" tabindex="-1">Decline {{ selected.details.businessName || selected.details.displayName }}</h3>
-      <p v-if="applicantEmail"><strong>Email recipient</strong> {{ applicantEmail }}. The rejection email uses the reason below.</p>
-      <p v-else>Email unavailable. The reason is still recorded with the application.</p>
-      <label>Reason shown to the applicant<textarea v-model="reason" required :maxlength="declineReasonLimit" rows="3" /></label>
-      <div class="partner-actions"><button type="submit">Review rejection</button><button type="button" class="secondary" @click="returnToQueue(true)">Review later</button></div>
+      <h3 ref="focusTarget" tabindex="-1">{{ t('Decline', 'Refuser') }} {{ selected.details.businessName || selected.details.displayName }}</h3>
+      <p v-if="applicantEmail"><strong>{{ t('Email recipient', 'Destinataire de l’e-mail') }}</strong> {{ applicantEmail }}{{ t('. The rejection email uses the reason below.', '. Le motif ci-dessous sera inclus dans l’e-mail de refus.') }}</p>
+      <p v-else>{{ t('Email unavailable. The reason is still recorded with the application.', 'Aucune adresse e-mail disponible. Le motif sera tout de même enregistré avec la candidature.') }}</p>
+      <label>{{ t('Reason shown to the applicant', 'Motif communiqué à la personne candidate') }}<textarea v-model="reason" required :maxlength="declineReasonLimit" rows="3" /></label>
+      <div class="partner-actions"><button type="submit">{{ t('Review rejection', 'Vérifier le refus') }}</button><button type="button" class="secondary" @click="returnToQueue(true)">{{ t('Review later', 'Examiner plus tard') }}</button></div>
     </form>
 
     <form v-else @submit.prevent="review">
-      <h3 ref="focusTarget" tabindex="-1">{{ reviewingApplication ? `Approve ${selected?.details.businessName || selected?.details.displayName}` : 'Contact and profile details' }}</h3>
+      <h3 ref="focusTarget" tabindex="-1">{{ reviewingApplication ? `${t('Approve', 'Approuver')} ${selected?.details.businessName || selected?.details.displayName}` : t('Contact and profile details', 'Coordonnées et profil') }}</h3>
       <fieldset :disabled="locked">
         <div class="action-field-grid">
-          <label>Person’s full name<input v-model="draft.displayName" required maxlength="160" autocomplete="name" /></label>
-          <label>Email<input v-model="draft.email" type="email" maxlength="254" autocomplete="email" /></label>
-          <label>Phone with country code<input v-model="draft.phoneNumber" type="tel" maxlength="32" placeholder="+228…" autocomplete="tel" /></label>
-          <label v-if="kind !== 'RIDER'">{{ kind === 'VENDOR' ? 'Shop' : 'Hub' }} name<input v-model="draft.businessName" required :maxlength="kind === 'HUB' ? 120 : 160" /></label>
-          <label>City<input v-model="draft.city" required maxlength="128" /></label>
-          <label>Neighborhood<input v-model="draft.neighborhood" required maxlength="128" /></label>
-          <label>Address / directions<textarea v-model="draft.landmark" maxlength="500" rows="2" /></label>
+          <label>{{ t('Person’s full name', 'Nom complet') }}<input v-model="draft.displayName" required maxlength="160" autocomplete="name" /></label>
+          <label>{{ t('Email', 'E-mail') }}<input v-model="draft.email" type="email" maxlength="254" autocomplete="email" /></label>
+          <label>{{ t('Phone with country code', 'Téléphone avec indicatif international') }}<input v-model="draft.phoneNumber" type="tel" maxlength="32" placeholder="+228…" autocomplete="tel" /></label>
+          <label v-if="kind !== 'RIDER'">{{ kind === 'VENDOR' ? t('Shop name', 'Nom de la boutique') : t('Hub name', 'Nom du point relais') }}<input v-model="draft.businessName" required :maxlength="kind === 'HUB' ? 120 : 160" /></label>
+          <label>{{ t('City', 'Ville') }}<input v-model="draft.city" required maxlength="128" /></label>
+          <label>{{ t('Neighborhood', 'Quartier') }}<input v-model="draft.neighborhood" required maxlength="128" /></label>
+          <label>{{ t('Address / directions', 'Adresse ou indications d’accès') }}<textarea v-model="draft.landmark" maxlength="500" rows="2" /></label>
           <template v-if="kind === 'RIDER'">
-            <label>Vehicle<select v-model="draft.vehicleType" required><option value="" disabled>Choose vehicle</option><option v-for="vehicle in ['Moto', 'Bicycle', 'Car', 'Van']" :key="vehicle">{{ vehicle }}</option></select></label>
-            <label>Recorded workforce<select v-model="workforce"><option value="Freelancer">Independent rider</option><option value="SequoSalaried">SEQUO salaried · confirmed contract</option></select></label>
+            <label>{{ t('Vehicle', 'Véhicule') }}<select v-model="draft.vehicleType" required><option value="" disabled>{{ t('Choose vehicle', 'Choisir un véhicule') }}</option><option v-for="vehicle in ['Moto', 'Bicycle', 'Car', 'Van']" :key="vehicle" :value="vehicle">{{ vehicleLabel(vehicle) }}</option></select></label>
+            <label>{{ t('Recorded workforce', 'Statut professionnel') }}<select v-model="workforce"><option value="Freelancer">{{ t('Independent rider', 'Livreur indépendant') }}</option><option value="SequoSalaried">{{ t('SEQUO salaried · confirmed contract', 'Salarié SEQUO · contrat confirmé') }}</option></select></label>
           </template>
           <template v-else>
-            <label>Latitude{{ kind === 'HUB' ? '' : ' (optional)' }}<input v-model="draft.latitude" type="number" step="any" min="-90" max="90" :required="kind === 'HUB'" /></label>
-            <label>Longitude{{ kind === 'HUB' ? '' : ' (optional)' }}<input v-model="draft.longitude" type="number" step="any" min="-180" max="180" :required="kind === 'HUB'" /></label>
+            <label>Latitude{{ kind === 'HUB' ? '' : t(' (optional)', ' (facultative)') }}<input v-model="draft.latitude" type="number" step="any" min="-90" max="90" :required="kind === 'HUB'" /></label>
+            <label>Longitude{{ kind === 'HUB' ? '' : t(' (optional)', ' (facultative)') }}<input v-model="draft.longitude" type="number" step="any" min="-180" max="180" :required="kind === 'HUB'" /></label>
           </template>
-          <label>Reason for {{ reviewingApplication ? 'approval' : 'registration' }}<textarea v-model="reason" required maxlength="1000" rows="2" /></label>
+          <label>{{ reviewingApplication ? t('Reason for approval', 'Motif de l’approbation') : t('Reason for registration', 'Motif de l’inscription') }}<textarea v-model="reason" required maxlength="1000" rows="2" /></label>
         </div>
       </fieldset>
       <div class="partner-actions">
-        <button type="submit" :disabled="locked">{{ busy ? 'Checking…' : reviewingApplication ? 'Review approval' : `Review new ${label}` }}</button>
-        <button v-if="reviewingApplication" type="button" class="secondary" :disabled="locked" @click="returnToQueue(true)">Review later</button>
+        <button type="submit" :disabled="locked">{{ busy ? t('Checking…', 'Vérification…') : reviewingApplication ? t('Review approval', 'Vérifier l’approbation') : t(`Review new ${label}`, `Vérifier le nouveau ${frenchLabel}`) }}</button>
+        <button v-if="reviewingApplication" type="button" class="secondary" :disabled="locked" @click="returnToQueue(true)">{{ t('Review later', 'Examiner plus tard') }}</button>
       </div>
     </form>
   </dialog>

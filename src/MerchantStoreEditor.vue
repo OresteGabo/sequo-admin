@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatAdminDateTime, t } from "./adminLocale";
 import { referenceText } from "./adminReferences";
 import { computed, onUnmounted, ref, watch } from 'vue'
 import type { AdminControlRequest } from './adminControls'
@@ -16,7 +17,17 @@ const notice = ref('')
 const consent = ref(false)
 const storageFailed = ref(false)
 const locked = computed(() => busy.value || !!pending.value || !!preview.value)
-const dayNames = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+const dayNames = computed(() => [
+  t('Monday', 'Lundi'), t('Tuesday', 'Mardi'), t('Wednesday', 'Mercredi'), t('Thursday', 'Jeudi'),
+  t('Friday', 'Vendredi'), t('Saturday', 'Samedi'), t('Sunday', 'Dimanche'),
+])
+const yesNo = (value: boolean) => value ? t('Yes', 'Oui') : t('No', 'Non')
+const frenchOpenStatuses: Record<string, string> = {
+  OPEN: 'Ouvert', PAUSED: 'En pause', NOT_ACCEPTING_ORDERS: 'Commandes suspendues',
+  OUTSIDE_HOURS: 'Hors horaires d’ouverture', CLOSED_BY_EXCEPTION: 'Fermeture exceptionnelle',
+  TEMPORARILY_CLOSED: 'Fermeture temporaire', NOT_CONFIGURED: 'Non configuré', MERCHANT_INACTIVE: 'Commerçant inactif',
+}
+const openStatus = (value: string) => t(value.replaceAll('_', ' '), frenchOpenStatuses[value] ?? value.replaceAll('_', ' '))
 let generation = 0
 onUnmounted(() => { generation++ })
 const storageKey = () => props.actorId ? `sequo_store_pending:${encodeURIComponent(props.actorId)}:${encodeURIComponent(props.merchantId)}` : null
@@ -26,7 +37,7 @@ function persist(value: StoreIntent | null) {
   try { if (value) sessionStorage.setItem(key, JSON.stringify(value)); else sessionStorage.removeItem(key) }
   catch { storageFailed.value = true }
 }
-const safeError = (caught: unknown) => caught instanceof Error ? caught.message : 'Store settings could not be confirmed. Refresh before editing.'
+const safeError = (caught: unknown) => caught instanceof Error ? caught.message : t('Store settings could not be confirmed. Refresh before editing.', 'Les paramètres de la boutique restent à confirmer. Actualisez avant de les modifier.')
 function show(value: MerchantStoreState) { current.value = value; draft.value = storeDraft(value) }
 async function refresh() {
   if (busy.value || !props.merchantId.trim()) return
@@ -37,8 +48,10 @@ async function refresh() {
     if (requestGeneration !== generation) return
     show(fresh)
     if (pending.value && fresh.history.some(c => c.idempotencyKey === pending.value?.body.idempotencyKey)) {
-      pending.value = null; persist(null); notice.value = 'Your reviewed change is recorded. Showing the current server settings.'; emit('changed')
-    } else notice.value = pending.value ? 'This save remains unconfirmed. Review the server state before retrying the same change or discarding it.' : 'Current server settings loaded.'
+      pending.value = null; persist(null); notice.value = t('Your reviewed change is recorded. Showing the current server settings.', 'La modification vérifiée est enregistrée. Les paramètres actuels du serveur sont affichés.'); emit('changed')
+    } else notice.value = pending.value
+      ? t('This save remains unconfirmed. Review the server state before retrying the same change or discarding it.', 'Cet enregistrement reste à confirmer. Vérifiez les paramètres du serveur avant de relancer ou d’abandonner la modification.')
+      : t('Current server settings loaded.', 'Les paramètres actuels du serveur sont chargés.')
   } catch (caught) { if (requestGeneration === generation) error.value = safeError(caught) }
   finally { if (requestGeneration === generation) busy.value = false }
 }
@@ -56,12 +69,12 @@ async function save() {
   try {
     const fresh = await writeMerchantStore(intent, props.request, () => {})
     if (requestGeneration !== generation) return
-    show(fresh); pending.value = null; persist(null); notice.value = 'Store change confirmed in server history. Showing current settings.'; emit('changed')
+    show(fresh); pending.value = null; persist(null); notice.value = t('Store change confirmed in server history. Showing current settings.', 'L’historique du serveur confirme la modification de la boutique. Les paramètres actuels sont affichés.'); emit('changed')
   } catch (caught) { if (requestGeneration === generation) error.value = safeError(caught) }
   finally { if (requestGeneration === generation) busy.value = false }
 }
 function discard() {
-  if (busy.value || !current.value || !window.confirm('Discard the saved retry intent after reviewing current server settings? This does not undo any server change.')) return
+  if (busy.value || !current.value || !window.confirm(t('Discard the saved retry intent after reviewing current server settings? This does not undo any server change.', 'Abandonner la relance enregistrée après avoir vérifié les paramètres actuels du serveur ? Les modifications déjà enregistrées restent en vigueur.'))) return
   pending.value = null; preview.value = null; persist(null); draft.value = storeDraft(current.value)
 }
 watch(() => [props.merchantId, props.actorId], () => {
@@ -73,41 +86,41 @@ watch(() => [props.merchantId, props.actorId], () => {
 </script>
 
 <template>
-  <section class="panel merchant-store-editor" aria-label="Merchant store settings">
-    <header class="editor-heading"><div><h3>Store availability and hours</h3><p>Changes apply to new quotes and checkout. Existing orders and payments stay unchanged.</p></div><button type="button" :disabled="busy" @click="refresh">Refresh store</button></header>
-    <p v-if="busy" role="status">Reading or saving store settings…</p>
+  <section class="panel merchant-store-editor" :aria-label="t('Merchant store settings', 'Paramètres de la boutique')">
+    <header class="editor-heading"><div><h3>{{ t('Store availability and hours', 'Disponibilité et horaires de la boutique') }}</h3><p>{{ t('Changes apply to new quotes and checkout. Existing orders and payments stay unchanged.', 'Ces changements s’appliquent aux nouveaux devis et aux nouveaux passages en caisse. Les commandes et paiements existants restent inchangés.') }}</p></div><button type="button" :disabled="busy" @click="refresh">{{ t('Refresh store', 'Actualiser la boutique') }}</button></header>
+    <p v-if="busy" role="status">{{ t('Reading or saving store settings…', 'Chargement ou enregistrement des paramètres…') }}</p>
     <p v-if="error" class="error-text" role="alert">{{ error }}</p>
     <p v-if="notice" role="status">{{ notice }}</p>
-    <p v-if="storageFailed" class="error-text">The browser could not retain the retry intent. Keep this page open until the save is confirmed.</p>
-    <div v-if="current" class="store-readback"><strong>{{ current.openStatus.replaceAll('_', ' ') }}</strong><span>Accepts new orders now: {{ current.canAcceptOrders ? 'Yes' : 'No' }}</span><span>Updated: {{ current.updatedAt }}</span><p v-if="!current.configured">No store policy is configured. Legacy ordering remains available. Saving creates an explicit policy; no hours are assumed.</p></div>
+    <p v-if="storageFailed" class="error-text">{{ t('The browser could not retain the retry intent. Keep this page open until the save is confirmed.', 'Le navigateur n’a pas pu conserver les données pour une relance. Gardez cette page ouverte jusqu’à la confirmation de l’enregistrement.') }}</p>
+    <div v-if="current" class="store-readback"><strong>{{ openStatus(current.openStatus) }}</strong><span>{{ t('Accepts new orders now:', 'Accepte actuellement de nouvelles commandes :') }} {{ yesNo(current.canAcceptOrders) }}</span><span>{{ t('Updated:', 'Mis à jour le :') }} {{ current.updatedAt ? t(current.updatedAt, formatAdminDateTime(current.updatedAt)) : '' }}</span><p v-if="!current.configured">{{ t('No store policy is configured. Legacy ordering remains available. Saving creates an explicit policy; no hours are assumed.', 'Aucune règle de disponibilité n’est configurée. Le fonctionnement actuel reste disponible. L’enregistrement crée une règle explicite sans horaires par défaut.') }}</p></div>
     <form v-if="draft" @submit.prevent="review">
-      <fieldset :disabled="locked"><legend>Manual availability</legend>
-        <label><input v-model="draft.open" type="checkbox"> Manually open</label><label><input v-model="draft.acceptingOrders" type="checkbox"> Accept new orders when open</label>
-        <label>Store timezone
+      <fieldset :disabled="locked"><legend>{{ t('Manual availability', 'Disponibilité manuelle') }}</legend>
+        <label><input v-model="draft.open" type="checkbox"> {{ t('Manually open', 'Ouverture manuelle') }}</label><label><input v-model="draft.acceptingOrders" type="checkbox"> {{ t('Accept new orders when open', 'Accepter les nouvelles commandes pendant l’ouverture') }}</label>
+        <label>{{ t('Store timezone', 'Fuseau horaire de la boutique') }}
           <select v-model="draft.timezone" required>
-            <option value="" disabled>Select timezone</option>
+            <option value="" disabled>{{ t('Select timezone', 'Choisissez un fuseau horaire') }}</option>
             <option value="Africa/Lome">Africa/Lome (Togo)</option>
             <option value="UTC">UTC</option>
             <option v-if="current?.timezone && !['Africa/Lome','UTC'].includes(current?.timezone ?? '')" :value="current?.timezone ?? ''">{{ current?.timezone }}</option>
           </select>
         </label>
-        <label>Closure note<input v-model="draft.closureReason" maxlength="1000" placeholder="Optional customer-facing business note"></label>
+        <label>{{ t('Closure note', 'Note de fermeture') }}<input v-model="draft.closureReason" maxlength="1000" :placeholder="t('Optional customer-facing business note', 'Note facultative visible par les clients')"></label>
       </fieldset>
-      <fieldset :disabled="locked"><legend>Weekly schedule</legend><label><input v-model="draft.weeklyEnabled" type="checkbox"> Use weekly hours</label><p>With no weekly schedule, the manual flags control ordering. Open intervals include opening time and exclude closing time. Overnight ranges are unsupported.</p>
-        <div v-if="draft.weeklyEnabled" class="weekly-hours"><div v-for="day in draft.openingHours" :key="day.dayOfWeek"><strong>{{ dayNames[day.dayOfWeek - 1] }}</strong><label><input v-model="day.closed" type="checkbox"> Closed</label><label>Opens<input v-model="day.opensAt" type="time" :disabled="day.closed" :required="!day.closed"></label><label>Closes<input v-model="day.closesAt" type="time" :disabled="day.closed" :required="!day.closed"></label></div></div>
+      <fieldset :disabled="locked"><legend>{{ t('Weekly schedule', 'Horaires hebdomadaires') }}</legend><label><input v-model="draft.weeklyEnabled" type="checkbox"> {{ t('Use weekly hours', 'Appliquer les horaires hebdomadaires') }}</label><p>{{ t('With no weekly schedule, the manual flags control ordering. Open intervals include opening time and exclude closing time. Overnight ranges are unsupported.', 'Sans horaires hebdomadaires, les réglages manuels régissent les commandes. L’heure d’ouverture est incluse et l’heure de fermeture est exclue. Les plages qui passent minuit ne sont pas prises en charge.') }}</p>
+        <div v-if="draft.weeklyEnabled" class="weekly-hours"><div v-for="day in draft.openingHours" :key="day.dayOfWeek"><strong>{{ dayNames[day.dayOfWeek - 1] }}</strong><label><input v-model="day.closed" type="checkbox"> {{ t('Closed', 'Fermé') }}</label><label>{{ t('Opens', 'Ouverture') }}<input v-model="day.opensAt" type="time" :disabled="day.closed" :required="!day.closed"></label><label>{{ t('Closes', 'Fermeture') }}<input v-model="day.closesAt" type="time" :disabled="day.closed" :required="!day.closed"></label></div></div>
       </fieldset>
-      <fieldset :disabled="locked"><legend>Dated exceptions</legend>
-        <div v-for="(exception,index) in draft.temporaryExceptions" :key="exception.id ?? index" class="exception-row"><label>Date<input v-model="exception.date" type="date" required></label><label><input v-model="exception.closed" type="checkbox"> Closed</label><label>Opens<input v-model="exception.opensAt" type="time" :disabled="exception.closed" :required="!exception.closed"></label><label>Closes<input v-model="exception.closesAt" type="time" :disabled="exception.closed" :required="!exception.closed"></label><label>Reason<input v-model="exception.reason" maxlength="1000"></label><button type="button" @click="draft.temporaryExceptions.splice(index,1)">Remove exception</button></div>
-        <button type="button" :disabled="draft.temporaryExceptions.length >= 100" @click="draft.temporaryExceptions.push({id:null,date:'',closed:true,opensAt:null,closesAt:null,reason:null})">Add dated exception</button>
+      <fieldset :disabled="locked"><legend>{{ t('Dated exceptions', 'Exceptions datées') }}</legend>
+        <div v-for="(exception,index) in draft.temporaryExceptions" :key="exception.id ?? index" class="exception-row"><label>Date<input v-model="exception.date" type="date" required></label><label><input v-model="exception.closed" type="checkbox"> {{ t('Closed', 'Fermé') }}</label><label>{{ t('Opens', 'Ouverture') }}<input v-model="exception.opensAt" type="time" :disabled="exception.closed" :required="!exception.closed"></label><label>{{ t('Closes', 'Fermeture') }}<input v-model="exception.closesAt" type="time" :disabled="exception.closed" :required="!exception.closed"></label><label>{{ t('Reason', 'Motif') }}<input v-model="exception.reason" maxlength="1000"></label><button type="button" @click="draft.temporaryExceptions.splice(index,1)">{{ t('Remove exception', 'Supprimer l’exception') }}</button></div>
+        <button type="button" :disabled="draft.temporaryExceptions.length >= 100" @click="draft.temporaryExceptions.push({id:null,date:'',closed:true,opensAt:null,closesAt:null,reason:null})">{{ t('Add dated exception', 'Ajouter une exception datée') }}</button>
       </fieldset>
-      <fieldset :disabled="locked"><legend>Temporary closure interval</legend><label><input v-model="draft.closureEnabled" type="checkbox" @change="draft.temporaryClosure ??= {id:null,startsAt:'',endsAt:'',reason:null}"> Close during an explicit interval</label>
-        <template v-if="draft.closureEnabled && draft.temporaryClosure"><label>Starts at (UTC timestamp)<input v-model="draft.temporaryClosure.startsAt" placeholder="2026-11-08T10:00:00Z" required></label><label>Ends at (UTC timestamp)<input v-model="draft.temporaryClosure.endsAt" placeholder="2026-11-08T12:00:00Z" required></label><label>Reason<input v-model="draft.temporaryClosure.reason" maxlength="1000"></label></template>
+      <fieldset :disabled="locked"><legend>{{ t('Temporary closure interval', 'Période de fermeture temporaire') }}</legend><label><input v-model="draft.closureEnabled" type="checkbox" @change="draft.temporaryClosure ??= {id:null,startsAt:'',endsAt:'',reason:null}"> {{ t('Close during an explicit interval', 'Fermer pendant une période définie') }}</label>
+        <template v-if="draft.closureEnabled && draft.temporaryClosure"><label>{{ t('Starts at (UTC timestamp)', 'Début (horodatage UTC)') }}<input v-model="draft.temporaryClosure.startsAt" placeholder="2026-11-08T10:00:00Z" required></label><label>{{ t('Ends at (UTC timestamp)', 'Fin (horodatage UTC)') }}<input v-model="draft.temporaryClosure.endsAt" placeholder="2026-11-08T12:00:00Z" required></label><label>{{ t('Reason', 'Motif') }}<input v-model="draft.temporaryClosure.reason" maxlength="1000"></label></template>
       </fieldset>
-      <label>Reason for this change<textarea v-model="draft.reason" :disabled="locked" maxlength="1000" required /></label><button type="submit" :disabled="locked">Review store change</button>
+      <label>{{ t('Reason for this change', 'Motif du changement') }}<textarea v-model="draft.reason" :disabled="locked" maxlength="1000" required /></label><button type="submit" :disabled="locked">{{ t('Review store change', 'Vérifier la modification') }}</button>
     </form>
-    <section v-if="preview" class="change-preview"><h4>Review new-order policy</h4><p>Merchant {{ referenceText(current, 'merchantId') }} · {{ preview.body.open ? 'Manually open' : 'Paused' }} · {{ preview.body.acceptingOrders ? 'Accept orders within hours' : 'Reject new orders' }} · {{ preview.body.timezone }}</p><p>{{ preview.body.openingHours.length ? 'Weekly hours configured' : 'Manual hours' }}; {{ preview.body.temporaryExceptions.length }} dated exceptions; {{ preview.body.temporaryClosure ? 'temporary closure configured' : 'no timed closure' }}.</p><p>Reason: {{ preview.body.reason }}</p><label><input v-model="consent" type="checkbox"> I reviewed these changes and their effect on new orders.</label><button type="button" :disabled="!consent || busy" @click="save">Confirm store change</button><button type="button" :disabled="busy" @click="preview=null">Continue editing</button></section>
-    <section v-if="pending" class="change-preview"><p>A reviewed save is not yet confirmed. Retry preserves the same settings, revision and retry key.</p><button type="button" :disabled="busy" @click="save">Retry reviewed change</button><button type="button" :disabled="busy || !current" @click="discard">Discard retry after refresh</button></section>
-    <section v-if="current?.history.length"><h4>Store change history</h4><ul><li v-for="change in current.history" :key="change.id">{{ change.createdAt }} · {{ referenceText(change, 'actorUserId') }} · {{ change.reason }}</li></ul></section>
+    <section v-if="preview" class="change-preview"><h4>{{ t('Review new-order policy', 'Vérifier la règle pour les nouvelles commandes') }}</h4><p>{{ t('Merchant', 'Commerçant') }} {{ referenceText(current, 'merchantId') }} · {{ preview.body.open ? t('Manually open', 'Ouverture manuelle') : t('Paused', 'En pause') }} · {{ preview.body.acceptingOrders ? t('Accept orders within hours', 'Accepter les commandes pendant l’ouverture') : t('Reject new orders', 'Refuser les nouvelles commandes') }} · {{ preview.body.timezone }}</p><p>{{ preview.body.openingHours.length ? t('Weekly hours configured', 'Horaires hebdomadaires configurés') : t('Manual hours', 'Horaires manuels') }}; {{ preview.body.temporaryExceptions.length }} {{ t('dated exceptions;', 'exceptions datées ;') }} {{ preview.body.temporaryClosure ? t('temporary closure configured', 'fermeture temporaire configurée') : t('no timed closure', 'aucune fermeture programmée') }}.</p><p>{{ t('Reason:', 'Motif :') }} {{ preview.body.reason }}</p><label><input v-model="consent" type="checkbox"> {{ t('I reviewed these changes and their effect on new orders.', 'J’ai vérifié ces changements et leurs effets sur les nouvelles commandes.') }}</label><button type="button" :disabled="!consent || busy" @click="save">{{ t('Confirm store change', 'Confirmer la modification') }}</button><button type="button" :disabled="busy" @click="preview=null">{{ t('Continue editing', 'Reprendre la modification') }}</button></section>
+    <section v-if="pending" class="change-preview"><p>{{ t('A reviewed save is not yet confirmed. Retry preserves the same settings, revision and retry key.', 'La modification vérifiée reste à confirmer. La relance reprend les mêmes paramètres, la même version et la même clé de relance.') }}</p><button type="button" :disabled="busy" @click="save">{{ t('Retry reviewed change', 'Relancer la modification vérifiée') }}</button><button type="button" :disabled="busy || !current" @click="discard">{{ t('Discard retry after refresh', 'Abandonner la relance après actualisation') }}</button></section>
+    <section v-if="current?.history.length"><h4>{{ t('Store change history', 'Historique des modifications') }}</h4><ul><li v-for="change in current.history" :key="change.id">{{ t(change.createdAt, formatAdminDateTime(change.createdAt)) }} · {{ referenceText(change, 'actorUserId') }} · {{ change.reason }}</li></ul></section>
   </section>
 </template>
 

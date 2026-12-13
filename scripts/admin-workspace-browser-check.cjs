@@ -13,8 +13,10 @@ let firstIntent;
 let requestLog = [];
 let workforce = "SequoSalaried";
 const revision = "2026-11-08T08:00:00.123456Z";
+const courierReference = "TZ9-X8W-791";
 const rider = () => ({
   id: "courier-fixture",
+  publicReference: courierReference,
   userId: "rider-user",
   displayName: "Local fixture rider",
   status: "ACTIVE",
@@ -59,6 +61,8 @@ const server = http.createServer(async (req, res) => {
         ? "text/javascript"
         : file.endsWith(".css")
           ? "text/css"
+          : file.endsWith(".svg")
+            ? "image/svg+xml"
           : file.endsWith(".png")
             ? "image/png"
             : "text/html",
@@ -92,7 +96,16 @@ const server = http.createServer(async (req, res) => {
   else if (url.pathname === "/api/admin/monitoring/operations")
     result = snapshot;
   else if (url.pathname === "/api/admin/web/orders") result = [];
+  else if (url.pathname === "/api/admin/web/partner-applications/pending-counts")
+    result = { RIDER: 0, VENDOR: 0, HUB: 0 };
   else if (url.pathname === "/api/admin/web/couriers") result = [rider()];
+  else if (url.pathname === "/api/references/resolve") {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    assert.equal(req.method, "POST");
+    assert.deepEqual(JSON.parse(raw), { kind: "COURIER", reference: "courier-fixture", legacyId: true });
+    result = { kind: "COURIER", id: "courier-fixture", publicReference: courierReference };
+  }
   else if (url.pathname === "/api/admin/web/couriers/courier-fixture")
     result = {
       courier: rider(),
@@ -157,7 +170,7 @@ const server = http.createServer(async (req, res) => {
   });
   const origin = `http://127.0.0.1:${server.address().port}`;
   const errors = [];
-  async function pageFor(token, width = 1440) {
+  async function pageFor(token, width = 1440, captureWorkspacePoll = false) {
     const context = await browser.createBrowserContext();
     const page = await context.newPage();
     page.setDefaultTimeout(10000);
@@ -172,6 +185,14 @@ const server = http.createServer(async (req, res) => {
         sessionStorage.setItem("sequo_admin_access_token", token);
         sessionStorage.setItem("sequo_admin_refresh_token", "fixture-refresh");
       }, token);
+    if (captureWorkspacePoll)
+      await page.evaluateOnNewDocument(() => {
+        const setInterval = window.setInterval;
+        window.setInterval = (callback, delay, ...args) => {
+          if (delay === 30_000) window.runWorkspacePoll = () => callback(...args);
+          return setInterval.call(window, callback, delay, ...args);
+        };
+      });
     await page.goto(origin);
     return page;
   }
@@ -188,6 +209,12 @@ const server = http.createServer(async (req, res) => {
       text,
     );
   }
+  async function waitForCourierReference(page) {
+    await page.waitForFunction((reference) =>
+      document.querySelector('.action-form .reference-input input')?.value === reference,
+      {}, courierReference,
+    );
+  }
   try {
     const anonymous = await pageFor(null, 390);
     await anonymous.waitForSelector(".auth-shell");
@@ -199,6 +226,11 @@ const server = http.createServer(async (req, res) => {
       "Production bundle cannot expose development entry, even when a fixture claims enabled",
     );
     assert.equal(requestLog.length, 0, "No operational reads before sign-in");
+    await anonymous.click('.auth-topline button[lang="fr"]');
+    await anonymous.waitForFunction(() =>
+      document.documentElement.lang === "fr" &&
+      document.querySelector(".auth-heading h2")?.textContent === "Bon retour",
+    );
     assert.ok(
       await anonymous.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
@@ -220,7 +252,7 @@ const server = http.createServer(async (req, res) => {
       0,
     );
     await outsider.close();
-    const page = await pageFor("fixture-access");
+    const page = await pageFor("fixture-access", 1440, true);
     await page.waitForSelector(".sidebar");
     await page.waitForFunction(
       () =>
@@ -237,6 +269,46 @@ const server = http.createServer(async (req, res) => {
     assert.equal(dashboardQueues.attention["Returns to review"], "1", "Inspection has its own persisted queue");
     assert.equal(dashboardQueues.attention["Merchant payouts"], "2", "Finance count is explicitly limited to merchant payouts");
     assert.equal(dashboardQueues.attention["Payment follow-up"], undefined);
+
+    assert.equal(await page.$(".live-badge"), null, "The workspace has no polling toggle");
+    const nextOverview = () => page.waitForResponse((response) =>
+      new URL(response.url()).pathname === "/api/admin/web/overview" && response.ok(),
+    );
+    await Promise.all([
+      nextOverview(),
+      page.evaluate(() => window.runWorkspacePoll()),
+    ]);
+    await page.waitForSelector('[aria-label="Refresh workspace"]:enabled');
+    await page.click('.topbar button[lang="fr"]');
+    await page.waitForFunction(() =>
+      document.documentElement.lang === "fr" &&
+      document.querySelector(".page-heading h1")?.textContent?.trim() === "Vue d’ensemble des opérations" &&
+      document.querySelector('.topbar button[lang="fr"]')?.getAttribute("aria-pressed") === "true",
+    );
+    assert.equal(await page.$eval(".metric-card > strong", (el) => el.textContent), "148");
+    await Promise.all([
+      nextOverview(),
+      page.click('[aria-label="Actualiser l’espace de travail"]'),
+    ]);
+    await clickText(page, ".nav-button", "Commandes");
+    await page.reload();
+    await page.waitForFunction(() =>
+      document.documentElement.lang === "fr" &&
+      document.querySelector(".page-heading h1")?.textContent?.trim() === "Commandes" &&
+      location.hash === "#orders",
+    );
+    await clickText(page, ".nav-button", "Livreurs");
+    await page.waitForFunction(() =>
+      document.querySelector(".page-heading h1")?.textContent?.trim() === "Livreurs" &&
+      document.body.innerText.includes("Gestion opérationnelle") &&
+      document.body.innerText.includes("Local fixture rider"),
+    );
+    await page.click('.topbar button[lang="en"]');
+    await page.waitForFunction(() =>
+      document.documentElement.lang === "en" &&
+      document.querySelector(".page-heading h1")?.textContent?.trim() === "Riders",
+    );
+
     await page.keyboard.down("Control");
     await page.keyboard.press("k");
     await page.keyboard.up("Control");
@@ -254,6 +326,7 @@ const server = http.createServer(async (req, res) => {
     );
     await clickText(page, ".resource-table button", "Manage");
     await page.select('[aria-label="Choose service action"]', "workforce");
+    await waitForCourierReference(page);
     await page.evaluate(() => {
       const field = [...document.querySelectorAll(".action-form label")]
         .find((label) => label.textContent.includes("Workforce"))
@@ -269,10 +342,10 @@ const server = http.createServer(async (req, res) => {
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await clickText(page, ".action-form button", "Review action");
-    await page.waitForSelector(".confirm-dialog");
-    assert.equal(
-      await page.evaluate(() => document.activeElement.textContent.trim()),
-      "Cancel",
+    const controlDialog = '[aria-labelledby="control-confirm-title"]';
+    await page.waitForFunction((selector) =>
+      document.activeElement.closest(selector) && document.activeElement.textContent.trim() === "Cancel",
+      {}, controlDialog,
     );
     await page.keyboard.down("Shift");
     await page.keyboard.press("Tab");
@@ -282,11 +355,11 @@ const server = http.createServer(async (req, res) => {
         document.activeElement.textContent.includes("Confirm action"),
       ),
     );
-    await clickText(page, ".confirm-dialog button", "Cancel");
+    await clickText(page, `${controlDialog} button`, "Cancel");
     assert.equal(writes, 0);
     await clickText(page, ".action-form button", "Review action");
     loseAcknowledgement = true;
-    await clickText(page, ".confirm-dialog button", "Confirm action");
+    await clickText(page, `${controlDialog} button`, "Confirm action");
     await page.waitForSelector(".pending-action-tools");
     assert.equal(writes, 1);
     assert.equal(applied, 1);
@@ -300,7 +373,7 @@ const server = http.createServer(async (req, res) => {
       ),
     );
     await clickText(page, ".pending-action-tools button", "Review exact retry");
-    await clickText(page, ".confirm-dialog button", "Confirm action");
+    await clickText(page, `${controlDialog} button`, "Confirm action");
     await page.waitForFunction(() =>
       document.body.innerText.includes(
         "Action confirmed and current server records refreshed",
@@ -342,7 +415,8 @@ const server = http.createServer(async (req, res) => {
     await page.click('[aria-label="Open navigation"]');
     await new Promise((resolve) => setTimeout(resolve, 250));
     assert.ok(await page.$(".nav-scrim"));
-    await page.click('[aria-label="Close navigation"]');
+    await page.click('.sidebar [aria-label="Close navigation"]');
+    await page.waitForSelector(".nav-scrim", { hidden: true });
     await page.setViewport({ width: 1440, height: 1000 });
     await new Promise((resolve) => setTimeout(resolve, 250));
     await page.screenshot({
@@ -358,6 +432,7 @@ const server = http.createServer(async (req, res) => {
     );
     await clickText(denied, ".resource-table button", "Manage");
     await denied.select('[aria-label="Choose service action"]', "workforce");
+    await waitForCourierReference(denied);
     await denied.evaluate(() => {
       const field = [...document.querySelectorAll(".action-form label")]
         .find((label) => label.textContent.includes("Change reason"))
@@ -367,7 +442,7 @@ const server = http.createServer(async (req, res) => {
     });
     await clickText(denied, ".action-form button", "Review action");
     deny = true;
-    await clickText(denied, ".confirm-dialog button", "Confirm action");
+    await clickText(denied, `${controlDialog} button`, "Confirm action");
     await denied.waitForFunction(() =>
       document.body.innerText.includes("This role cannot change workforce"),
     );
@@ -391,7 +466,7 @@ const server = http.createServer(async (req, res) => {
     );
     assert.deepEqual(errors, []);
     console.log(
-      "PASS: sign-in isolation, production dev-entry exclusion, non-admin denial, real fixture counts, distinct return handoff/inspection queues and explicit merchant payout metric, keyboard search, confirmation cancellation/focus trap, exact revision/key retry across reload, one recorded operation, completed-tap lock, mobile navigation/width, scoped403 and expired-session clearing. Local HTTP fixtures only.",
+      "PASS: sign-in isolation, production dev-entry exclusion, non-admin denial, English/French switching and persistence, automatic and manual refresh, real fixture counts, distinct return handoff/inspection queues and explicit merchant payout metric, keyboard search, confirmation cancellation/focus trap, exact revision/key retry across reload, one recorded operation, completed-tap lock, mobile navigation/width, scoped403 and expired-session clearing. Local HTTP fixtures only.",
     );
   } finally {
     await browser.close();

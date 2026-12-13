@@ -485,6 +485,11 @@ a {
   color: var(--muted);
   font-size: 12px;
 }
+.auth-topline-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
 .auth-form-wrap {
   width: 100%;
   max-width: 365px;
@@ -958,27 +963,6 @@ kbd {
 .page-actions > button {
   font-size: 12px;
   min-height: 33px;
-}
-.live-badge {
-  background: #fff;
-  color: #748d7c;
-  border: 1px solid #e1e9e4;
-  border-radius: 5px;
-  padding: 7px 9px;
-  gap: 6px;
-}
-.live-badge:hover {
-  background: #f0f8f3;
-}
-.live-badge .status-dot {
-  width: 5px;
-  height: 5px;
-}
-.live-badge.paused {
-  color: #9d9985;
-}
-.live-badge.paused .status-dot {
-  background: #bbb49d;
 }
 .overview-toolbar {
   display: flex;
@@ -1947,9 +1931,6 @@ fieldset {
   .page-actions {
     flex-wrap: wrap;
     justify-content: end;
-  }
-  .live-badge {
-    display: none;
   }
   .workspace-search span,
   .workspace-search kbd {
