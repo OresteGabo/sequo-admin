@@ -17,13 +17,13 @@ const mission = {
   id: "mission-A", publicReference: "D00-012-3YB", orderId: "order-A", relayPointId: site.id,
   status: "PICKED_UP_FROM_SELLER", destinationType: "RELAY_POINT", pickupAt: now, courierId: "courier-A", updatedAt: now,
 };
-const history = [], claims = new Map(), writes = [], errors = [];
+const history = [], claims = new Map(), writes = [], errors = [], parcelSiteReads = [];
 let revision = 0, failReadback = false, loseDeposit = false, expired = false;
 const snapshot = () => ({ site, slots, history });
 const stamp = () => new Date(Date.parse(now) + ++revision * 1000).toISOString();
 
 function reply(request) {
-  const { pathname: route } = new URL(request.url());
+  const { pathname: route, searchParams } = new URL(request.url());
   const method = request.method();
   const body = request.postData() ? JSON.parse(request.postData()) : undefined;
   const json = (value, status = 200) =>
@@ -35,6 +35,10 @@ function reply(request) {
     active: true, roles: ["SUPER_ADMIN"],
   });
   if (route === "/api/admin/web/relay") return json({ parcels: [], storageFeeAssessmentCount: 0 });
+  if (route === "/api/relay/parcels") {
+    parcelSiteReads.push(searchParams.get("relayPointId"));
+    return json([]);
+  }
   if (route === "/api/admin/web/relay-sites" && method === "GET") return json([site]);
   if (route === "/api/admin/web/relay-sites/site-A" && method === "GET") return json({ site, history: [] });
   if (route === "/api/admin/web/relay-sites/site-A/setup") {
@@ -180,6 +184,16 @@ const server = http.createServer((request, response) => {
     text, parent);
     const nav = async () => {
       await click("Relay points", "nav");
+      if (!await pending()) {
+        await page.waitForSelector('button[aria-label*="Synthetic verified relay"]', { visible: true });
+        assert.equal(await page.$("#relay-tab-slots"), null, "Site tools stay behind a directory record");
+        await click("Open site ›");
+        await page.waitForFunction(() => document.querySelector("#relay-operational-controls h3")?.textContent === "Relay parcel custody");
+        await page.waitForFunction(() => document.querySelector("#relay-operational-controls")?.textContent.includes("No records to show"));
+        assert.ok(parcelSiteReads.includes(site.id), "Opening a site fetches its custody records");
+        assert.ok(parcelSiteReads.every(id => id === site.id), "Parcel custody reads are scoped to the selected site");
+      }
+      await click("Slots");
       await page.waitForSelector("#relay-panel-slots", { visible: true });
       await idle();
     };

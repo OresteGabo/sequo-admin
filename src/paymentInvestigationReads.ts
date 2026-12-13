@@ -10,6 +10,16 @@ export type PaymentEvent = {
   reconciliationStatus?: string | null; reconciliationReason?: string | null; reconciledAt?: string | null
 }
 export type PaymentInvestigation = { checkout: PaymentCheckout; events: PaymentEvent[] }
+export type PaymentTimelineEntry =
+  | { kind: 'created' | 'completed'; at: string }
+  | { kind: 'callback'; at: string; event: PaymentEvent }
+
+export function paymentTimeline({ checkout, events }: PaymentInvestigation): PaymentTimelineEntry[] {
+  const entries: PaymentTimelineEntry[] = [{ kind: 'created', at: checkout.createdAt }]
+  for (const event of events) entries.push({ kind: 'callback', at: event.receivedAt, event })
+  if (checkout.completedAt) entries.push({ kind: 'completed', at: checkout.completedAt })
+  return entries.sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+}
 
 export async function readPaymentCheckoutQueue(request: PaymentReadRequest): Promise<PaymentCheckout[]> {
   const data = await request<{ checkouts?: PaymentCheckout[] }>('/api/admin/web/payments')

@@ -32,18 +32,29 @@ const props = defineProps<{
   refreshKey?: number;
   toolLayer?: boolean;
   initialControl?: string;
+  initialAction?: string;
   initialValues?: AdminControlValues;
   deliveryMission?: string;
+  controlIds?: readonly string[];
+  actionIds?: readonly string[];
+  recordId?: string;
+  recordValues?: AdminControlValues;
+  openRecords?: boolean;
 }>();
-const emit = defineEmits<{ changed: [] }>();
+const emit = defineEmits<{ changed: []; recordOpened: [row: Record<string, unknown>] }>();
 const services = computed(() =>
-  adminControlsFor(props.category, props.roles),
+  adminControlsFor(props.category, props.roles).filter((control) => !props.controlIds || props.controlIds.includes(control.id)),
 );
+const recordScope = computed(() => {
+  const entries = Object.entries(props.recordValues ?? {}).sort(([first], [second]) => first.localeCompare(second));
+  return entries.length || props.recordId ? `:record:${encodeURIComponent(JSON.stringify([props.recordId, entries]))}` : "";
+});
 const selectedId = ref(initialTool());
 const selected = computed(() => {
   if (props.toolLayer && services.value.length > 1 && !selectedId.value) return undefined;
   return services.value.find((item) => item.id === selectedId.value) ?? services.value[0];
 });
+const scopedRecord = computed(() => Boolean(props.recordId || (recordScope.value && selected.value?.read?.shape === "record")));
 const readValues = reactive<AdminControlValues>({});
 const actionValues = reactive<AdminControlValues>({});
 const records = ref<Record<string, unknown>[]>([]);
@@ -54,6 +65,8 @@ const error = ref("");
 const notice = ref("");
 const search = ref("");
 const isActivityHistory = computed(() => selected.value?.id === "activity-journal");
+const isNotificationInbox = computed(() => selected.value?.id === "notification-inbox");
+const inboxFiltersOpen = ref(false);
 const activityPage = computed(() => Number(readValues.page ?? 0));
 const hasOlderActivity = computed(() => activityPage.value < 100000 && records.value.length === Number(readValues.limit ?? 50));
 const actionId = ref("");
@@ -80,9 +93,11 @@ const lastReadTime = computed(() => lastReadAt.value === undefined ? "" : new Da
   adminLanguage.value === "fr" ? "fr-FR" : undefined, { hour: "2-digit", minute: "2-digit" },
 ));
 let generation = 0;
-const action = computed(() =>
-  selected.value?.actions.find((item) => item.id === actionId.value),
+const actions = computed(() =>
+  selected.value?.actions.filter((item) => !props.actionIds || props.actionIds.includes(item.id) || pending.value?.actionId === item.id) ?? [],
 );
+const action = computed(() => actions.value.find((item) => item.id === actionId.value));
+const readFields = computed(() => props.recordId ? [] : selected.value?.read?.fields?.filter((field) => !boundField(field.name)) ?? []);
 const relatedControls = computed(() => {
   if (!selectedRecord.value) return [];
   const row = selectedRecord.value;
@@ -321,6 +336,7 @@ const selectedIncident = computed(() => {
 });
 function canAct(item: AdminControlAction): boolean {
   if (!item.supported || (item.allowedRoles?.length && !item.allowedRoles.some(role => hasAdminRole(props.roles, role)))) return false;
+  if (scopedRecord.value && selected.value?.read && !selectedRecord.value) return false;
   if (props.deliveryMission && selectedRecord.value?.id !== props.deliveryMission) return false;
   if (selectedIncident.value && ['assign', 'reassign', 'assign-policy', 'offer'].includes(item.id)) return false;
   if (item.id === 'resolve-problem' || (item.id === 'cancel' && selectedIncident.value)) {
@@ -339,8 +355,17 @@ function canAct(item: AdminControlAction): boolean {
   return true;
 }
 const hiddenActionFields = ['idempotencyKey', 'eventId', 'expectedUpdatedAt', 'expectedRevision', 'expectedRelayPointId', 'expectedStatus'];
+function boundField(name: string) {
+  return Object.hasOwn(props.recordValues ?? {}, name);
+}
+function matchesScope(values: AdminControlValues) {
+  return Object.entries(props.recordValues ?? {}).every(([field, value]) => values[field] === value);
+}
+function scopedRows(rows: Record<string, unknown>[], rowId: string) {
+  return props.recordId ? rows.filter((row) => text(readAt(row, rowId)) === props.recordId) : rows;
+}
 function showActionField(field: AdminControlField) {
-  if (hiddenActionFields.includes(field.name)) return false;
+  if (boundField(field.name) || hiddenActionFields.includes(field.name)) return false;
   if (props.deliveryMission && field.name === 'missionId') return false;
   if (['deletionRequestId', 'operationId'].includes(field.name) || (selected.value?.id === 'relay-site-detail' && field.name === 'relayPointId')) return false;
   return field.name !== 'completionEvidence' || actionValues.status === 'COMPLETED';
@@ -353,6 +378,10 @@ function chooseRecord(row: Record<string, unknown>) {
 }
 const caseQueues = ['account-deletion-requests', 'merchant-cancellation-operations'];
 function openRecord(row: Record<string, unknown>) {
+  if (props.openRecords) {
+    if (!pending.value && !working.value) emit("recordOpened", row);
+    return;
+  }
   chooseRecord(row);
   if (!pending.value && caseQueues.includes(selected.value?.id ?? '')) {
     const link = relatedControls.value[0];
@@ -398,15 +427,16 @@ async function refresh() {
     if (requestGeneration !== generation) return;
     if (JSON.stringify(parameters) !== JSON.stringify({ ...readValues }))
       return;
-    records.value = response.rows;
+    records.value = scopedRows(response.rows, service.read.rowId);
     const oldId =
       selectedRecord.value &&
       text(readAt(selectedRecord.value, service.read.rowId));
-    const sameRecord = response.rows.find(
+    const sameRecord = records.value.find(
       (row) => text(readAt(row, service.read!.rowId)) === oldId,
     );
-    selectedRecord.value = sameRecord ?? (service.read.shape === "record" ? response.rows[0] ?? null : null);
-    if (!sameRecord && !pending.value && action.value && service.read.shape === "record") {
+    const singleRecord = service.read.shape === "record" || !!props.recordId;
+    selectedRecord.value = sameRecord ?? (singleRecord ? records.value[0] ?? null : null);
+    if (!sameRecord && !pending.value && action.value && singleRecord) {
       reset(actionValues, action.value.fields, selectedRecord.value);
     }
     lastReadAt.value = Date.now();
@@ -439,7 +469,7 @@ function prepareAction() {
   )
     return;
   try {
-    const values = structuredClone({ ...readValues, ...actionValues });
+    const values = structuredClone({ ...readValues, ...actionValues, ...props.recordValues });
     if (action.value.id === 'resolve-cancellation' && !availableMerchantCancellationDecisions(selectedRecord.value).includes(String(values.decision))) {
       throw new Error(t("Choose a decision offered by the current cancellation case.", "Choisissez une décision proposée dans ce dossier d’annulation."));
     }
@@ -458,9 +488,9 @@ function prepareAction() {
           : t("Check the highlighted details.", "Vérifiez les informations signalées.");
   }
 }
-function storageKey(controlId = selected.value?.id) {
+function storageKey(controlId = selected.value?.id, record = recordScope.value) {
   const missionScope = props.deliveryMission ? `:${props.deliveryMission}` : "";
-  return `sequo_admin_control_pending:${props.actorId}:${controlId}${missionScope}`;
+  return `sequo_admin_control_pending:${props.actorId}:${controlId}${missionScope}${record}`;
 }
 function initialTool(): string {
   if (props.initialControl) return props.initialControl;
@@ -514,6 +544,7 @@ async function confirmAction() {
   notice.value = "";
   const values = pending.value?.values ?? reviewedValues.value!;
   try {
+    if (!matchesScope(values)) throw new Error(t("The reviewed action targets a different record.", "L’action examinée concerne un autre dossier."));
     if (!pending.value)
       pending.value = {
         actorId: props.actorId,
@@ -544,7 +575,7 @@ async function confirmAction() {
         ? t("Action confirmed and current server records refreshed.", "Action confirmée et données serveur actualisées.")
         : t("The server acknowledged the action. Review the recorded result below.", "Le serveur a confirmé l’action. Vérifiez le résultat enregistré ci-dessous.");
       if (response.readback?.controlId === selected.value.id) {
-        records.value = response.readback.rows;
+        records.value = scopedRows(response.readback.rows, selected.value.read!.rowId);
         const id =
           selectedRecord.value &&
           selected.value.read &&
@@ -592,12 +623,15 @@ function activateService(service?: AdminControlDescriptor) {
   lastReadAt.value = undefined;
   reset(readValues, service?.read?.fields);
   if (service?.id === props.initialControl) Object.assign(readValues, props.initialValues);
+  Object.assign(readValues, props.recordValues);
   reset(actionValues);
   if (service) {
     try {
-      const stored = JSON.parse(
-        sessionStorage.getItem(storageKey(service.id)) ?? "null",
-      ) as PendingIntent | null;
+      const currentKey = storageKey(service.id);
+      const current = sessionStorage.getItem(currentKey);
+      const previousKey = storageKey(service.id, "");
+      const previous = !current && previousKey !== currentKey ? sessionStorage.getItem(previousKey) : null;
+      const stored = JSON.parse(current ?? previous ?? "null") as PendingIntent | null;
       if (
         stored &&
         stored.actorId === props.actorId &&
@@ -605,8 +639,13 @@ function activateService(service?: AdminControlDescriptor) {
         service.actions.some((item) => item.id === stored.actionId) &&
         stored.values &&
         typeof stored.values === "object" &&
-        !Array.isArray(stored.values)
+        !Array.isArray(stored.values) &&
+        matchesScope(stored.values)
       ) {
+        if (previous) {
+          sessionStorage.setItem(currentKey, previous);
+          sessionStorage.removeItem(previousKey);
+        }
         pending.value = stored;
         actionId.value = stored.actionId;
         Object.assign(actionValues, stored.values);
@@ -623,6 +662,10 @@ function activateService(service?: AdminControlDescriptor) {
       uncertain.value = true;
     }
   }
+  if (
+    !pending.value && !uncertain.value && service?.id === props.initialControl && props.initialAction &&
+    actions.value.some((item) => item.id === props.initialAction && canAct(item))
+  ) chooseAction(props.initialAction);
   if (
     service?.supported &&
     service.read &&
@@ -661,11 +704,11 @@ async function openControl(controlId: string, values: AdminControlValues) {
     return;
   selectedId.value = controlId;
   await nextTick();
-  Object.assign(readValues, values);
+  Object.assign(readValues, values, props.recordValues);
   await refresh();
 }
 watch(
-  () => selected.value?.id,
+  () => [selected.value?.id, recordScope.value],
   () => activateService(selected.value),
   { immediate: true },
 );
@@ -761,11 +804,13 @@ defineExpose({ refresh, openControl, working });
       </div>
       <template v-else>
         <form
-          v-if="!deliveryMission && !isActivityHistory && selected.read?.fields?.length"
+          v-if="!deliveryMission && !isActivityHistory && readFields.length"
+          v-show="!isNotificationInbox || inboxFiltersOpen"
+          :id="isNotificationInbox ? 'notification-inbox-filters' : undefined"
           class="control-filter-grid"
           @submit.prevent="refresh"
         >
-          <label v-for="field in selected.read.fields" :key="field.name"
+          <label v-for="field in readFields" :key="field.name"
             ><span
               >{{ controlCopy(field.label) }}<small v-if="field.required"> *</small></span
             ><select
@@ -824,7 +869,7 @@ defineExpose({ refresh, openControl, working });
           {{ t('Access remains active while protected responsibilities are reassigned. Check the linked account before approving this request.', 'L’accès reste actif pendant la réaffectation des responsabilités protégées. Vérifiez le compte associé avant d’approuver la demande.') }}
         </p>
         <div v-if="selected.read && !deliveryMission" class="resource-toolbar">
-          <div>
+          <div v-if="!scopedRecord">
             <strong>{{ visibleRecords.length }}</strong>
             <span class="subtle">{{
               visibleRecords.length === 1 ? t('record', 'dossier') : t('records', 'dossiers')
@@ -840,13 +885,24 @@ defineExpose({ refresh, openControl, working });
               :disabled="loading || busy"
               @apply="applyActivitySearch"
             />
-            <label v-else class="search-field"
+            <label v-else-if="!scopedRecord" class="search-field"
               ><AdminIcon name="search" :size="16" /><input
                 v-model="search"
                 type="search"
                 :aria-label="t('Search loaded service records', 'Rechercher dans les dossiers chargés')"
-                :placeholder="t('Search records…', 'Rechercher des dossiers…')" /></label
-            ><button
+                :placeholder="t('Search records…', 'Rechercher des dossiers…')" /></label>
+            <button
+              v-if="isNotificationInbox"
+              type="button"
+              class="icon-button secondary"
+              :aria-label="t('Inbox filters', 'Filtres de la boîte de réception')"
+              :aria-expanded="inboxFiltersOpen"
+              aria-controls="notification-inbox-filters"
+              @click="inboxFiltersOpen = !inboxFiltersOpen"
+            >
+              <AdminIcon name="tune" :size="17" />
+            </button>
+            <button
               class="icon-button secondary"
               type="button"
               :disabled="loading || busy"
@@ -872,14 +928,14 @@ defineExpose({ refresh, openControl, working });
           <h3>{{ t('No records to show', 'Aucun dossier à afficher') }}</h3>
           <p>
             {{
-              selected.read.fields?.some((field) => field.required)
+              readFields.some((field) => field.required)
                 ? t('Choose the required filters, then load records.', 'Choisissez les filtres requis puis chargez les dossiers.')
                 : t('Records will appear here when this service has activity.', 'Les dossiers apparaîtront ici dès que le service aura de l’activité.')
             }}
           </p>
         </div>
-        <dl v-else-if="deliveryMission && selected.read && selectedRecord" class="delivery-record-summary">
-          <div v-for="column in selected.read.columns.filter(item => item.key !== 'deliveryCode')" :key="column.key">
+        <dl v-else-if="(deliveryMission || scopedRecord) && selected.read && selectedRecord" class="delivery-record-summary">
+          <div v-for="column in selected.read.columns.filter(item => !deliveryMission || item.key !== 'deliveryCode')" :key="column.key">
             <dt>{{ controlCopy(column.label) }}</dt>
             <dd>{{ format(referenceDisplayValue(selectedRecord, column.key), column.format) }}</dd>
           </div>
@@ -911,6 +967,7 @@ defineExpose({ refresh, openControl, working });
                   <button
                     type="button"
                     class="text-button"
+                    :disabled="openRecords && (!!pending || working)"
                     @click="openRecord(row)"
                   >
                     {{ caseQueues.includes(selected.id) ? t('Open case', 'Ouvrir le dossier') : t('Manage', 'Gérer') }}<AdminIcon name="chevron_right" :size="15" />
@@ -979,9 +1036,10 @@ defineExpose({ refresh, openControl, working });
           <p v-if="selectedIncident.note">{{ selectedIncident.note }}</p>
           <p>{{ controlCopy(selectedIncident.instruction) }}</p>
         </aside>
+        <slot v-if="selectedRecord && !loading && !error" name="record-context" :record="selectedRecord" />
         <div
           v-if="
-            selected.actions.length && selected.id !== 'catalog-customizations' && (!deliveryMission || selectedRecord)
+            actions.length && selected.id !== 'catalog-customizations' && (!deliveryMission || selectedRecord)
           "
           class="control-action-area"
         >
@@ -1004,7 +1062,7 @@ defineExpose({ refresh, openControl, working });
             >
               <option value="">{{ t('Choose an action…', 'Choisir une action…') }}</option>
               <option
-                v-for="item in selected.actions"
+                v-for="item in actions"
                 :key="item.id"
                 :value="item.id"
               >

@@ -3,10 +3,25 @@ import { reconciliationLabel } from './paymentInvestigationReads.ts'
 export type AdminReadSection = 'deliveries' | 'payments' | 'commissions' | 'returns' | 'relay' | 'settings'
 
 export type AdminReadGroup = {
+  key?: 'merchant-payouts' | 'payment-events'
   title: string
   summary?: string
+  policyKey?: string
+  policyState?: string
   columns: [string, string, string]
-  rows: { id: string; cells: [string, string, string] }[]
+  rows: { id: string; cells: [string, string, string]; status?: string }[]
+}
+
+const merchantPayoutCandidateStatuses = new Set(['Accrued', 'Eligible', 'Failed'])
+export function paymentReportGroups(
+  groups: AdminReadGroup[],
+  view: 'merchant-payouts' | 'payment-events',
+  candidatesOnly = false,
+): AdminReadGroup[] {
+  return groups.filter(group => group.key === view).map(group =>
+    view === 'merchant-payouts' && candidatesOnly
+      ? { ...group, rows: group.rows.filter(row => row.status && merchantPayoutCandidateStatuses.has(row.status)) }
+      : group)
 }
 
 type AdminReadRequest = <T>(path: string) => Promise<T>
@@ -54,12 +69,12 @@ type DeliveryPricing = {
     includedKm: number; effectiveFrom: string | null
   }
 }
-type BusinessParameter = {
+export type BusinessParameter = {
   reference: number; key: string; label: string; state: string
   effectiveValues: Record<string, string>; source: string; changeAuthority: string
   changeProcedure: string; verification: string; pendingDecision?: string | null
 }
-type BusinessParameters = {
+export type BusinessParameters = {
   parameters?: BusinessParameter[]; generatedAt?: string
   defaultCommissionRateBps: number; commissionOverrideCount: number
   relayStorageFeeAssessmentCount: number; relayExcludedProductPolicySource: string; returnWindowPolicySource: string
@@ -73,6 +88,23 @@ const rate = (bps: number) => `${(bps / 100).toFixed(2)}%`
 const timestamp = (value: string | null) => value ? new Date(value).toLocaleString() : '—'
 const label = (value: string) => value.replace(/([a-z])([A-Z])/g, '$1 $2')
   .replaceAll('_', ' ').toLowerCase().replace(/^./, (first) => first.toUpperCase())
+
+export function businessPolicyGroup(parameter: BusinessParameter): AdminReadGroup {
+  return {
+    title: `${parameter.reference}. ${parameter.label}`,
+    policyKey: parameter.key,
+    policyState: label(parameter.state),
+    summary: `${label(parameter.state)}${parameter.pendingDecision ? ` · ${parameter.pendingDecision}` : ''}`,
+    columns: ['Effective setting / control', 'Value / procedure', 'Scope'],
+    rows: [
+      ...Object.entries(parameter.effectiveValues).map(([name, value]) => ({ id: `${parameter.key}:${name}`, cells: [name, value, label(parameter.state)] as [string, string, string] })),
+      { id: `${parameter.key}:source`, cells: ['Runtime source', parameter.source, 'Server read'] },
+      { id: `${parameter.key}:authority`, cells: ['Who may change it', parameter.changeAuthority, 'SEQUO control'] },
+      { id: `${parameter.key}:change`, cells: ['How to change it', parameter.changeProcedure, 'Approved change'] },
+      { id: `${parameter.key}:verify`, cells: ['Verify the effective value', parameter.verification, 'Readback and regression'] },
+    ],
+  }
+}
 
 export async function readAdminSection(section: AdminReadSection, request: AdminReadRequest): Promise<AdminReadGroup[]> {
   switch (section) {
@@ -111,9 +143,11 @@ export async function readAdminSection(section: AdminReadSection, request: Admin
     case 'payments': {
       const data = await request<Payments>(`${prefix}/payments`)
       return [{
+        key: 'merchant-payouts',
         title: 'Merchant payouts', summary: 'Stored settlement accruals and holds. Provider payment is confirmed only by its verified transfer state.', columns: ['Merchant / order / sub-order', 'Stored net / commission / margin', 'Status / holds / eligibility'],
         rows: data.merchantPayouts.map((payout) => ({
           id: payout.id,
+          status: payout.status,
           cells: [
             `${referenceText(payout, "merchantId")} · Order ${referenceText(payout, "orderId")} · Source ${referenceText(payout, "sourceOrderItemId")}`,
             `Net ${money(payout.merchantNetCfa)} · Commission ${optionalMoney(payout.commissionCfa)} · Margin ${optionalMoney(payout.platformMarginCfa)}`,
@@ -124,6 +158,7 @@ export async function readAdminSection(section: AdminReadSection, request: Admin
           ],
         })),
       }, {
+        key: 'payment-events',
         title: 'Payment events', summary: 'Received normalized callback statuses. Investigate the checkout to verify reconciliation; receipt alone does not confirm fulfillment.', columns: ['Provider / event', 'Checkout / amount', 'Status / received'],
         rows: data.webhookEvents.map((event) => ({
           id: event.id,
@@ -197,18 +232,7 @@ export async function readAdminSection(section: AdminReadSection, request: Admin
           ['Merchant commission overrides', count(parameters.commissionOverrideCount), 'Merchant commissions'],
           ['Storage fee assessments', count(parameters.relayStorageFeeAssessmentCount), 'Recorded history'],
         ] satisfies [string, string, string][]).map(([name, value, scope]) => ({ id: name, cells: [name, value, scope] })),
-      }, ...(parameters.parameters ?? []).map((parameter): AdminReadGroup => ({
-        title: `${parameter.reference}. ${parameter.label}`,
-        summary: `${label(parameter.state)}${parameter.pendingDecision ? ` · ${parameter.pendingDecision}` : ''}`,
-        columns: ['Effective setting / control', 'Value / procedure', 'Scope'],
-        rows: [
-          ...Object.entries(parameter.effectiveValues).map(([name, value]) => ({ id: `${parameter.key}:${name}`, cells: [name, value, label(parameter.state)] as [string, string, string] })),
-          { id: `${parameter.key}:source`, cells: ['Runtime source', parameter.source, 'Server read'] },
-          { id: `${parameter.key}:authority`, cells: ['Who may change it', parameter.changeAuthority, 'SEQUO control'] },
-          { id: `${parameter.key}:change`, cells: ['How to change it', parameter.changeProcedure, 'Approved change'] },
-          { id: `${parameter.key}:verify`, cells: ['Verify the effective value', parameter.verification, 'Readback and regression'] },
-        ],
-      }))]
+      }, ...(parameters.parameters ?? []).map(businessPolicyGroup)]
     }
   }
 }

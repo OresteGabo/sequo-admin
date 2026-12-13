@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { adminLanguage, formatAdminDateTime, t } from "./adminLocale";
 import { referenceText, referenceField } from "./adminReferences";
+import { hasAdminRole } from './adminPermissions'
 import AdminReferenceInput from './AdminReferenceInput.vue'
-import { onMounted, onUnmounted, ref } from 'vue'
-import { canRecordRefundInstruction, refundInstructionConfirmed, refundInstructionState } from './refundInstructionState'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { refundInstructionConfirmed, refundInstructionState } from './refundInstructionState'
+import { awaitsReturnInspection, nextReturnAction, returnTimeline, type ReturnAction, type ReturnHistoryEvent } from './returnWorkflow'
 
 type Request = import('./adminControls').AdminControlRequest
-type Action = 'collection' | 'receipt' | 'inspection' | 'refund'
-type History = { action: string; actorUserId: string | null; metadata: string | null; createdAt: string }
 type ReturnRecord = {
   id: string; orderId: string; customerId: string; status: string; reason: string
   requestedAt: string; requestedRefundCfa: number; relayPointId: string | null; droppedAt: string | null
@@ -16,13 +16,14 @@ type ReturnRecord = {
   collectedBySequoAt?: string | null; collectingOperatorId?: string | null; collectionMetadata?: string | null
   inspectionDecision?: 'ACCEPTED' | 'REJECTED' | null; inspectedAt?: string | null; inspectingOperatorId?: string | null
   refundInstruction?: { id: string; amountCfa: number; currency: string; requestedAt: string; requestedByUserId: string | null; status: string; paymentStatus: string } | null
-  refundDeadlineState?: string; refundDueAt?: string | null; refundInstructionState?: string | null; history?: History[]
+  refundDeadlineState?: string; refundDueAt?: string | null; refundInstructionState?: string | null; history?: ReturnHistoryEvent[]
+  receiptResponsibility?: string | null
 }
-type Intent = { returnId: string; action: Action; body: Record<string, string | number>; acknowledged: boolean }
-const props = defineProps<{ request: Request; actorId: string; initialReturnId?: string }>()
+type Intent = { returnId: string; action: ReturnAction; body: Record<string, string | number>; acknowledged: boolean }
+const props = defineProps<{ request: Request; actorId: string; roles: readonly string[]; initialReturnId?: string; initialQueue?: 'inspection' }>()
 const storageKey = `sequo_return_pending:${props.actorId}`
 const statuses = ['Requested', 'AwaitingRelayDropoff', 'DroppedAtRelay', 'CollectedBySequo', 'ReceivedBySequo', 'RefundPending', 'Rejected']
-const filter = ref('ALL')
+const filter = ref<string>(props.initialQueue ?? 'ALL')
 const rows = ref<ReturnRecord[]>([])
 const selected = ref<ReturnRecord | null>(null)
 const lookupId = ref('')
@@ -39,6 +40,17 @@ const error = ref('')
 const notice = ref('')
 const mayRevise = ref(false)
 const pending = ref<Intent | null>(restoreIntent())
+const canOperate = computed(() => hasAdminRole(props.roles, 'ADMIN'))
+const nextAction = computed(() => selected.value ? nextReturnAction(selected.value, canOperate.value) : null)
+const timeline = computed(() => selected.value ? returnTimeline(selected.value) : [])
+const actionOpen = ref(false)
+const caseHeading = ref<HTMLElement | null>(null)
+const queueHeading = ref<HTMLElement | null>(null)
+watch(nextAction, () => { actionOpen.value = false })
+watch(() => props.initialQueue, value => {
+  filter.value = value ?? 'ALL'
+  if (!busy.value) refresh()
+})
 let disposed = false
 onUnmounted(() => { disposed = true })
 const timestamp = (value: string | null | undefined) => value ? formatAdminDateTime(value) : '—'
@@ -47,12 +59,31 @@ const frenchReturnLabels: Record<string, string> = {
   Requested: 'Demandé', REQUESTED: 'Demandé', AwaitingRelayDropoff: 'En attente de dépôt au point relais',
   DroppedAtRelay: 'Déposé au point relais', CollectedBySequo: 'Collecté par SEQUO', ReceivedBySequo: 'Reçu par SEQUO',
   RefundPending: 'Remboursement en attente', Rejected: 'Refusé', REJECTED: 'Refusé', ACCEPTED: 'Accepté',
-  Merchant: 'Commerçant', Courier: 'Livreur', PENDING: 'En attente',
+  Merchant: 'Commerçant', Courier: 'Livreur', PENDING: 'En attente', NOT_SUBMITTED: 'Non transmis',
 }
-const frenchActions: Record<Action, string> = { collection: 'de collecte', receipt: 'de réception', inspection: 'd’inspection', refund: 'de remboursement' }
+const frenchActions: Record<ReturnAction, string> = { collection: 'de collecte', receipt: 'de réception', inspection: 'd’inspection', refund: 'de remboursement' }
 function label(value: string) {
   const english = value.replace(/([a-z])([A-Z])/g, '$1 $2').replaceAll('_', ' ').toLowerCase().replace(/^./, first => first.toUpperCase())
   return t(english, frenchReturnLabels[value] ?? english)
+}
+function actionLabel(action: ReturnAction) {
+  switch (action) {
+    case 'collection': return t('Record collection', 'Enregistrer la collecte')
+    case 'receipt': return t('Confirm physical receipt', 'Confirmer la réception physique')
+    case 'inspection': return t('Record condition inspection', 'Enregistrer l’inspection')
+    case 'refund': return t('Record refund instruction', 'Enregistrer l’instruction de remboursement')
+  }
+}
+function eventLabel(action: string) {
+  switch (action) {
+    case 'RETURN_REQUESTED': return t('Return requested', 'Demande de retour')
+    case 'RELAY_DROPOFF': return t('Dropped off at relay', 'Dépôt au point relais')
+    case 'SEQUO_COLLECTION': return t('Collected by SEQUO', 'Collecte par SEQUO')
+    case 'PHYSICAL_RECEIPT': return t('Received by SEQUO', 'Réception par SEQUO')
+    case 'CONDITION_INSPECTION': return t('Condition inspected', 'État inspecté')
+    case 'REFUND_INSTRUCTION': return t('Refund instruction recorded', 'Instruction de remboursement enregistrée')
+    default: return label(action)
+  }
 }
 const encoded = encodeURIComponent
 
@@ -69,7 +100,7 @@ function saveIntent(intent: Intent | null) {
   if (intent) sessionStorage.setItem(storageKey, JSON.stringify(intent))
   else sessionStorage.removeItem(storageKey)
 }
-function applied(record: ReturnRecord, action: Action, body: Intent['body']) {
+function applied(record: ReturnRecord, action: ReturnAction, body: Intent['body']) {
   if (action === 'collection') return Boolean(record.collectedBySequoAt)
   if (action === 'receipt') return Boolean(record.receivedBySequoAt)
   if (action === 'inspection') return Boolean(record.inspectionDecision)
@@ -89,17 +120,22 @@ async function run(operation: () => Promise<void>) {
   } finally { if (!disposed) busy.value = false }
 }
 async function readback(id = selected.value?.id ?? pending.value?.returnId) {
+  const queue = filter.value
+  const status = queue === 'inspection' ? 'ReceivedBySequo' : queue
   const [records, detail] = await Promise.all([
-    props.request<ReturnRecord[]>(`/api/returns${filter.value === 'ALL' ? '' : `?status=${encoded(filter.value)}`}`),
+    props.request<ReturnRecord[]>(`/api/returns${status === 'ALL' ? '' : `?status=${encoded(status)}`}`),
     id ? props.request<ReturnRecord>(`/api/returns/${encoded(id)}`) : Promise.resolve(null),
   ])
   if (disposed) return
-  if (detail?.id !== selected.value?.id) {
+  if (detail && detail.id !== id) throw new Error(t('The server returned a different return.', 'Le serveur a renvoyé un autre retour.'))
+  const changedCase = detail?.id !== selected.value?.id
+  if (changedCase) {
     collectionNote.value = ''; conditionAssessment.value = ''; responsibility.value = ''
     inspectionDecision.value = ''; inspectionAssessment.value = ''; inspectionResponsibility.value = ''
-    refundAmount.value = ''
+    refundAmount.value = ''; actionOpen.value = false
   }
-  rows.value = records; selected.value = detail; stale.value = false
+  rows.value = queue === 'inspection' ? records.filter(awaitsReturnInspection) : records
+  selected.value = detail; stale.value = false
   if (detail) {
     lookupId.value = detail.id
     if (pending.value?.returnId === detail.id) {
@@ -108,14 +144,21 @@ async function readback(id = selected.value?.id ?? pending.value?.returnId) {
     }
     if (!pending.value) refundAmount.value = String(detail.refundAmountCfa ?? detail.requestedRefundCfa)
   }
-  notice.value = t('Server state refreshed.', 'Données du serveur actualisées.')
+  if (changedCase && detail) void nextTick(() => caseHeading.value?.focus())
 }
-function refresh() { void run(() => readback()) }
+function refresh() { void run(async () => { await readback(); notice.value = t('Server state refreshed.', 'Données du serveur actualisées.') }) }
 function open(id: string) { void run(() => readback(id)) }
-async function mutate(action: Action, body?: Record<string, string | number>) {
+function closeCase() {
+  if (busy.value || pending.value) return
+  selected.value = null
+  actionOpen.value = false
+  lookupId.value = ''
+  void nextTick(() => queueHeading.value?.focus())
+}
+async function mutate(action: ReturnAction, body?: Record<string, string | number>) {
+  if (!canOperate.value || busy.value) return
   const detail = selected.value
-  if (!pending.value && (!detail || stale.value || !body)) return
-  if (!pending.value && action === 'refund' && (!detail || !canRecordRefundInstruction(detail))) return
+  if (!pending.value && (!detail || stale.value || !body || nextAction.value !== action)) return
   if (!pending.value) {
     const target = `${t('Return', 'Retour')} ${referenceText(detail)} · ${t('Order', 'Commande')} ${referenceText(detail, 'orderId')}`
     const responsibility = adminLanguage.value === 'fr' ? label(String(body?.responsibility)) : body?.responsibility
@@ -136,6 +179,7 @@ async function mutate(action: Action, body?: Record<string, string | number>) {
     if (disposed) return
     saveIntent({ ...intent, acknowledged: true })
     await readback(intent.returnId)
+    if (!pending.value) notice.value = t('Return updated.', 'Retour mis à jour.')
   })
 }
 function requireId(record: ReturnRecord | null): string { if (!record) throw new Error(t('Select a return first.', 'Sélectionnez d’abord un retour.')); return record.id }
@@ -152,69 +196,133 @@ onMounted(() => { void run(() => readback(pending.value?.returnId ?? props.initi
 
 <template>
   <section class="return-operations" :aria-label="t('Return operations', 'Gestion des retours')">
-    <div class="panel-heading"><h3>{{ t('Return collection, receipt, inspection and refund instruction', 'Collecte, réception, inspection et instruction de remboursement') }}</h3><button class="secondary" type="button" :disabled="busy" @click="refresh">{{ t('Refresh returns', 'Actualiser les retours') }}</button></div>
-    <p>{{ t('Record collection, physical receipt and an explicit condition decision before instructing a refund. A refund instruction does not confirm a provider payment.', 'Enregistrez la collecte, la réception physique et la décision sur l’état de l’article avant d’ordonner un remboursement. Une instruction ne confirme pas le versement du prestataire de paiement.') }}</p>
-    <p>{{ t('Processing deadline pending written clarification of the contract’s “3” unit. No automatic deadline is applied.', 'Le délai de traitement reste à définir après clarification écrite de l’unité associée au chiffre « 3 » dans le contrat. Aucun délai automatique ne s’applique.') }}</p>
     <p v-if="busy" role="status">{{ t('Loading return operation…', 'Chargement du retour…') }}</p>
     <p v-if="error" class="error-text" role="alert">{{ error }}</p>
     <p v-if="notice" role="status">{{ notice }}</p>
     <aside v-if="pending" class="return-card">
       <strong>{{ t(`Unconfirmed ${pending.action} action for`, `Action ${frenchActions[pending.action]} à confirmer pour`) }} {{ selected ? referenceText(selected) : t('Saved return', 'Retour enregistré') }}</strong>
       <p>{{ t('The saved action and its retry key are retained until server readback. Inputs remain unchanged on retry.', 'L’action enregistrée et sa clé de relance sont conservées jusqu’à la vérification auprès du serveur. Les données saisies sont réutilisées lors de la relance.') }}</p>
-      <button type="button" :disabled="busy" @click="mutate(pending.action)">{{ t('Retry saved action', 'Relancer l’action enregistrée') }}</button>
-      <button v-if="mayRevise" class="secondary" type="button" :disabled="busy || stale" @click="revise">{{ t('Revise after server refresh', 'Modifier après actualisation') }}</button>
+      <button v-if="canOperate" type="button" :disabled="busy" @click="mutate(pending.action)">{{ t('Retry saved action', 'Relancer l’action enregistrée') }}</button>
+      <button v-if="canOperate && mayRevise" class="secondary" type="button" :disabled="busy || stale" @click="revise">{{ t('Revise after server refresh', 'Modifier après actualisation') }}</button>
     </aside>
-    <label>{{ t('Return queue', 'File des retours') }}<select v-model="filter" :disabled="busy" @change="refresh"><option value="ALL">{{ t('All returns', 'Tous les retours') }}</option><option v-for="status in statuses" :key="status" :value="status">{{ label(status) }}</option></select></label>
-    <form @submit.prevent="open(lookupId.trim())"><label>{{ t('Return reference', 'Référence du retour') }}<AdminReferenceInput v-model="lookupId" :field="referenceField('returnId', t('Return reference', 'Référence du retour'))" :request="request" :disabled="busy || Boolean(pending)" /></label><button class="secondary" type="submit" :disabled="busy || !lookupId.trim() || Boolean(pending)">{{ t('Load return', 'Ouvrir le retour') }}</button></form>
-    <p v-if="!busy && !rows.length">{{ t('No returns in this queue.', 'Aucun retour dans cette file.') }}</p>
-    <ul><li v-for="row in rows" :key="row.id"><button class="secondary" type="button" :disabled="busy || Boolean(pending && pending.returnId !== row.id)" @click="open(row.id)">{{ referenceText(row) }} {{ t('· Order', '· Commande') }} {{ referenceText(row, 'orderId') }} · {{ label(row.status) }} · {{ money(row.requestedRefundCfa) }}</button></li></ul>
+    <div v-if="!selected">
+      <div class="panel-heading">
+        <h3 ref="queueHeading" tabindex="-1">{{ t('Return queue', 'File des retours') }}</h3>
+        <button class="secondary" type="button" :disabled="busy" @click="refresh">{{ t('Refresh returns', 'Actualiser les retours') }}</button>
+      </div>
+      <div class="return-queue-controls">
+        <label>{{ t('Return stage', 'Étape du retour') }}
+          <select v-model="filter" :disabled="busy" @change="refresh">
+            <option value="ALL">{{ t('All returns', 'Tous les retours') }}</option>
+            <option value="inspection">{{ t('Awaiting inspection', 'En attente d’inspection') }}</option>
+            <option v-for="status in statuses" :key="status" :value="status">{{ label(status) }}</option>
+          </select>
+        </label>
+        <details>
+          <summary>{{ t('Find by reference', 'Rechercher par référence') }}</summary>
+          <form class="filter-row" @submit.prevent="open(lookupId.trim())">
+            <label>{{ t('Return reference', 'Référence du retour') }}
+              <AdminReferenceInput v-model="lookupId" :field="referenceField('returnId', t('Return reference', 'Référence du retour'))" :request="request" :disabled="busy || Boolean(pending)" />
+            </label>
+            <button class="secondary" type="submit" :disabled="busy || !lookupId.trim() || Boolean(pending)">{{ t('Load return', 'Ouvrir le retour') }}</button>
+          </form>
+        </details>
+      </div>
+      <p v-if="!busy && !rows.length && !error">{{ t('No returns in this queue.', 'Aucun retour dans cette file.') }}</p>
+      <div v-if="rows.length" class="table" role="table" :aria-label="t('Return queue', 'File des retours')">
+        <div class="table-row table-head" role="row">
+          <span role="columnheader">{{ t('Return / order', 'Retour / commande') }}</span>
+          <span role="columnheader">{{ t('Stage', 'Étape') }}</span>
+          <span role="columnheader">{{ t('Requested refund', 'Remboursement demandé') }}</span>
+        </div>
+        <div v-for="row in rows" :key="row.id" class="table-row" role="row">
+          <span role="cell">
+            <button class="secondary" type="button" :disabled="busy || Boolean(pending && pending.returnId !== row.id)" @click="open(row.id)">{{ referenceText(row) }}</button>
+            <small>{{ t('Order', 'Commande') }} {{ referenceText(row, 'orderId') }}</small>
+          </span>
+          <span role="cell">{{ label(row.status) }}</span>
+          <span role="cell">{{ money(row.requestedRefundCfa) }}</span>
+        </div>
+      </div>
+    </div>
     <article v-if="selected" class="return-card">
-      <h4>{{ referenceText(selected) }} · {{ label(selected.status) }}</h4>
+      <div class="panel-heading">
+        <div>
+          <button class="secondary" type="button" :disabled="busy || Boolean(pending)" @click="closeCase">{{ t('Back to return queue', 'Retour à la file des retours') }}</button>
+          <h3 ref="caseHeading" tabindex="-1">{{ referenceText(selected) }} · {{ label(selected.status) }}</h3>
+        </div>
+        <button class="secondary" type="button" :disabled="busy" @click="refresh">{{ t('Refresh case', 'Actualiser le dossier') }}</button>
+      </div>
       <p>{{ t('Order', 'Commande') }} {{ referenceText(selected, 'orderId') }} · {{ selected.reason }}</p>
-      <dl>
-        <dt>{{ t('Requested', 'Demandé le') }}</dt><dd>{{ timestamp(selected.requestedAt) }}</dd>
-        <dt>{{ t('Relay drop-off', 'Dépôt au point relais') }}</dt><dd>{{ referenceText(selected, 'relayPointId') }} · {{ timestamp(selected.droppedAt) }}</dd>
-        <dt>{{ t('SEQUO collection', 'Collecte par SEQUO') }}</dt><dd>{{ timestamp(selected.collectedBySequoAt) }} · {{ referenceText(selected, 'collectingOperatorId') }}<span v-if="selected.collectionMetadata"> · {{ selected.collectionMetadata }}</span></dd>
-        <dt>{{ t('Physical receipt', 'Réception physique') }}</dt><dd>{{ timestamp(selected.receivedBySequoAt) }} · {{ referenceText(selected, 'receivingOperatorId') }}</dd>
-        <dt>{{ t('Condition decision', 'Décision sur l’état') }}</dt><dd>{{ selected.inspectionDecision ? label(selected.inspectionDecision) : t('Inspection pending', 'Inspection en attente') }} · {{ timestamp(selected.inspectedAt) }} · {{ referenceText(selected, 'inspectingOperatorId') }} · {{ selected.conditionAssessment ?? t('Not assessed', 'Non évalué') }} · {{ selected.responsibility ? t(selected.responsibility, frenchReturnLabels[selected.responsibility] ?? selected.responsibility) : t('Responsibility not recorded', 'Responsabilité non renseignée') }}</dd>
-        <dt>{{ t('Refund instruction', 'Instruction de remboursement') }}</dt>
-        <dd v-if="refundInstructionState(selected) === 'REQUESTED' && selected.refundInstruction">{{ label(selected.refundInstruction.status) }} · {{ money(selected.refundInstruction.amountCfa) }} · {{ timestamp(selected.refundInstruction.requestedAt) }} · {{ referenceText(selected.refundInstruction, 'requestedByUserId') }} {{ t('· Provider:', '· Prestataire de paiement :') }} {{ label(selected.refundInstruction.paymentStatus) }}</dd>
-        <dd v-else-if="refundInstructionState(selected) === 'REQUESTED'">{{ t('Instruction recorded; audit details unavailable. Refresh before further action. Provider payment unconfirmed.', 'Instruction enregistrée. Les détails d’audit sont indisponibles. Actualisez avant de poursuivre. Le versement du prestataire reste à confirmer.') }}</dd>
-        <dd v-else-if="refundInstructionState(selected) === 'LEGACY_REVIEW_REQUIRED'">{{ t('Legacy refund requires operator review. No new instruction can be recorded. Provider payment unconfirmed.', 'Cet ancien remboursement doit être vérifié par un opérateur. Aucune nouvelle instruction ne peut être enregistrée. Le versement du prestataire reste à confirmer.') }}</dd>
-        <dd v-else-if="refundInstructionState(selected) === 'NOT_INSTRUCTED'">{{ t('Not instructed. Provider payment unconfirmed.', 'Aucune instruction enregistrée. Le versement du prestataire reste à confirmer.') }}</dd>
-        <dd v-else>{{ t('Refund instruction state unavailable. Refresh before further action.', 'Statut de l’instruction de remboursement indisponible. Actualisez avant de poursuivre.') }}</dd>
-        <dt>{{ t('Refund deadline', 'Date limite de remboursement') }}</dt><dd>{{ selected.refundDueAt ? timestamp(selected.refundDueAt) : t('Pending written clarification; deadline unconfigured', 'Date limite à définir après clarification écrite') }}</dd>
-      </dl>
-      <form v-show="selected.status === 'DroppedAtRelay' && !selected.collectedBySequoAt" @submit.prevent="collect"><label>{{ t('Collection receipt note', 'Note de collecte') }}<textarea v-model="collectionNote" required maxlength="1000" :disabled="busy || Boolean(pending)" /></label><button type="submit" :disabled="busy || stale || Boolean(pending) || selected.status !== 'DroppedAtRelay' || Boolean(selected.collectedBySequoAt) || !collectionNote.trim()">{{ t('Record SEQUO collection', 'Enregistrer la collecte par SEQUO') }}</button></form>
-      <form v-show="selected.status === 'CollectedBySequo'" @submit.prevent="receive">
+      <div v-if="nextAction && !pending" class="return-next-action">
+        <button type="button" :aria-expanded="actionOpen" :disabled="busy || stale" @click="actionOpen = !actionOpen">
+          {{ actionOpen ? t('Close action', 'Fermer l’action') : actionLabel(nextAction) }}
+        </button>
+      </div>
+      <form v-if="actionOpen && !pending && nextAction === 'collection'" @submit.prevent="collect">
+        <label>{{ t('Collection receipt note', 'Note de collecte') }}<textarea v-model="collectionNote" required maxlength="1000" :disabled="busy || stale" /></label>
+        <button type="submit" :disabled="busy || stale || !collectionNote.trim()">{{ t('Record SEQUO collection', 'Enregistrer la collecte par SEQUO') }}</button>
+      </form>
+      <form v-else-if="actionOpen && !pending && nextAction === 'receipt'" @submit.prevent="receive">
         <label>{{ t('Physical receipt note', 'Note de réception physique') }}<textarea v-model="conditionAssessment" required maxlength="1000" :disabled="busy || Boolean(pending)" /></label>
         <label>{{ t('Responsibility', 'Responsabilité') }}<select v-model="responsibility" :disabled="busy || Boolean(pending)"><option value="" disabled>{{ t('Select responsibility', 'Indiquez le responsable') }}</option><option value="Merchant">{{ t('Merchant', 'Commerçant') }}</option><option>Sequo</option><option value="Courier">{{ t('Courier', 'Livreur') }}</option></select></label>
-        <button type="submit" :disabled="busy || stale || Boolean(pending) || selected.status !== 'CollectedBySequo' || !selected.collectedBySequoAt || !conditionAssessment.trim() || !responsibility">{{ t('Confirm physical receipt', 'Confirmer la réception physique') }}</button>
+        <button type="submit" :disabled="busy || stale || !conditionAssessment.trim() || !responsibility">{{ t('Confirm physical receipt', 'Confirmer la réception physique') }}</button>
       </form>
-      <form v-show="selected.status === 'ReceivedBySequo' && !selected.inspectionDecision" @submit.prevent="inspect">
+      <form v-else-if="actionOpen && !pending && nextAction === 'inspection'" @submit.prevent="inspect">
         <label>{{ t('Condition inspection decision', 'Décision après inspection') }}<select v-model="inspectionDecision" :disabled="busy || Boolean(pending)"><option value="" disabled>{{ t('Select decision', 'Choisissez une décision') }}</option><option value="ACCEPTED">{{ t('Accept return condition', 'Accepter l’état du retour') }}</option><option value="REJECTED">{{ t('Reject return condition', 'Refuser l’état du retour') }}</option></select></label>
         <label>{{ t('Condition inspection assessment', 'Évaluation de l’état') }}<textarea v-model="inspectionAssessment" required maxlength="1000" :disabled="busy || Boolean(pending)" /></label>
         <label>{{ t('Inspected responsibility', 'Responsable après inspection') }}<select v-model="inspectionResponsibility" :disabled="busy || Boolean(pending)"><option value="" disabled>{{ t('Select responsibility', 'Indiquez le responsable') }}</option><option value="Merchant">{{ t('Merchant', 'Commerçant') }}</option><option>Sequo</option><option value="Courier">{{ t('Courier', 'Livreur') }}</option></select></label>
-        <button type="submit" :disabled="busy || stale || Boolean(pending) || selected.status !== 'ReceivedBySequo' || Boolean(selected.inspectionDecision) || !inspectionDecision || !inspectionAssessment.trim() || !inspectionResponsibility">{{ t('Record condition decision', 'Enregistrer la décision sur l’état') }}</button>
+        <button type="submit" :disabled="busy || stale || !inspectionDecision || !inspectionAssessment.trim() || !inspectionResponsibility">{{ t('Record condition decision', 'Enregistrer la décision sur l’état') }}</button>
       </form>
-      <form v-show="selected.status === 'ReceivedBySequo' && selected.inspectionDecision === 'ACCEPTED' && canRecordRefundInstruction(selected)" @submit.prevent="instructRefund">
+      <form v-else-if="actionOpen && !pending && nextAction === 'refund'" @submit.prevent="instructRefund">
+        <p>{{ t('This records a refund instruction. Provider payment is tracked separately.', 'Cette action enregistre une instruction de remboursement. Le versement du prestataire est suivi séparément.') }}</p>
         <label>{{ t('Refund instruction amount (CFA)', 'Montant de l’instruction de remboursement (CFA)') }}<input v-model="refundAmount" type="number" required min="1" :max="selected.requestedRefundCfa" step="1" :disabled="busy || Boolean(pending)" /></label>
-        <button type="submit" :disabled="busy || stale || Boolean(pending) || !canRecordRefundInstruction(selected) || selected.status !== 'ReceivedBySequo' || !selected.receivedBySequoAt || selected.inspectionDecision !== 'ACCEPTED' || !selected.conditionAssessment || !selected.responsibility || !Number.isSafeInteger(Number(refundAmount)) || Number(refundAmount) <= 0 || Number(refundAmount) > selected.requestedRefundCfa">{{ t('Record refund instruction', 'Enregistrer l’instruction de remboursement') }}</button>
+        <button type="submit" :disabled="busy || stale || !Number.isSafeInteger(Number(refundAmount)) || Number(refundAmount) <= 0 || Number(refundAmount) > selected.requestedRefundCfa">{{ t('Record refund instruction', 'Enregistrer l’instruction de remboursement') }}</button>
       </form>
-      <h4>{{ t('Server actor history', 'Historique des interventions') }}</h4><p v-if="!selected.history?.length">{{ t('No actor history available for this legacy record.', 'Aucun historique des interventions pour cet ancien enregistrement.') }}</p>
-      <ul><li v-for="(entry, index) in selected.history ?? []" :key="index">{{ label(entry.action) }} · {{ referenceText(entry, 'actorUserId') }} · {{ timestamp(entry.createdAt) }} · {{ entry.metadata }}</li></ul>
+      <h4>{{ t('Case timeline', 'Chronologie du dossier') }}</h4>
+      <ol class="return-timeline">
+        <li v-for="(entry, index) in timeline" :key="`${entry.action}:${entry.createdAt}:${index}`">
+          <div class="return-event-heading">
+            <strong>{{ eventLabel(entry.action) }}</strong>
+            <time :datetime="entry.createdAt">{{ timestamp(entry.createdAt) }}</time>
+          </div>
+          <p v-if="entry.actorUserId">{{ t('Recorded by', 'Enregistré par') }} {{ referenceText(entry, 'actorUserId') }}</p>
+          <p v-if="entry.action === 'RELAY_DROPOFF' && selected.relayPointId">{{ referenceText(selected, 'relayPointId') }}</p>
+          <p v-if="entry.action === 'PHYSICAL_RECEIPT' && selected.receiptResponsibility">{{ t('Responsibility', 'Responsabilité') }} · {{ label(selected.receiptResponsibility) }}</p>
+          <p v-if="entry.action === 'CONDITION_INSPECTION' && selected.inspectionDecision">
+            {{ label(selected.inspectionDecision) }}
+            <template v-if="selected.responsibility"> · {{ t('Responsibility', 'Responsabilité') }} · {{ label(selected.responsibility) }}</template>
+          </p>
+          <p v-if="entry.metadata">{{ entry.metadata }}</p>
+        </li>
+      </ol>
+      <details class="return-history">
+        <summary>{{ t('Refund history and deadline', 'Historique et échéance du remboursement') }}</summary>
+        <p v-if="refundInstructionState(selected) === 'REQUESTED' && selected.refundInstruction">
+          {{ label(selected.refundInstruction.status) }} · {{ money(selected.refundInstruction.amountCfa) }} · {{ timestamp(selected.refundInstruction.requestedAt) }} · {{ referenceText(selected.refundInstruction, 'requestedByUserId') }} · {{ t('Provider status', 'Statut du prestataire') }} {{ label(selected.refundInstruction.paymentStatus) }}
+        </p>
+        <p v-else-if="refundInstructionState(selected) === 'REQUESTED'">{{ t('Instruction recorded. Refresh to check the audit details and provider status.', 'Instruction enregistrée. Actualisez pour vérifier les détails et le statut du prestataire.') }}</p>
+        <p v-else-if="refundInstructionState(selected) === 'LEGACY_REVIEW_REQUIRED'">{{ t('An operator must review the legacy refund before any further instruction.', 'Un opérateur doit vérifier cet ancien remboursement avant toute nouvelle instruction.') }}</p>
+        <p v-else-if="refundInstructionState(selected) === 'NOT_INSTRUCTED'">{{ t('Instruction status · Unrecorded', 'Statut de l’instruction · Non enregistrée') }}</p>
+        <p v-else>{{ t('Refresh to check the refund instruction status.', 'Actualisez pour vérifier le statut de l’instruction de remboursement.') }}</p>
+        <p>{{ t('Refund deadline', 'Date limite de remboursement') }} · {{ selected.refundDueAt ? timestamp(selected.refundDueAt) : t('Pending written clarification', 'En attente de clarification écrite') }}</p>
+      </details>
     </article>
   </section>
 </template>
 
 <style scoped>
-.return-operations { margin-top: 1rem; }
-.return-card { border: 1px solid var(--line, #d7dedb); border-radius: .5rem; padding: .75rem; margin: .75rem 0; }
+.return-card { border: 1px solid var(--line, #d7dedb); border-radius: .5rem; padding: 1rem; margin: .75rem 0; }
+.return-queue-controls { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .75rem 1.5rem; }
+.return-queue-controls details { margin-top: .75rem; }
+.return-next-action { margin-block: 1rem; }
+.return-timeline { display: grid; gap: 1rem; margin: .75rem 0 1.25rem; padding: 0 0 0 1rem; list-style: none; border-inline-start: 2px solid var(--line, #d7dedb); }
+.return-event-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem 1rem; }
+.return-timeline p { margin: .3rem 0 0; }
+.return-history { border-block-start: 1px solid var(--line, #d7dedb); padding-block-start: .75rem; }
+summary { cursor: pointer; font-weight: 600; }
 label { display: block; margin: .75rem 0; }
 input, select, textarea { display: block; width: 100%; max-width: 100%; box-sizing: border-box; }
 textarea { min-height: 4rem; }
-button { margin: .2rem; }
-li, dd { overflow-wrap: anywhere; }
-dt { font-weight: 600; margin-top: .5rem; }
-dd { margin-left: 0; }
+li { overflow-wrap: anywhere; }
 </style>

@@ -2,14 +2,11 @@
 import { formatAdminDateTime, t } from './adminLocale'
 import { referenceText } from "./adminReferences";
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import type { AdminControlRequest, AdminControlField } from './adminControls.ts'
-import AdminReferenceInput from './AdminReferenceInput.vue'
+import type { AdminControlRequest } from './adminControls.ts'
 import { decodeProductMedia, genericUploadIntent, mediaIntent, mediaPath, type ProductMediaState } from './adminProductMedia.ts'
 
-const props = defineProps<{ request: AdminControlRequest; actorId: string; initialProductId?: string }>()
+const props = defineProps<{ request: AdminControlRequest; actorId: string; productId: string }>()
 const emit = defineEmits<{ changed: [] }>()
-const productId = ref(props.initialProductId ?? '')
-const productField = computed<AdminControlField>(() => ({ name: 'productId', label: t('Product', 'Produit'), type: 'string', location: 'path', required: true, maxLength: 128 }))
 const state = shallowRef<ProductMediaState | null>(null)
 const busy = ref(false); const error = ref(''); const message = ref(''); const reason = ref('')
 const video = ref<HTMLVideoElement | null>(null)
@@ -26,8 +23,6 @@ const mediaLabel = (value: string) => t(value, frenchMediaLabels[value] ?? value
 function stopCamera() { stream?.getTracks().forEach(track => track.stop()); stream = null; streaming.value = false }
 function clearCapture() { if (capture.value) URL.revokeObjectURL(capture.value.url); if (genericFile.value) URL.revokeObjectURL(genericFile.value.url); capture.value = null; genericFile.value = null; genericApproved.value = false }
 function reset() { generation++; stopCamera(); clearCapture(); state.value = null; pending.value = null; reason.value = ''; error.value = ''; message.value = ''; busy.value = false }
-watch(() => [props.actorId, props.initialProductId], () => { reset(); productId.value = props.initialProductId ?? '' })
-watch(productId, () => reset())
 onBeforeUnmount(reset)
 function fail(value: unknown) { error.value = value instanceof Error ? value.message : t('Product media could not be read. Try again.', 'Impossible de consulter les images du produit. Réessayez.') }
 async function readback(id: string, version: number) {
@@ -38,7 +33,7 @@ async function readback(id: string, version: number) {
 }
 async function load() {
   if (busy.value) return
-  const id = productId.value.trim(); const version = ++generation
+  const id = props.productId; const version = ++generation
   stopCamera(); clearCapture(); state.value = null; error.value = ''; message.value = ''; busy.value = true
   try { await readback(id, version) } catch (e) { if (version === generation) fail(e) }
   finally { if (version === generation) busy.value = false }
@@ -119,7 +114,7 @@ async function act(action: 'generic' | 'generic-file' | 'camera' | 'ACTIVE' | 'I
 async function retry() {
   if (!pending.value || busy.value) return
   // A failed read clears displayed claims, while frozen intent retains its target and bytes.
-  const intent = pending.value; const id = productId.value.trim(); const version = generation
+  const intent = pending.value; const id = props.productId; const version = generation
   error.value = ''; busy.value = true
   try {
     await props.request(intent.path, true, 'POST', intent.body)
@@ -129,12 +124,18 @@ async function retry() {
   finally { if (version === generation) busy.value = false }
 }
 async function reviewUncertain() { pending.value = null; await load() }
+const working = computed(() => busy.value || cameraStarting.value || pending.value !== null)
+watch(() => [props.actorId, props.productId], () => {
+  reset()
+  void load()
+}, { immediate: true })
+defineExpose({ working })
 </script>
 
 <template>
   <section class="media-panel" aria-labelledby="media-panel-heading">
     <header><div><h3 id="media-panel-heading">{{ t('Product photos and publication', 'Photos et publication du produit') }}</h3><p>{{ t('Use a live photograph when the product policy requires it, or the SEQUO-approved image for a standard product.', 'Prenez une photo lorsque la règle du produit l’exige, ou utilisez l’image approuvée par SEQUO pour un produit standard.') }}</p></div></header>
-    <form class="media-load" @submit.prevent="load"><label>{{ t('Product', 'Produit') }}<AdminReferenceInput v-model="productId" :field="productField" :request="request" :disabled="busy || !!pending" /></label><button :disabled="busy || !!pending" type="submit">{{ busy ? t('Reading…', 'Chargement…') : t('Read product', 'Consulter le produit') }}</button></form>
+    <button class="media-reload" :disabled="working" type="button" @click="load">{{ busy ? t('Reading…', 'Chargement…') : t('Refresh photo and publication', 'Actualiser la photo et la publication') }}</button>
     <p v-if="error" role="alert" class="media-error">{{ error }}</p><p v-if="message" role="status">{{ message }}</p>
     <div v-if="pending" class="media-warning"><p>{{ t('The result is unconfirmed. Retry keeps your original photo and details. Check the recorded history before leaving this page; reloading clears the pending upload.', 'Le résultat reste à confirmer. La relance conserve la photo et les données d’origine. Vérifiez l’historique avant de quitter la page. Recharger la page efface l’envoi en attente.') }}</p><button :disabled="busy" @click="retry">{{ t('Retry identical action', 'Relancer la même action') }}</button><button :disabled="busy" @click="reviewUncertain">{{ t('Refresh and review server state', 'Actualiser et vérifier les données du serveur') }}</button></div>
     <div v-if="state" class="media-state">
@@ -152,7 +153,8 @@ async function reviewUncertain() { pending.value = null; await load() }
 <style scoped>
 .media-panel { border:1px solid var(--border,#dce5df); border-radius:14px; background:var(--surface,#fff); padding:22px; margin-top:22px; }
 h3,h4 { margin:0 0 8px; } p { font-size:13px; line-height:1.5; color:var(--muted,#53665c); }
-.media-load,.media-actions { display:flex; flex-wrap:wrap; align-items:end; gap:10px; margin:14px 0; }
+.media-actions { display:flex; flex-wrap:wrap; align-items:end; gap:10px; margin:14px 0; }
+.media-reload { margin-bottom: 12px; }
 label { display:flex; flex-direction:column; gap:6px; font-size:13px; flex:1; } input,textarea { font:inherit; padding:10px; border:1px solid #baccc1; border-radius:7px; } textarea { min-height:65px; }
 button { border:1px solid #b6cbbd; border-radius:8px; padding:10px 14px; color:#164d35; background:#f4f8f5; cursor:pointer; } button:disabled { opacity:.5; cursor:default; }
 .media-preview,.media-camera video { display:block; max-width:256px; max-height:256px; object-fit:contain; border-radius:8px; margin:12px 0; }

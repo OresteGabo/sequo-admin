@@ -225,6 +225,27 @@
 }
 .admin-shell .workspace-layer-header h1 { margin: 0; font-size: 30px; letter-spacing: -.8px }
 .admin-shell .workspace-back-icon { transform: scaleX(-1) }
+.admin-shell .workspace-history-menu { position: relative; }
+.admin-shell .workspace-history-menu summary {
+  padding: 5px 9px;
+  cursor: pointer;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+}
+.admin-shell .workspace-history-links {
+  position: absolute;
+  z-index: 4;
+  inset-inline-end: 0;
+  inset-block-start: calc(100% + 6px);
+  min-width: max-content;
+  display: grid;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.admin-shell .workspace-history-links button { justify-content: space-between; }
 .admin-shell .orders-split-panel { gap: 14px; margin-top: 12px }
 @media (min-width: 1080px) {
   .admin-shell .orders-split-panel {

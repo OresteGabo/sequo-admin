@@ -3,13 +3,13 @@ import { referenceText, referenceDisplayTree } from "./adminReferences";
 import AdminReferenceInput from './AdminReferenceInput.vue'
 import type { AdminControlField } from './adminControls'
 import { formatAdminDateTime, t } from './adminLocale'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { canManagePersonnel, isOwner } from './adminPermissions'
 import { relayAcknowledged, relayConfirmed, relayIntent, validRelayIntent, parseRelaySites, parseRelaySetup, parseRelayMission, type RelayAction, type RelayIntent, type RelayMutation, type RelaySetup, type RelaySite, type RelaySlot } from './relayAdministration'
 type Request = <T>(path: string, retryAfterRefresh?: boolean, method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', body?: unknown) => Promise<T>
 type Mission = { id: string; orderId: string; relayPointId: string | null; status: string; destinationType: string; pickupAt: string | null; updatedAt: string; courierId: string | null }
 const missionField = computed<AdminControlField>(() => ({ name: 'missionId', label: t('Delivery mission', 'Mission de livraison'), type: 'string', location: 'path', required: true, maxLength: 128 }))
-const props = defineProps<{ request: Request; actorId: string; roles: readonly string[]; managedOnboarding?: boolean }>()
+const props = defineProps<{ request: Request; actorId: string; roles: readonly string[]; managedOnboarding?: boolean; operationsWorking?: boolean }>()
 const canManageSite = computed(() => canManagePersonnel(props.roles))
 const emit = defineEmits<{ changed: []; openControl: [id: string, values: Record<string, unknown>] }>()
 const storageKey = `sequo_relay_admin_pending:${props.actorId}`
@@ -26,9 +26,21 @@ const tabs = [
   { id: 'activity', label: 'Activity', french: 'Activité' },
 ] as const
 type RelayTab = (typeof tabs)[number]['id']
-const tab = ref<RelayTab>('slots')
+const tab = ref<RelayTab>('parcels')
 const operationsTab = ref<RelayTab | null>(null)
+const operationsControl = ref('relay-parcels')
 const siteEditorOpen = ref(false)
+const directoryView = ref<'sites' | 'parcels' | 'controls'>('sites')
+const inSiteWorkspace = computed(() => Boolean(siteId.value || selected.value || siteEditorOpen.value))
+const siteHeading = ref<HTMLElement | null>(null)
+const directoryHeading = ref<HTMLElement | null>(null)
+const siteControlIds = computed<readonly string[] | undefined>(() => {
+  if (!siteId.value) return undefined
+  const control = operationsControl.value
+  if (control === 'relay-site-detail' || control === 'owner-hubs') return ['relay-site-detail', 'owner-hubs']
+  if (control === 'relay-parcels' || control === 'relay-parcel-detail') return ['relay-parcels', 'relay-parcel-detail']
+  return [control]
+})
 const slotDialog = ref<HTMLDialogElement | null>(null)
 const managingSlotId = ref<string | null>(null)
 const managingSlot = computed(() => selected.value?.slots.find(slot => slot.id === managingSlotId.value))
@@ -81,7 +93,11 @@ const operationTabs: Record<string, RelayTab> = {
   'relay-logical-slots': 'slots', 'relay-parcels': 'parcels', 'relay-parcel-detail': 'parcels',
   'relay-overdue': 'parcels', 'relay-fees': 'activity', 'relay-pickup-proof': 'parcels',
 }
-function selectTab(next: RelayTab) { tab.value = next }
+function selectTab(next: RelayTab) {
+  if (props.operationsWorking) return
+  tab.value = next
+  if (next === 'parcels' && selected.value) openControl('relay-parcels')
+}
 function keyTab(event: KeyboardEvent, index: number) {
   const keys = { ArrowRight: (index + 1) % tabs.length, ArrowLeft: (index + tabs.length - 1) % tabs.length,
     Home: 0, End: tabs.length - 1 } as const
@@ -95,12 +111,23 @@ function showOperations(controlId = 'relay-site-management') {
   const next = operationTabs[controlId] ?? 'site'
   tab.value = next
   operationsTab.value = next
+  operationsControl.value = controlId
+  if (!inSiteWorkspace.value) directoryView.value = 'controls'
 }
 function openControl(id: string) {
+  if (props.operationsWorking) return
   showOperations(id)
   emit('openControl', id, selected.value ? { relayPointId: selected.value.site.id } : {})
 }
-function toggleOperations() { operationsTab.value = operationsTab.value === tab.value ? null : tab.value }
+function backToSites() {
+  if (busy.value || pending.value || props.operationsWorking) return
+  clearDrafts()
+  selected.value = null
+  siteId.value = ''
+  operationsTab.value = null
+  directoryView.value = 'sites'
+  void nextTick(() => directoryHeading.value?.focus())
+}
 function clearReceipt() {
   mission.value = null
   physicalReceipt.value = false
@@ -128,15 +155,12 @@ async function run(action: () => Promise<void>) {
   }
   finally { if (!disposed) busy.value = false }
 }
-async function load(id = siteId.value, selectInitial = false) {
-  stale.value = true; selected.value = null; rows.value = []
+async function load(id = siteId.value) {
+  stale.value = true; selected.value = null
   const [sites, detail] = await Promise.all([props.request<RelaySite[]>('/api/admin/web/relay-sites'), id ? props.request<RelaySetup>(`/api/admin/web/relay-sites/${encodeURIComponent(id)}/setup`) : Promise.resolve(null)])
   if (disposed) return
   const checkedSites = parseRelaySites(sites)
-  const initialSite = !id && selectInitial ? checkedSites.find(site => site.status === 'ACTIVE') ?? checkedSites[0] : null
-  const checkedDetail = id ? parseRelaySetup(detail, id) : initialSite
-    ? parseRelaySetup(await props.request<RelaySetup>(`/api/admin/web/relay-sites/${encodeURIComponent(initialSite.id)}/setup`), initialSite.id)
-    : null
+  const checkedDetail = id ? parseRelaySetup(detail, id) : null
   if (disposed) return
   rows.value = checkedSites; selected.value = checkedDetail; stale.value = false; siteId.value = checkedDetail?.site.id ?? ''
   const current = checkedDetail
@@ -149,13 +173,12 @@ async function load(id = siteId.value, selectInitial = false) {
 function newSite() {
   if (pending.value || busy.value) return
   selected.value = null; siteId.value = ''; name.value = ''; latitude.value = ''; longitude.value = ''; city.value = ''; neighborhood.value = ''; landmark.value = ''; reason.value = ''
-  clearReceipt(); selectTab('site'); siteEditorOpen.value = true
+  clearReceipt(); operationsTab.value = null; selectTab('site'); siteEditorOpen.value = true
 }
 function clearDrafts() {
   reason.value = ''; slotReason.value = ''; receiptReason.value = ''; slotCode.value = ''
   missionId.value = ''; clearReceipt(); siteEditorOpen.value = false
 }
-function chooseSite() { clearDrafts(); void run(() => load()) }
 async function write(action: RelayAction, body?: Record<string, unknown>, slotId?: string) {
   if (['CREATE_SITE', 'UPDATE_SITE'].includes(action) && !canManageSite.value) throw Error(t('Staff manager or owner access is required to manage relay sites.', 'La gestion des points relais est réservée au responsable du personnel et au propriétaire.'))
   if (!pending.value) {
@@ -240,25 +263,68 @@ function deposit() {
 function discard() {
   if (pending.value && window.confirm(t('Discard only the saved local retry? This does not undo any server action. Review server history before creating a different action.', 'Supprimer la relance enregistrée sur cet appareil ? Les opérations du serveur restent enregistrées. Consultez leur historique avant de créer une autre action.'))) { save(null); void run(() => load()) }
 }
-onMounted(() => { void run(() => load(pending.value?.siteId ?? '', !pending.value)) })
-async function openSite(id: string) {
+onMounted(() => { void run(() => load(pending.value?.siteId ?? '')) })
+async function openSite(id: string, initialControl = 'relay-parcels') {
   if (busy.value || pending.value) return
   clearDrafts()
-  selectTab('slots')
+  operationsTab.value = null
   siteId.value = id
   await run(() => load(id))
+  if (disposed || selected.value?.site.id !== id) return
+  openControl(initialControl)
+  void nextTick(() => siteHeading.value?.focus())
 }
 defineExpose({ openSite, showOperations });
 </script>
 <template>
   <section class="relay-administration">
-    <section class="relay-site-context" :aria-label="t('Selected relay point', 'Point relais sélectionné')">
-      <label class="relay-site-picker">{{ t('Recorded relay', 'Point relais enregistré') }}
-        <select v-model="siteId" :disabled="busy || !!pending" @change="chooseSite">
-          <option value="">{{ t('Choose a site', 'Choisir un site') }}</option>
-          <option v-for="site in rows" :key="site.id" :value="site.id">{{ site.name }} · {{ statusLabel(site.status, true) }}</option>
-        </select>
-      </label>
+    <article v-if="!inSiteWorkspace && directoryView === 'sites'" class="panel relay-panel">
+      <header class="relay-panel-heading">
+        <h2 ref="directoryHeading" tabindex="-1">{{ t('Relay point directory', 'Répertoire des points relais') }}</h2>
+        <div class="relay-tools">
+          <button v-if="canManageSite && !managedOnboarding" class="secondary" type="button" :disabled="busy || !!pending" @click="newSite">{{ t('+ Add site', '+ Ajouter un site') }}</button>
+          <button class="secondary" type="button" :disabled="busy" @click="run(() => load())">{{ t('Refresh', 'Actualiser') }}</button>
+        </div>
+      </header>
+      <p v-if="!rows.length && !busy && !error" class="relay-empty">{{ t('No relay points are recorded.', 'Aucun point relais enregistré.') }}</p>
+      <div v-if="rows.length" class="relay-table-wrap">
+        <table class="relay-table" :aria-label="t('Recorded relay points', 'Points relais enregistrés')">
+          <thead><tr>
+            <th scope="col">{{ t('Site', 'Site') }}</th>
+            <th scope="col">{{ t('Location', 'Localisation') }}</th>
+            <th scope="col">{{ t('Status', 'Statut') }}</th>
+            <th scope="col"><span class="sr-only">{{ t('Open site', 'Ouvrir le site') }}</span></th>
+          </tr></thead>
+          <tbody>
+            <tr v-for="site in rows" :key="site.id">
+              <th scope="row">{{ site.name }}</th>
+              <td>{{ [site.neighborhood, site.city].filter(Boolean).join(', ') || '—' }}</td>
+              <td>{{ statusLabel(site.status) }}</td>
+              <td><button class="text-button" type="button" :disabled="busy || !!pending"
+                :aria-label="t(`Open ${site.name}`, `Ouvrir ${site.name}`)" @click="openSite(site.id)"
+              >{{ t('Open site ›', 'Ouvrir le site ›') }}</button></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <footer class="relay-footer">
+        <button class="text-button" type="button" @click="directoryView = 'parcels'">{{ t('Parcels across all sites', 'Colis de tous les points relais') }}</button>
+        <button class="text-button" type="button" @click="openControl('relay-sites')">{{ t('Relay operator tools', 'Outils opérateur du point relais') }}</button>
+      </footer>
+    </article>
+
+    <template v-if="!inSiteWorkspace && directoryView !== 'sites'">
+      <div>
+        <button type="button" class="secondary" :disabled="operationsWorking" @click="backToSites">{{ t('Back to relay points', 'Retour aux points relais') }}</button>
+      </div>
+      <slot v-if="directoryView === 'parcels'" name="parcels" />
+    </template>
+
+    <section v-if="inSiteWorkspace" class="relay-site-context" :aria-label="t('Selected relay point', 'Point relais sélectionné')">
+      <div class="relay-site-picker">
+        <button type="button" class="text-button" :disabled="busy || !!pending || operationsWorking" @click="backToSites">{{ t('‹ Relay points', '‹ Points relais') }}</button>
+        <h2 ref="siteHeading" tabindex="-1">{{ selected?.site.name ?? (siteId ? t('Relay point', 'Point relais') : t('New relay point', 'Nouveau point relais')) }}</h2>
+      </div>
       <dl>
         <div><dt>{{ t('Location', 'Localisation') }}</dt><dd>{{ location }}</dd></div>
         <div><dt>{{ t('Operator', 'Opérateur') }}</dt><dd>{{ selected ? operator : '—' }}</dd></div>
@@ -267,7 +333,7 @@ defineExpose({ openSite, showOperations });
       <button class="secondary" type="button" :disabled="busy" @click="run(() => load())">{{ t('Refresh server state', 'Actualiser les données du serveur') }}</button>
     </section>
 
-    <div class="relay-tabs" role="tablist" :aria-label="t('Relay workflows', 'Gestion des points relais')">
+    <div v-if="inSiteWorkspace" class="relay-tabs" role="tablist" :aria-label="t('Relay workflows', 'Gestion des points relais')">
       <button
         v-for="(item, index) in tabs"
         :id="`relay-tab-${item.id}`"
@@ -275,6 +341,7 @@ defineExpose({ openSite, showOperations });
         :aria-controls="`relay-panel-${item.id}`"
         :aria-selected="tab === item.id"
         :tabindex="tab === item.id ? 0 : -1"
+        :disabled="operationsWorking"
         role="tab"
         type="button"
         @click="selectTab(item.id)"
@@ -294,7 +361,7 @@ defineExpose({ openSite, showOperations });
       </div>
     </div>
 
-    <section v-show="tab === 'slots'" id="relay-panel-slots" class="relay-panel panel" role="tabpanel" aria-labelledby="relay-tab-slots">
+    <section v-show="inSiteWorkspace && tab === 'slots'" id="relay-panel-slots" class="relay-panel panel" role="tabpanel" aria-labelledby="relay-tab-slots">
       <header class="relay-panel-heading">
         <div>
           <h2>{{ t('Storage slots', 'Emplacements de stockage') }}</h2>
@@ -320,16 +387,15 @@ defineExpose({ openSite, showOperations });
       <footer class="relay-footer"><span>{{ t('Storage availability is recorded here. Physical access is managed on site.', 'La disponibilité du stockage est enregistrée ici. L’accès physique est géré sur place.') }}</span><button class="text-button" type="button" @click="openControl('relay-logical-slots')">{{ t('Logical storage slot details →', 'Détails des emplacements logiques →') }}</button></footer>
     </section>
 
-    <section v-show="tab === 'parcels'" id="relay-panel-parcels" role="tabpanel" aria-labelledby="relay-tab-parcels">
-      <slot name="parcels" />
+    <section v-show="inSiteWorkspace && tab === 'parcels'" id="relay-panel-parcels" class="relay-panel panel" role="tabpanel" aria-labelledby="relay-tab-parcels">
       <div class="relay-tools relay-section-tools">
-        <button class="text-button" type="button" @click="openControl('relay-parcels')">{{ t('Relay parcel custody →', 'Suivi de la prise en charge des colis →') }}</button>
-        <button class="text-button" type="button" @click="openControl('relay-overdue')">{{ t('Overdue queue →', 'Colis en retard →') }}</button>
-        <button class="text-button" type="button" @click="openControl('relay-pickup-proof')">{{ t('Pickup code / QR validation →', 'Validation du code de retrait ou du QR code →') }}</button>
+        <button class="text-button" type="button" :disabled="operationsWorking || !selected" @click="openControl('relay-parcels')">{{ t('Parcels at this site', 'Colis de ce point relais') }}</button>
+        <button class="text-button" type="button" :disabled="operationsWorking || !selected" @click="openControl('relay-overdue')">{{ t('Overdue queue', 'Colis en retard') }}</button>
+        <slot name="operator-link" />
       </div>
     </section>
 
-    <section v-show="tab === 'site'" id="relay-panel-site" class="relay-panel panel" role="tabpanel" aria-labelledby="relay-tab-site">
+    <section v-show="inSiteWorkspace && tab === 'site'" id="relay-panel-site" class="relay-panel panel" role="tabpanel" aria-labelledby="relay-tab-site">
       <header class="relay-panel-heading">
         <div><h2>{{ t('Site & operator', 'Site et opérateur') }}</h2><p v-if="selected">{{ selected.site.name }}</p></div>
         <button v-if="selected && canManageSite" class="secondary" type="button" :disabled="!canWriteSelected" :aria-expanded="siteEditorOpen" @click="siteEditorOpen = !siteEditorOpen">{{ t('Edit site details', 'Modifier le site') }}</button>
@@ -364,7 +430,7 @@ defineExpose({ openSite, showOperations });
       <slot name="onboarding" />
     </section>
 
-    <section v-show="tab === 'receive'" id="relay-panel-receive" class="relay-panel panel" role="tabpanel" aria-labelledby="relay-tab-receive">
+    <section v-show="inSiteWorkspace && tab === 'receive'" id="relay-panel-receive" class="relay-panel panel" role="tabpanel" aria-labelledby="relay-tab-receive">
       <header class="relay-panel-heading">
         <div><h2>{{ t('Receive parcel', 'Réceptionner un colis') }}</h2><p v-if="selected">{{ t('Record physical receipt at', 'Enregistrer la réception physique au point relais') }} <strong>{{ selected.site.name }}</strong>.</p></div>
       </header>
@@ -400,7 +466,7 @@ defineExpose({ openSite, showOperations });
       </template>
     </section>
 
-    <section v-show="tab === 'activity'" id="relay-panel-activity" class="relay-panel panel" role="tabpanel" aria-labelledby="relay-tab-activity">
+    <section v-show="inSiteWorkspace && tab === 'activity'" id="relay-panel-activity" class="relay-panel panel" role="tabpanel" aria-labelledby="relay-tab-activity">
       <header class="relay-panel-heading"><div><h2>{{ t('Activity', 'Activité') }}</h2><p>{{ t('Recorded setup and SEQUO actions for this relay point.', 'Configuration enregistrée et actions de SEQUO pour ce point relais.') }}</p></div></header>
       <p v-if="!selected && !busy" class="relay-empty">{{ t('Choose a relay point to view its activity.', 'Choisissez un point relais pour voir son activité.') }}</p>
       <p v-else-if="selected && !selected.history.length" class="relay-empty">{{ t('No setup history was recorded for this site.', 'Aucun historique de configuration pour ce site.') }}</p>
@@ -422,9 +488,8 @@ defineExpose({ openSite, showOperations });
       </div>
     </section>
 
-    <div v-if="$slots.operations" class="relay-section-tools">
-      <button class="text-button" type="button" :aria-expanded="operationsTab === tab" aria-controls="relay-operational-controls" @click="toggleOperations">{{ operationsTab === tab ? t('Hide operational controls', 'Masquer les commandes opérationnelles') : t('Show operational controls', 'Afficher les commandes opérationnelles') }}</button>
-      <div v-show="operationsTab === tab" id="relay-operational-controls"><slot name="operations" /></div>
+    <div v-if="$slots.operations && (inSiteWorkspace ? operationsTab === tab : directoryView === 'controls')" id="relay-operational-controls">
+      <slot name="operations" :site-id="siteId" :control-ids="siteControlIds" />
     </div>
 
     <dialog ref="slotDialog" class="relay-slot-dialog" aria-labelledby="relay-slot-dialog-title">

@@ -180,6 +180,34 @@ test('guarded workforce and relay changes preserve exact server revisions and re
   assert.deepEqual(getAdminControl('couriers').actions[0].allowedRoles, ['STAFF_MANAGER', 'SUPER_ADMIN'])
 })
 
+test('selected rider uses the existing workforce write and reads its exact rider record', async () => {
+  const control = getAdminControl('courier-detail')
+  assert.deepEqual(control.actions[0].allowedRoles, ['STAFF_MANAGER', 'SUPER_ADMIN'])
+  const values = {
+    courierId: 'selected-rider',
+    workforceType: 'SequoSalaried',
+    expectedUpdatedAt: '2026-11-08T12:00:00.123456789Z',
+    reason: 'Recorded workforce change',
+    idempotencyKey: 'workforce-key',
+  }
+  const calls = []
+  const result = await runAdminControlAction(control.id, 'workforce', values, async (...request) => {
+    calls.push(request)
+    return { courier: { id: 'selected-rider', workforceType: 'SequoSalaried' } }
+  })
+  assert.deepEqual(calls, [
+    ['/api/admin/web/couriers/selected-rider/workforce', false, 'PUT', {
+      workforceType: values.workforceType, expectedUpdatedAt: values.expectedUpdatedAt, reason: values.reason, idempotencyKey: values.idempotencyKey,
+    }],
+    ['/api/admin/web/couriers/selected-rider'],
+  ])
+  assert.equal(result.readback.rows[0].courier.id, 'selected-rider')
+  assert.deepEqual(getAdminControl('courier-pay-overview').actions, [])
+  await assert.rejects(readAdminControl('courier-pay-overview', { courierId: 'selected-rider' }, async () => ({
+    courier: { id: 'another-rider' }, payOverview: {},
+  })), /different resource/)
+})
+
 test('exact detail reads reject a different resource including nested admin projections', async () => {
   await assert.rejects(readAdminControl('merchant-order-detail', { subOrderId: 'mine' }, async () => ({ id: 'other' })), /different resource/)
   await assert.rejects(readAdminControl('courier-detail', { courierId: 'mine' }, async () => ({ courier: { id: 'other' } })), /different resource/)

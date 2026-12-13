@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import AdminLanguageSwitch from "./AdminLanguageSwitch.vue";
 import { adminLanguage, t } from "./adminLocale";
-import { translateAdminControlCopy } from "./adminControlCopy";
 import { workspaceText as w } from "./workspaceFrench";
 import { inspectForbiddenSession } from "./forbiddenSession";
 import { referenceText, clearAdminReferenceCache, referenceSearchQuery } from "./adminReferences";
@@ -16,6 +15,7 @@ import {
   type Ref,
 } from "vue";
 import {
+  paymentReportGroups,
   readAdminSection,
   type AdminReadGroup,
   type AdminReadSection,
@@ -30,12 +30,14 @@ import DeliveryQueue from "./DeliveryQueue.vue";
 import AdminSummaryTables from "./AdminSummaryTables.vue";
 import OperationsControlPanel from "./OperationsControlPanel.vue";
 import LocalFixtureGuide from "./LocalFixtureGuide.vue";
-import AdminProductMediaPanel from "./AdminProductMediaPanel.vue";
+import CatalogRiderRecord from "./CatalogRiderRecord.vue";
 import OwnerAppleLinkDialog from "./OwnerAppleLinkDialog.vue";
-import { adminTierLabel, canManagePersonnel, isOwner } from "./adminPermissions";
+import { adminTierLabel, canManagePersonnel, hasAdminRole, isOwner } from "./adminPermissions";
 import PartnerOnboardingPanel from "./PartnerOnboardingPanel.vue";
 import type { PartnerKind, PartnerOperation } from "./partnerOnboarding";
 import RelayAdministrationPanel from "./RelayAdministrationPanel.vue";
+import RecordOperationsWorkspace from "./RecordOperationsWorkspace.vue";
+import BusinessPolicyRows from "./BusinessPolicyRows.vue";
 
 type SectionId =
   | "dashboard"
@@ -66,9 +68,19 @@ type Section = {
 
 type WorkspaceLayer =
   | { kind: "controls"; control?: string; values?: Record<string, unknown>; deliveryMission?: string }
+  | { kind: "catalog-rider-record"; category: "catalog" | "riders"; id: string; name: string; userId?: string; initialPane?: "details" | "options" }
+  | { kind: "merchant-payouts"; candidatesOnly: boolean }
   | { kind: "grouped-deliveries" | "reports" | "finance" | "commission-override" };
 
-const layeredSections = new Set<SectionId>(["deliveries", "orders", "merchants", "users", "payments", "commissions", "returns"]);
+const layeredSections = new Set<SectionId>(["deliveries", "orders", "merchants", "users", "payments", "commissions", "returns", "notifications", "audit"]);
+type DashboardQueue = "merchant-preparation" | "return-inspection" | "merchant-payouts";
+
+const activityTools = [
+  { id: "delivery-admin-history", labels: ["Dispatch decisions", "Décisions d’affectation"] },
+  { id: "courier-admin-history", labels: ["Rider dispatch history", "Historique d’affectation des livreurs"] },
+  { id: "delivery-resolutions", labels: ["Delivery resolutions", "Résolution des incidents de livraison"] },
+  { id: "operations-monitoring", labels: ["Operational monitoring", "Suivi opérationnel"] },
+] as const;
 
 type RoleCode =
   | "CUSTOMER"
@@ -159,6 +171,13 @@ type AdminOverview = {
   };
 };
 
+type MerchantPreparationItem = {
+  subOrderId: string;
+  orderId: string;
+  status: string;
+  updatedAt: string;
+};
+
 type AdminOperationsSnapshot = {
   deliveryCapacity?: {
     activeMissions?: number;
@@ -168,6 +187,7 @@ type AdminOperationsSnapshot = {
   merchantFulfillment?: {
     sellerBacklog?: number;
     readyForPickup?: number;
+    oldestSellerItems?: MerchantPreparationItem[];
   };
   relayOperations?: {
     delayedParcels?: number;
@@ -252,6 +272,7 @@ const googleWebClientId = (
   import.meta.env.VITE_GOOGLE_WEB_CLIENT_ID ?? ""
 ).trim();
 const activeSection = ref<SectionId>("dashboard");
+const dashboardQueue = ref<DashboardQueue | null>(null);
 const email = ref("");
 const accessToken = ref("");
 const refreshToken = ref("");
@@ -537,31 +558,24 @@ const metrics = computed(() => [
 
 const priorityActions = computed(() => [
   {
-    label: "Total orders",
-    value: dashboardCards.value[0]?.value ?? "—",
-    detail: "Open the order list first",
-    target: "orders" as SectionId,
-    icon: "pending_actions",
-  },
-  {
-    label: "Packages to collect",
+    label: t("Packages in preparation", "Colis en préparation"),
     value: dashboardCards.value[1]?.value ?? "—",
-    detail: "Coordinate merchant pickup",
-    target: "deliveries" as SectionId,
+    detail: t("Open the oldest merchant orders still awaiting preparation", "Ouvrir les commandes les plus anciennes en attente de préparation"),
+    queue: "merchant-preparation" as const,
     icon: "package_2",
   },
   {
     label: "Returns to review",
     value: formatKnownCount(dashboardSnapshot.value?.returnBottlenecks?.returnsAwaitingInspection),
     detail: "Received packages awaiting an inspection decision",
-    target: "returns" as SectionId,
+    queue: "return-inspection" as const,
     icon: "assignment_return",
   },
   {
     label: "Merchant payouts",
     value: dashboardCards.value[5]?.value ?? "—",
     detail: "Accrued, eligible, or failed merchant payout records",
-    target: "payments" as SectionId,
+    queue: "merchant-payouts" as const,
     icon: "account_balance_wallet",
   },
 ]);
@@ -671,6 +685,7 @@ const selectedOrder = computed(
     null,
 );
 function selectSection(section: SectionId, updateLocation = true) {
+  dashboardQueue.value = null;
   workspaceLayer.value = null;
   workspaceReturnFocus = null;
   if (localFixtureTarget.value?.category !== section)
@@ -702,6 +717,20 @@ function selectSection(section: SectionId, updateLocation = true) {
     case "settings":
       void loadSection(section);
       break;
+  }
+}
+
+async function openDashboardQueue(queue: DashboardQueue) {
+  const section = queue === "merchant-preparation" ? "orders" : queue === "return-inspection" ? "returns" : "payments";
+  selectSection(section);
+  dashboardQueue.value = queue;
+  await nextTick();
+  if (activeSection.value !== section || dashboardQueue.value !== queue) return;
+  if (queue === "merchant-payouts") {
+    showWorkspaceLayer({ kind: "merchant-payouts", candidatesOnly: true });
+  } else {
+    if (queue === "merchant-preparation" && !dashboardSnapshot.value) void loadPreparationQueue();
+    workspaceHeading.value?.focus();
   }
 }
 
@@ -1328,17 +1357,30 @@ function loadDashboard() {
   );
 }
 
+function loadPreparationQueue() {
+  return loadRead(
+    dashboardLoading,
+    dashboardError,
+    () => apiRequest<AdminOperationsSnapshot>("/api/admin/monitoring/operations"),
+    (snapshot) => { dashboardSnapshot.value = snapshot; },
+    () => { dashboardSnapshot.value = null; },
+    "Could not load the preparation queue. Refresh to try again.",
+  );
+}
+
 async function loadSection(section: AdminReadSection) {
   const request = ++sectionRequest;
-  sectionGroups.value = [];
+  if (section !== "settings") sectionGroups.value = [];
   sectionError.value = "";
   sectionLoading.value = true;
   try {
     const groups = await readAdminSection(section, apiRequest);
     if (request === sectionRequest) sectionGroups.value = groups;
   } catch {
-    if (request === sectionRequest)
+    if (request === sectionRequest) {
+      sectionGroups.value = [];
       sectionError.value = "Could not load this section. Refresh to try again.";
+    }
   } finally {
     if (request === sectionRequest) sectionLoading.value = false;
   }
@@ -1520,6 +1562,7 @@ function persistTokens() {
 
 function clearSession() {
   sessionVersion++;
+  dashboardQueue.value = null;
   localFixtureTarget.value = null;
   commandOpen.value = false;
   mobileNavOpen.value = false;
@@ -1679,10 +1722,11 @@ const controlRefreshKey = ref(0);
 const serviceControls = ref<InstanceType<typeof OperationsControlPanel> | null>(
   null,
 );
+const catalogRiderRecord = ref<InstanceType<typeof CatalogRiderRecord>>();
 const groupedDeliveries = ref<InstanceType<typeof ConsolidationPanel>>();
 const commissionOverrides = ref<InstanceType<typeof CommissionOverridePanel>>();
 const workspaceWorking = computed(() => Boolean(
-  serviceControls.value?.working || groupedDeliveries.value?.busy || commissionOverrides.value?.busy,
+  serviceControls.value?.working || catalogRiderRecord.value?.working || groupedDeliveries.value?.busy || commissionOverrides.value?.busy,
 ));
 const lastUpdatedAt = ref<Date | null>(null);
 const lastSyncLabel = computed(() => {
@@ -1740,15 +1784,13 @@ const todayLabel = computed(() =>
 const isLegacyDataSection = computed(() =>
   [
     "commissions",
-    "returns",
-    "settings",
   ].includes(activeSection.value),
 );
 const activeLoading = computed(() =>
   activeSection.value === "dashboard"
     ? dashboardLoading.value
     : activeSection.value === "orders"
-      ? ordersLoading.value
+      ? dashboardQueue.value === "merchant-preparation" ? dashboardLoading.value : ordersLoading.value
       : activeSection.value === "merchants"
         ? merchantsLoading.value
         : activeSection.value === "users"
@@ -1815,15 +1857,12 @@ const activityChartLabel = computed(() =>
 function dailyOrdersLabel(day: { label: string; count: number }): string {
   return t(`${day.label}: ${day.count} orders`, `${day.label} : ${day.count} ${day.count === 1 ? "commande" : "commandes"}`);
 }
-function workspaceGroupLabel(label: string): string {
-  return translateAdminControlCopy(w(label), adminLanguage.value);
-}
 const exportRows = computed<Record<string, unknown>[]>(() =>
   activeSection.value === "users"
     ? (usersLoading.value || usersError.value ? [] : adminUsers.value)
     : activeSection.value === "merchants"
       ? (merchantsLoading.value || merchantsError.value ? [] : adminMerchants.value)
-      : ["orders", "dashboard"].includes(activeSection.value)
+      : ["orders", "dashboard"].includes(activeSection.value) && dashboardQueue.value !== "merchant-preparation"
         ? displayedOrders.value
         : [],
 );
@@ -1883,6 +1922,15 @@ async function openService(
   if (!layeredSections.has(section)) serviceControls.value?.$el?.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 async function openWorkspaceControl(controlId: string, values: Record<string, unknown>) {
+  if (activeSection.value === "catalog" && typeof values.productId === "string") {
+    showWorkspaceLayer({ kind: "catalog-rider-record", category: "catalog", id: values.productId, name: "",
+      initialPane: controlId === "catalog-customizations" ? "options" : "details" });
+    return;
+  }
+  if (activeSection.value === "riders" && typeof values.courierId === "string") {
+    openCatalogRiderRecord({ id: values.courierId, userId: values.userId });
+    return;
+  }
   if (layeredSections.has(activeSection.value)) {
     if (activeSection.value === "deliveries" && controlId === "delivery-mission-detail" && typeof values.missionId === "string") {
       openDelivery(values.missionId);
@@ -1918,13 +1966,25 @@ const workspaceBackLabel = computed(() => {
 
 const workspaceLayerTitle = computed(() => {
   const layer = workspaceLayer.value;
+  if (layer?.kind === "catalog-rider-record")
+    return layer.name || (layer.category === "catalog" ? t("Product details", "Détails du produit") : t("Rider details", "Détails du livreur"));
+  if (layer?.kind === "controls" && activeSection.value === "notifications")
+    return t("Notification processing queue", "File de traitement des notifications");
+  if (layer?.kind === "controls" && activeSection.value === "audit") {
+    const tool = activityTools.find(item => item.id === layer.control);
+    if (tool) return t(tool.labels[0], tool.labels[1]);
+  }
   if (layer?.kind === "grouped-deliveries") return t("Grouped deliveries", "Livraisons groupées");
   if (layer?.kind === "finance") return t("Finance records", "Dossiers financiers");
+  if (layer?.kind === "merchant-payouts") return t("Merchant payouts", "Versements aux commerçants");
   if (layer?.kind === "commission-override") return t("Manage commission overrides", "Gérer les dérogations de commission");
   if (layer?.kind === "reports") return activeSection.value === "deliveries"
-    ? t("Delivery reports", "Rapports de livraison") : t("Payment reports", "Rapports de paiement");
+    ? t("Delivery reports", "Rapports de livraison") : t("Payment callback history", "Historique des événements de paiement");
+  if (layer?.kind === "controls" && layer.control === "payment-providers")
+    return t("Provider diagnostics", "Diagnostic des prestataires");
   if (layer?.kind === "controls" && layer.deliveryMission) return t("Delivery details", "Détail de la livraison");
   if (layer?.kind === "controls" && layer.control === "order-detail") return t("Order details", "Détail de la commande");
+  if (layer?.kind === "controls" && layer.control === "delivery-price-management") return t("Manage delivery pricing", "Gérer les tarifs de livraison");
   return workspaceToolsLabel.value;
 });
 
@@ -1936,6 +1996,7 @@ function showWorkspaceLayer(layer: WorkspaceLayer) {
   workspaceLayerKey.value++;
   if (layer.kind === "reports" && (activeSection.value === "deliveries" || activeSection.value === "payments"))
     void loadSection(activeSection.value);
+  if (layer.kind === "merchant-payouts") void loadSection("payments");
   void nextTick(() => workspaceLayerHeading.value?.focus());
 }
 
@@ -1943,9 +2004,27 @@ function openWorkspaceTools() {
   showWorkspaceLayer({ kind: "controls" });
 }
 
+function openCommissionSettings() {
+  selectSection("commissions");
+  showWorkspaceLayer({ kind: "commission-override" });
+}
+
 function openDelivery(missionId: string) {
   if (!missionId) return;
   showWorkspaceLayer({ kind: "controls", control: "delivery-mission-detail", values: { missionId }, deliveryMission: missionId });
+}
+
+function openCatalogRiderRecord(row: Record<string, unknown>) {
+  const category = activeSection.value;
+  if ((category !== "catalog" && category !== "riders") || typeof row.id !== "string" || !row.id) return;
+  const name = category === "catalog" ? row.name : row.displayName;
+  showWorkspaceLayer({
+    kind: "catalog-rider-record",
+    category,
+    id: row.id,
+    name: typeof name === "string" ? name : "",
+    userId: typeof row.userId === "string" ? row.userId : undefined,
+  });
 }
 
 function closeWorkspaceLayer() {
@@ -2007,7 +2086,8 @@ function refreshWorkspace() {
       void loadDashboard();
       break;
     case "orders":
-      void loadOrders();
+      if (dashboardQueue.value === "merchant-preparation") void loadPreparationQueue();
+      else void loadOrders();
       break;
     case "merchants":
       void loadMerchants();
@@ -2016,8 +2096,11 @@ function refreshWorkspace() {
       void loadUsers();
       break;
     case "deliveries":
-    case "payments":
       if (workspaceLayer.value?.kind === "reports") void loadSection(activeSection.value);
+      break;
+    case "payments":
+      if (workspaceLayer.value?.kind === "reports" || workspaceLayer.value?.kind === "merchant-payouts")
+        void loadSection("payments");
       break;
     case "commissions":
     case "relay":
@@ -2035,8 +2118,9 @@ function openPartnerOnboarding() {
 
 async function openPartnerSettings(operation: PartnerOperation) {
   if (!operation.entityId) return;
-  if (operation.kind === 'HUB') await relayAdministration.value?.openSite(operation.entityId);
-  else await openWorkspaceControl(operation.kind === 'VENDOR' ? 'merchant-store-settings' : 'courier-detail', { [operation.kind === 'VENDOR' ? 'merchantId' : 'courierId']: operation.entityId });
+  if (operation.kind === 'HUB') await relayAdministration.value?.openSite(operation.entityId, 'relay-site-detail');
+  else if (operation.kind === 'RIDER') await openWorkspaceControl('courier-detail', { courierId: operation.entityId, userId: operation.userId });
+  else await openWorkspaceControl('merchant-store-settings', { merchantId: operation.entityId });
 }
 function onControlChanged() {
   refreshWorkspace();
@@ -2555,15 +2639,40 @@ function onWorkspaceLocation() {
             </div>
           </div>
           <div class="page-actions">
-            <button v-if="layeredSections.has(active.id)" type="button" class="secondary" @click="openWorkspaceTools">
+            <button v-if="layeredSections.has(active.id) && active.id !== 'notifications' && active.id !== 'audit' && active.id !== 'returns' && active.id !== 'payments'" type="button" class="secondary" @click="openWorkspaceTools">
               {{ workspaceToolsLabel }}
             </button>
+            <template v-if="active.id === 'notifications'">
+              <button type="button" class="secondary" @click="openWorkspaceControl('notification-outbox', {})">
+                {{ t("Processing queue", "File de traitement") }}
+              </button>
+              <button type="button" class="secondary" @click="selectSection('audit')">
+                {{ t("Activity history", "Historique des activités") }}
+              </button>
+            </template>
+            <details v-if="active.id === 'audit'" class="workspace-history-menu">
+              <summary class="secondary">{{ t("Related history", "Historiques associés") }}</summary>
+              <div class="workspace-history-links">
+                <button v-for="tool in activityTools" :key="tool.id" type="button" class="text-button"
+                  @click="openWorkspaceControl(tool.id, {})">
+                  {{ t(tool.labels[0], tool.labels[1]) }}<AdminIcon name="chevron_right" :size="15" />
+                </button>
+              </div>
+            </details>
             <button v-if="active.id === 'deliveries'" type="button" class="secondary" @click="showWorkspaceLayer({ kind: 'grouped-deliveries' })">
               {{ t('Grouped deliveries', 'Livraisons groupées') }}
             </button>
             <button v-if="active.id === 'deliveries' || active.id === 'payments'" type="button" class="secondary" @click="showWorkspaceLayer({ kind: 'reports' })">
-              {{ active.id === 'deliveries' ? t('Delivery reports', 'Rapports de livraison') : t('Payment reports', 'Rapports de paiement') }}
+              {{ active.id === 'deliveries' ? t('Delivery reports', 'Rapports de livraison') : t('Callback history', 'Historique des événements') }}
             </button>
+            <template v-if="active.id === 'payments'">
+              <button type="button" class="secondary" @click="showWorkspaceLayer({ kind: 'merchant-payouts', candidatesOnly: false })">
+                {{ t('Merchant payouts', 'Versements aux commerçants') }}
+              </button>
+              <button type="button" class="secondary" @click="openWorkspaceControl('payment-providers', {})">
+                {{ t('Provider diagnostics', 'Diagnostic des prestataires') }}
+              </button>
+            </template>
             <button v-if="active.id === 'payments' || active.id === 'commissions'" type="button" class="secondary" @click="showWorkspaceLayer({ kind: 'finance' })">
               {{ t('Finance records', 'Dossiers financiers') }}
             </button>
@@ -2704,16 +2813,15 @@ function onWorkspaceLocation() {
               <div class="panel-heading">
                 <div>
                   <h2>{{ w("Needs attention") }}</h2>
-                  <p>{{ w("Keep the next handoff moving.") }}</p>
                 </div>
                 <span class="attention-dot" />
               </div>
               <button
-                v-for="item in priorityActions.slice(1)"
+                v-for="item in priorityActions"
                 :key="item.label"
                 class="attention-item"
                 type="button"
-                @click="selectSection(item.target)"
+                @click="openDashboardQueue(item.queue)"
               >
                 <span class="attention-icon"
                   ><AdminIcon :name="item.icon" :size="18" /></span
@@ -2840,6 +2948,7 @@ function onWorkspaceLocation() {
             :key="currentUser?.id"
             :request="apiRequest"
             :initial-checkout-id="localFixtureTarget?.ids.checkoutId"
+            @open-order="openService('orders', 'order-detail', { orderId: $event })"
           />
           <article v-else-if="active.id === 'users'" class="panel">
             <div class="panel-heading">
@@ -3048,6 +3157,45 @@ function onWorkspaceLocation() {
             </div>
           </article>
 
+          <article v-else-if="active.id === 'orders' && dashboardQueue === 'merchant-preparation'" class="panel">
+            <header class="panel-heading">
+              <div>
+                <h2>{{ t("Merchant preparation queue", "File de préparation des commerçants") }}</h2>
+                <p>{{ t("Up to 20 oldest merchant order parts still waiting to be prepared.", "Jusqu’à 20 commandes commerçants parmi les plus anciennes en attente de préparation.") }}</p>
+              </div>
+              <button type="button" class="secondary" @click="dashboardQueue = null">
+                {{ t("All orders", "Toutes les commandes") }}
+              </button>
+            </header>
+            <p v-if="dashboardLoading && !dashboardSnapshot" role="status">{{ t("Loading the preparation queue…", "Chargement de la file de préparation…") }}</p>
+            <p v-else-if="dashboardError" class="error-text" role="alert">{{ t("Could not load the preparation queue. Refresh to try again.", "Impossible de charger la file de préparation. Actualisez pour réessayer.") }}</p>
+            <p v-else-if="!dashboardSnapshot?.merchantFulfillment?.oldestSellerItems?.length" role="status">
+              {{ t("No merchant orders are waiting for preparation.", "Aucune commande commerçant n’est en attente de préparation.") }}
+            </p>
+            <div v-else class="resource-table-wrap">
+              <table class="resource-table" :aria-label="t('Merchant preparation queue', 'File de préparation des commerçants')">
+                <thead>
+                  <tr>
+                    <th scope="col">{{ w("Order") }}</th>
+                    <th scope="col">{{ w("Status") }}</th>
+                    <th scope="col">{{ t("Last update", "Dernière mise à jour") }}</th>
+                    <th scope="col"><span class="sr-only">{{ t("Open", "Ouvrir") }}</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="item in dashboardSnapshot.merchantFulfillment.oldestSellerItems" :key="item.subOrderId">
+                    <td>{{ referenceText(adminOrders.find(order => order.id === item.orderId), "id", t("Reference unavailable", "Référence indisponible")) }}</td>
+                    <td>{{ humanize(item.status) }}</td>
+                    <td>{{ formatTimestamp(item.updatedAt) }}</td>
+                    <td><button type="button" class="text-button" @click="openWorkspaceControl('merchant-order-detail', { subOrderId: item.subOrderId })">
+                      {{ t("Open merchant order", "Ouvrir la commande commerçant") }}
+                      <AdminIcon name="chevron_right" :size="15" />
+                    </button></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
           <article v-else-if="active.id === 'orders'" class="panel">
             <div class="panel-heading">
               <div>
@@ -3161,78 +3309,24 @@ function onWorkspaceLocation() {
             :request="apiRequest"
             :actor-id="currentUser.id"
             :roles="currentUser.roles"
+            :operations-working="workspaceWorking"
             @changed="onControlChanged"
             @open-control="openWorkspaceControl"
           >
             <template #parcels>
               <article class="panel relay-parcel-panel">
-                <section class="detail-card">
-                  <h3>{{ w("Relay operations") }}</h3>
-                  <p v-if="localDevelopmentPage && developmentAccess">
-                    {{ w("The local relay tool uses your verified development session. Pickup and return test values are in the practice guide.") }}
-                  </p>
-                  <p v-else>
-                    {{ w("Use the relay web module for pickup, overdue decisions and physical seller returns. Sign in there with an authorized relay or SEQUO account; the server checks access for each action.") }}
-                  </p>
-                  <a
-                    :href="relayOperationsUrl"
-                    :target="
-                      localDevelopmentPage && developmentAccess
-                        ? undefined
-                        : '_blank'
-                    "
-                    rel="noopener noreferrer"
-                    >{{ w("Open relay operations") }}</a
-                  >
-                </section>
-                <p v-if="sectionLoading" role="status">
-                  {{ w("Loading") }} {{ w(active.label).toLowerCase() }}…
-                </p>
-                <p v-else-if="sectionError" class="error-text" role="alert">
-                  {{ w(sectionError) }}
-                </p>
-                <template v-else>
-                  <section
-                    v-for="group in sectionGroups"
-                    :key="group.title"
-                    class="settings-grid"
-                  >
-                    <h3>{{ workspaceGroupLabel(group.title) }}</h3>
-                    <p>{{ w("Records across all relay points.") }}</p>
-                    <p v-if="group.summary">{{ group.summary }}</p>
-                    <p v-if="!group.rows.length" role="status">
-                      {{ w("No records to display.") }}
-                    </p>
-                    <div
-                      v-else
-                      class="table"
-                      role="table"
-                      :aria-label="workspaceGroupLabel(group.title)"
-                    >
-                      <div class="table-row table-head" role="row">
-                        <span
-                          v-for="column in group.columns"
-                          :key="column"
-                          role="columnheader"
-                          >{{ workspaceGroupLabel(column) }}</span
-                        >
-                      </div>
-                      <div
-                        v-for="row in group.rows"
-                        :key="row.id"
-                        class="table-row"
-                        role="row"
-                      >
-                        <span role="cell">{{ row.cells[0] }}</span>
-                        <span role="cell">{{ row.cells[1] }}</span>
-                        <span role="cell">{{ row.cells[2] }}</span>
-                      </div>
-                    </div>
-                  </section>
-                </template>
+                <p v-if="sectionLoading" role="status">{{ w("Loading") }}…</p>
+                <p v-else-if="sectionError" class="error-text" role="alert">{{ w(sectionError) }}</p>
+                <AdminSummaryTables v-else :groups="sectionGroups" />
               </article>
             </template>
-            <template #operations>
+            <template #operator-link>
+              <a :href="relayOperationsUrl"
+                :target="localDevelopmentPage && developmentAccess ? undefined : '_blank'"
+                rel="noopener noreferrer"
+              >{{ t("Pickup code / QR and physical returns", "Code de retrait, QR et retours physiques") }}</a>
+            </template>
+            <template #operations="{ siteId, controlIds }">
               <OperationsControlPanel
                 ref="serviceControls"
                 category="relay"
@@ -3240,19 +3334,61 @@ function onWorkspaceLocation() {
                 :actor-id="currentUser.id"
                 :roles="currentUser.roles"
                 :refresh-key="controlRefreshKey"
+                :control-ids="controlIds"
+                :record-values="siteId ? { relayPointId: siteId } : undefined"
+                tool-layer
                 @changed="onControlChanged"
               />
             </template>
           </RelayAdministrationPanel>
+
+          <ReturnOperationsPanel
+            v-else-if="active.id === 'returns' && currentUser"
+            :key="currentUser.id"
+            :initial-return-id="localFixtureTarget?.ids.returnId"
+            :initial-queue="dashboardQueue === 'return-inspection' ? 'inspection' : undefined"
+            :actor-id="currentUser.id"
+            :roles="currentUser.roles"
+            :request="apiRequest"
+          />
+
+          <RecordOperationsWorkspace
+            v-else-if="currentUser && (active.id === 'cooperatives' || active.id === 'negotiations' || active.id === 'benefits')"
+            :key="`${currentUser.id}:${active.id}`"
+            :category="active.id"
+            :actor-id="currentUser.id"
+            :roles="currentUser.roles"
+            :request="apiRequest"
+            :refresh-key="controlRefreshKey"
+            @changed="onControlChanged"
+          />
+
+          <article v-else-if="active.id === 'settings'" class="panel">
+            <div class="panel-heading">
+              <h2>{{ t("Current settings", "Paramètres en vigueur") }}</h2>
+              <button class="secondary" type="button" :disabled="sectionLoading" @click="refreshWorkspace">
+                <AdminIcon name="refresh" :size="16" />{{ w(sectionLoading ? "Refreshing..." : "Refresh") }}
+              </button>
+            </div>
+            <p v-if="sectionLoading && !sectionGroups.length" role="status">{{ w("Loading") }}…</p>
+            <p v-else-if="sectionError" class="error-text" role="alert">{{ w(sectionError) }}</p>
+            <template v-else>
+              <AdminSummaryTables :groups="sectionGroups.filter(group => !group.policyKey)" />
+              <BusinessPolicyRows
+                :groups="sectionGroups.filter(group => group.policyKey)"
+                :allow-edits="hasAdminRole(currentUser?.roles ?? [], 'ADMIN')"
+                @edit-pricing="showWorkspaceLayer({ kind: 'controls', control: 'delivery-price-management' })"
+                @edit-commission="openCommissionSettings"
+              />
+            </template>
+          </article>
 
           <article v-else-if="isLegacyDataSection" class="panel">
             <div class="panel-heading">
               <div>
                 <p class="eyebrow">
                   {{
-                    w(["returns", "commissions"].includes(
-                      active.id,
-                    )
+                    w(active.id === "commissions"
                       ? "Operations"
                       : "Read only")
                   }}
@@ -3260,7 +3396,6 @@ function onWorkspaceLocation() {
                 <h2>{{ w(active.label) }}</h2>
               </div>
               <button
-                v-if="active.id !== 'returns'"
                 class="secondary"
                 type="button"
                 :disabled="sectionLoading"
@@ -3270,20 +3405,13 @@ function onWorkspaceLocation() {
                 {{ w(sectionLoading ? "Refreshing..." : "Refresh") }}
               </button>
             </div>
-            <ReturnOperationsPanel
-              :initial-return-id="localFixtureTarget?.ids.returnId"
-              v-if="active.id === 'returns' && currentUser"
-              :key="currentUser.id"
-              :actor-id="currentUser.id"
-              :request="apiRequest"
-            />
             <p v-if="sectionLoading" role="status">
               {{ w("Loading") }} {{ w(active.label).toLowerCase() }}…
             </p>
             <p v-else-if="sectionError" class="error-text" role="alert">
               {{ w(sectionError) }}
             </p>
-            <AdminSummaryTables v-else :groups="sectionGroups" :parameter-inventory="active.id === 'settings'" />
+            <AdminSummaryTables v-else :groups="sectionGroups" />
           </article>
 
           <PartnerOnboardingPanel
@@ -3297,16 +3425,36 @@ function onWorkspaceLocation() {
             @changed="onControlChanged"
             @manage="openPartnerSettings"
           />
-          <AdminProductMediaPanel
-            v-if="currentUser && active.id === 'catalog'"
-            :key="currentUser.id"
+          <OperationsControlPanel
+            v-if="currentUser && (active.id === 'catalog' || active.id === 'riders')"
+            :key="`${currentUser.id}:${active.id}:directory`"
+            :category="active.id"
             :request="apiRequest"
             :actor-id="currentUser.id"
-            :initial-product-id="localFixtureTarget?.ids.productId"
+            :roles="currentUser.roles"
+            :control-ids="[active.id === 'catalog' ? 'catalog-products' : 'couriers']"
+            :action-ids="active.id === 'catalog' ? ['create'] : []"
+            :refresh-key="controlRefreshKey"
+            open-records
+            tool-layer
+            @changed="onControlChanged"
+            @record-opened="openCatalogRiderRecord"
+          />
+          <OperationsControlPanel
+            v-if="!workspaceLayer && (active.id === 'notifications' || active.id === 'audit')"
+            ref="serviceControls"
+            :key="`${currentUser?.id}:${activeSection}:primary`"
+            :category="activeSection"
+            :request="apiRequest"
+            :actor-id="currentUser?.id || ''"
+            :roles="currentUser?.roles || []"
+            :refresh-key="controlRefreshKey"
+            :control-ids="[active.id === 'notifications' ? 'notification-inbox' : 'activity-journal']"
+            tool-layer
             @changed="onControlChanged"
           />
           <OperationsControlPanel
-            v-if="active.id !== 'relay' && !layeredSections.has(active.id)"
+            v-if="!['relay', 'catalog', 'riders', 'cooperatives', 'negotiations', 'benefits', 'settings'].includes(active.id) && !layeredSections.has(active.id)"
             ref="serviceControls"
             :key="`${currentUser?.id}:${activeSection}`"
             :category="activeSection"
@@ -3336,8 +3484,23 @@ function onWorkspaceLocation() {
               :refresh-key="controlRefreshKey"
               :initial-control="workspaceLayer.control"
               :initial-values="workspaceLayer.values"
+              :control-ids="(active.id === 'notifications' || active.id === 'audit' || active.id === 'settings') && workspaceLayer.control ? [workspaceLayer.control] : undefined"
               :delivery-mission="workspaceLayer.deliveryMission"
               tool-layer
+              @changed="onControlChanged"
+            />
+            <CatalogRiderRecord
+              v-else-if="workspaceLayer.kind === 'catalog-rider-record' && currentUser"
+              ref="catalogRiderRecord"
+              :key="workspaceLayerKey"
+              :category="workspaceLayer.category"
+              :record-id="workspaceLayer.id"
+              :linked-user-id="workspaceLayer.userId"
+              :initial-pane="workspaceLayer.initialPane"
+              :request="apiRequest"
+              :actor-id="currentUser.id"
+              :roles="currentUser.roles"
+              :refresh-key="controlRefreshKey"
               @changed="onControlChanged"
             />
             <ConsolidationPanel
@@ -3347,6 +3510,29 @@ function onWorkspaceLocation() {
               :request="apiRequest"
             />
             <FinanceLedgerPanel v-else-if="workspaceLayer.kind === 'finance'" :request="apiRequest" />
+            <article v-else-if="workspaceLayer.kind === 'merchant-payouts'" class="panel">
+              <div class="panel-heading">
+                <label>
+                  <input v-model="workspaceLayer.candidatesOnly" type="checkbox" />
+                  {{ t('Payout candidates only', 'Versements à examiner uniquement') }}
+                </label>
+                <div class="page-actions">
+                  <button type="button" class="secondary" @click="openWorkspaceControl('merchant-payouts', {})">
+                    {{ t('Merchant settlement history', 'Historique des règlements par commerçant') }}
+                  </button>
+                  <button type="button" class="secondary" @click="openWorkspaceControl('payout-eligibility', {})">
+                    {{ t('Evaluate payout eligibility', 'Évaluer l’éligibilité au versement') }}
+                  </button>
+                  <button type="button" class="secondary" :disabled="sectionLoading" @click="loadSection('payments')">
+                    {{ t('Refresh', 'Actualiser') }}
+                  </button>
+                </div>
+              </div>
+              <p>{{ t('This snapshot shows up to 50 records. Use merchant settlement history to find other records.', 'Cet aperçu affiche jusqu’à 50 dossiers. Consultez l’historique des règlements pour retrouver d’autres dossiers.') }}</p>
+              <p v-if="sectionLoading" role="status">{{ t('Loading payouts…', 'Chargement des versements…') }}</p>
+              <p v-else-if="sectionError" class="error-text" role="alert">{{ w(sectionError) }}</p>
+              <AdminSummaryTables v-else :groups="paymentReportGroups(sectionGroups, 'merchant-payouts', workspaceLayer.candidatesOnly)" />
+            </article>
             <CommissionOverridePanel
               v-else-if="workspaceLayer.kind === 'commission-override' && currentUser"
               ref="commissionOverrides"
@@ -3357,7 +3543,7 @@ function onWorkspaceLocation() {
             <article v-else-if="workspaceLayer.kind === 'reports'" class="panel">
               <p v-if="sectionLoading" role="status">{{ t('Loading reports…', 'Chargement des rapports…') }}</p>
               <p v-else-if="sectionError" class="error-text" role="alert">{{ w(sectionError) }}</p>
-              <AdminSummaryTables v-else :groups="sectionGroups" />
+              <AdminSummaryTables v-else :groups="active.id === 'payments' ? paymentReportGroups(sectionGroups, 'payment-events') : sectionGroups" />
             </article>
           </section>
         </template>

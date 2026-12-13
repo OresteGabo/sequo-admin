@@ -87,6 +87,7 @@ watch(() => [props.productId, props.actorId], () => {
   generation++; busy.value = false; current.value = null; groups.value = []; pending.value = restore(); preview.value = null; acknowledged.value = false; error.value = ''; notice.value = ''; storageFailed.value = false
   void refresh()
 }, { immediate: true })
+defineExpose({ working: computed(() => busy.value || preview.value !== null) })
 </script>
 
 <template>

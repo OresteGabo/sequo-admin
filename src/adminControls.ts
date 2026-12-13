@@ -134,6 +134,17 @@ const productPatchFields: readonly AdminControlField[] = [idField('productId', '
   .filter(field => field.name !== 'merchantId' && field.name !== 'kind')
   .map(field => ({ ...field, required: false, defaultValue: undefined, valueFrom: field.name === 'basePriceCfa' ? 'priceCfa' : field.name }))]
 
+const courierWorkforceAction: AdminControlAction = {
+  id: 'workforce', label: 'Change recorded workforce', supported: true, allowedRoles: ['STAFF_MANAGER', 'SUPER_ADMIN'],
+  method: 'PUT', path: '/api/admin/web/couriers/{courierId}/workforce',
+  fields: [idField('courierId', 'Courier ID', 'path', 'courier.id'),
+    { ...choice('workforceType', 'Workforce', ['SequoSalaried', 'Freelancer']), valueFrom: 'courier.workforceType' },
+    { ...bodyText('expectedUpdatedAt', 'Current server revision'), valueFrom: 'courier.updatedAt', maxLength: 64 },
+    { ...bodyText('reason', 'Change reason'), maxLength: 1000 }, keyField],
+  confirmation: 'Change this existing rider’s workforce classification? Confirm authorization and current assignments. Existing missions and recorded earnings retain their historical workforce.',
+  readback: { controlId: 'courier-detail' },
+}
+
 const directoryGuard = [
   { ...bodyText('expectedUpdatedAt', 'Current record revision'), valueFrom: 'record.updatedAt', maxLength: 64 },
   { ...bodyText('reason', 'Reason for this change'), maxLength: 1000 }, keyField,
@@ -179,10 +190,17 @@ export const adminControlCatalog: readonly AdminControlDescriptor[] = [
   {
     id: 'couriers', group: 'riders', label: 'Riders and workforce', supported: true, description: 'Existing rider accounts, recorded workforce and availability. Workforce changes require an exact revision, reason and stable retry key; historical mission snapshots are preserved.',
     read: { path: '/api/admin/web/couriers', shape: 'list', rowId: 'id', columns: cols('displayName', 'status', 'workforceType', 'activeMissionCount', 'updatedAt') },
-    actions: [{ id: 'workforce', label: 'Change recorded workforce', supported: true, allowedRoles: ['STAFF_MANAGER', 'SUPER_ADMIN'], method: 'PUT', path: '/api/admin/web/couriers/{courierId}/workforce', fields: [idField('courierId', 'Courier ID'), { ...choice('workforceType', 'Workforce', ['SequoSalaried', 'Freelancer']), valueFrom: 'workforceType' }, { ...bodyText('expectedUpdatedAt', 'Current server revision'), valueFrom: 'updatedAt', maxLength: 64, description: 'Exact updatedAt value from the selected server record; do not change or round it.' }, { ...bodyText('reason', 'Change reason'), maxLength: 1000 }, keyField], confirmation: 'Change this existing rider’s workforce classification? Confirm authorization and current assignments. Existing missions and recorded earnings retain their historical workforce.', readback: { controlId: 'courier-detail' } }],
+    actions: [{ ...courierWorkforceAction, fields: courierWorkforceAction.fields.map(field => ({
+      ...field, valueFrom: field.valueFrom?.replace(/^courier\./, ''),
+    })) }],
   },
   ownerProfile('couriers', 'riders', 'Rider', 'courierId'),
-  { id: 'courier-detail', group: 'riders', label: 'Rider detail and workforce history', supported: true, description: 'Recorded availability, remuneration summary and actor history. Provider transfers remain unavailable until integrated.', read: { path: '/api/admin/web/couriers/{courierId}', fields: [idField('courierId', 'Courier ID')], shape: 'record', rowId: 'courier.id', columns: cols('courier.displayName', 'courier.status', 'courier.workforceType', 'payOverview', 'history') }, actions: [] },
+  { id: 'courier-detail', group: 'riders', label: 'Rider detail and workforce history', supported: true, description: 'Recorded rider profile and workforce changes.',
+    read: { path: '/api/admin/web/couriers/{courierId}', fields: [idField('courierId', 'Courier ID')], shape: 'record', rowId: 'courier.id', columns: cols('courier.displayName', 'courier.status', 'courier.workforceType', 'courier.vehicleType', 'courier.activeMissionCount', 'history') },
+    actions: [courierWorkforceAction] },
+  { id: 'courier-pay-overview', group: 'riders', label: 'Recorded rider pay', supported: true, description: 'Accruals, holds and adjustments recorded for this rider. Provider transfers remain unavailable until integrated.',
+    read: { path: '/api/admin/web/couriers/{courierId}', fields: [idField('courierId', 'Courier ID')], shape: 'record', rowId: 'courier.id',
+      columns: cols('payOverview.earnedTotalCfa', 'payOverview.availableBalanceCfa', 'payOverview.onHoldCfa', 'payOverview.reviewRequiredCfa', 'payOverview.unverifiedTransferCfa', 'payOverview.settledMissionCount', 'payOverview.transferStatus') }, actions: [] },
   {
     id: 'relay-site-management', group: 'relay', label: 'Relay sites and assigned operators', supported: true, description: 'Existing relay sites and current operator assignments. Reassign only an authorized existing operator; an assignment does not grant a role or create an account.',
     read: { path: '/api/admin/web/relay-sites', shape: 'list', rowId: 'id', columns: cols('name', 'status', 'operatorDisplayName', 'city', 'neighborhood', 'updatedAt') },
@@ -346,9 +364,10 @@ export const adminControlCatalog: readonly AdminControlDescriptor[] = [
   adminRead('commission-policy', 'commissions', 'Commission policy and overrides', '/api/admin/web/commissions', cols('merchantId', 'commissionRateBps', 'reason', 'updatedByUserId', 'updatedAt'), 'overrides', 'Use the dedicated commission panel for guarded writes with revision, reason, stable retry key and audit readback. Existing order snapshots retain their commission.'),
   { id: 'negotiation-oversight', group: 'negotiations', label: 'Customer and seller negotiations', supported: true, description: 'Read-only administrator oversight of actual thread status, attempts and accepted-price validity. Participant messages, contact details and bargaining floors are excluded. Administrators cannot submit offers, accept or counter on behalf of either party.', read: { path: '/api/admin/web/bargaining-threads', fields: [pageLimit, { ...merchantQuery, required: false }], shape: 'list', rowId: 'id', columns: cols('productName', 'merchantId', 'status', 'lastOfferCfa', 'acceptedPriceCfa', 'customerAttemptsUsed', 'merchantAttemptsUsed', 'expiresAt') }, actions: [] },
   { id: 'negotiation-detail', group: 'negotiations', label: 'Negotiation status and actor history', supported: true, description: 'Recorded negotiation actors, offer types, amounts and timestamps. Read-only; no participant message text, contact, floor price or retry credentials.', read: { path: '/api/admin/web/bargaining-threads/{threadId}', fields: [idField('threadId', 'Negotiation ID')], shape: 'record', rowId: 'id', columns: cols('productName', 'status', 'acceptedPriceCfa', 'acceptedAt', 'expiresAt', 'customerAttemptsUsed', 'merchantAttemptsUsed', 'nextActor', 'history') }, actions: [] },
+  { id: 'cooperative-directory', group: 'cooperatives', label: 'Cooperatives and approval', supported: true, description: 'Operator-assisted grouping uses persisted approved cooperatives. Approval and membership changes retain authenticated actor history.', read: { path: '/api/admin/cooperatives', shape: 'list', rowId: 'id', columns: cols('code', 'name', 'city', 'status', 'reviewedAt') }, actions: [] },
   {
     id: 'cooperatives', group: 'cooperatives', label: 'Cooperatives and approval', supported: true, description: 'Operator-assisted grouping uses persisted approved cooperatives. Approval and membership changes retain authenticated actor history.',
-    read: { path: '/api/admin/cooperatives', shape: 'list', rowId: 'id', columns: cols('code', 'name', 'city', 'status', 'members', 'reviewedAt') },
+    read: { path: '/api/admin/cooperatives', shape: 'list', rowId: 'id', columns: cols('code', 'name', 'city', 'status', 'members', 'reviewedAt', 'reviewReason', 'history') },
     actions: [
       { id: 'create', label: 'Create cooperative', supported: true, method: 'POST', path: '/api/admin/cooperatives', fields: [bodyText('code', 'Code'), bodyText('name', 'Name'), bodyText('city', 'City'), bodyText('area', 'Area', false), idField('ownerMerchantId', 'Owner merchant ID', 'body', 'ownerMerchantId')], confirmation: 'Create this cooperative with the specified owner merchant?', readback: { controlId: 'cooperatives' } },
       { id: 'add-member', label: 'Add merchant member', supported: true, method: 'POST', path: '/api/admin/cooperatives/{cooperativeId}/members', fields: [cooperativeId, idField('merchantId', 'Merchant ID', 'body', 'merchantId'), { ...choice('role', 'Membership role', ['OWNER', 'MEMBER']), defaultValue: 'MEMBER' }], confirmation: 'Add this merchant to the cooperative with the selected role?', readback: { controlId: 'cooperatives' } },

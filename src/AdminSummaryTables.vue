@@ -4,7 +4,7 @@ import { translateAdminControlCopy } from './adminControlCopy'
 import type { AdminReadGroup } from './adminReads'
 import { workspaceText } from './workspaceFrench'
 
-defineProps<{ groups: AdminReadGroup[]; parameterInventory?: boolean }>()
+defineProps<{ groups: AdminReadGroup[] }>()
 
 function label(value: string) {
   return translateAdminControlCopy(workspaceText(value), adminLanguage.value)
@@ -12,8 +12,7 @@ function label(value: string) {
 </script>
 
 <template>
-  <section v-for="group in groups" :key="group.title" class="settings-grid"
-    :class="{ 'parameter-inventory': parameterInventory }">
+  <section v-for="group in groups" :key="group.title" class="settings-grid">
     <h3>{{ label(group.title) }}</h3>
     <p v-if="group.summary">{{ group.summary }}</p>
     <p v-if="!group.rows.length" role="status">{{ t('No records to display.', 'Aucun résultat à afficher.') }}</p>
