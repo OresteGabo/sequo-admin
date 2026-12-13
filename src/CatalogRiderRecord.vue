@@ -19,7 +19,7 @@ const props = defineProps<{
   refreshKey: number
   initialPane?: 'options' | RiderRosterPane
 }>()
-const emit = defineEmits<{ changed: []; openMission: [missionId: string] }>()
+const emit = defineEmits<{ changed: []; openMission: [missionId: string]; openAccount: [userId: string] }>()
 const pane = ref<string>(props.initialPane ?? 'details')
 const controls = ref<InstanceType<typeof OperationsControlPanel>>()
 const media = ref<InstanceType<typeof AdminProductMediaPanel>>()
@@ -66,6 +66,10 @@ defineExpose({ working })
       :aria-current="pane === item.id ? 'page' : undefined"
       :disabled="working && pane !== item.id" @click="pane = item.id">
       {{ item.label }}
+    </button>
+    <button v-if="!isProduct && pane === 'details' && linkedUserId" class="text-button" type="button" :disabled="working"
+      @click="emit('openAccount', linkedUserId)">
+      {{ t('View linked account', 'Voir le compte associé') }}
     </button>
   </nav>
   <AdminProductMediaPanel v-if="isProduct && pane === 'photos'" ref="media"

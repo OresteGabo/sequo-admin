@@ -14,3 +14,18 @@ export function canManageAccount(roles: readonly string[], actorId: string, targ
   if (isOwner(roles)) return true
   return canManagePersonnel(roles) && !user.roles.some(role => [...adminRoles, 'SUPPORT_AGENT'].includes(role)) && (!requirePersonnel || user.roles.some(role => (personnelRoles as readonly string[]).includes(role)))
 }
+
+export function canChangeAccountAccess(roles: readonly string[], actorId: string, record: unknown): boolean {
+  if (!record || typeof record !== 'object') return false
+  const { user, canChangeAccess } = record as { user?: { status?: unknown }; canChangeAccess?: unknown }
+  return (canChangeAccess === undefined || canChangeAccess === true) &&
+    (user?.status === 'ACTIVE' || user?.status === 'LOCKED' || user?.status === 'SUSPENDED') &&
+    canManageAccount(roles, actorId, user, true)
+}
+
+export function accountAccessShortcut(roles: readonly string[], actorId: string, record: unknown): 'suspend' | 'restore' | undefined {
+  if (!canChangeAccountAccess(roles, actorId, record)) return
+  const { user } = record as { user: { active?: unknown; status: string } }
+  if (typeof user.active !== 'boolean') return
+  return user.active && user.status === 'ACTIVE' ? 'suspend' : 'restore'
+}

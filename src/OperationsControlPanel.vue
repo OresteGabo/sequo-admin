@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, reactive, ref, useId, watch } from "vue";
-import { canManageAccount, grantableRoles, hasAdminRole, isOwner } from "./adminPermissions";
+import { accountAccessShortcut, canChangeAccountAccess, canManageAccount, grantableRoles, hasAdminRole, isOwner } from "./adminPermissions";
+import AdminActionReasonField from "./AdminActionReasonField.vue";
+import { adminReasonSuggestions } from "./adminActionReasons";
 import ActivityHistorySearch from "./ActivityHistorySearch.vue";
 import AdminIcon from "./AdminIcon.vue";
 import { adminLanguage, formatAdminDateTime, t } from "./adminLocale";
@@ -70,6 +72,7 @@ const inboxFiltersOpen = ref(false);
 const activityPage = computed(() => Number(readValues.page ?? 0));
 const hasOlderActivity = computed(() => activityPage.value < 100000 && records.value.length === Number(readValues.limit ?? 50));
 const actionId = ref("");
+const actionForm = ref<HTMLFormElement | null>(null);
 const confirmationOpen = ref(false);
 const working = computed(() => busy.value || confirmationOpen.value);
 const reviewedValues = ref<AdminControlValues | null>(null);
@@ -97,6 +100,14 @@ const actions = computed(() =>
   selected.value?.actions.filter((item) => !props.actionIds || props.actionIds.includes(item.id) || pending.value?.actionId === item.id) ?? [],
 );
 const action = computed(() => actions.value.find((item) => item.id === actionId.value));
+const quickAccessAction = computed(() => {
+  if (selected.value?.id !== "user-access-management") return;
+  const shortcut = accountAccessShortcut(props.roles, props.actorId, selectedRecord.value);
+  return actions.value.find((item) => item.id === shortcut);
+});
+const pickerActions = computed(() => actions.value.filter((item) => !isQuickAccessAction(item.id)));
+const reasonSuggestions = computed(() => adminReasonSuggestions(selected.value?.id, action.value?.id));
+const needsActionReason = computed(() => reasonSuggestions.value.length > 0 && !String(actionValues.reason ?? '').trim());
 const readFields = computed(() => props.recordId ? [] : selected.value?.read?.fields?.filter((field) => !boundField(field.name)) ?? []);
 const catalogMerchantInputId = useId();
 const catalogFilters = computed(() => {
@@ -354,10 +365,11 @@ function canAct(item: AdminControlAction): boolean {
   if (item.id === 'resolve-cancellation') return availableMerchantCancellationDecisions(selectedRecord.value).length > 0;
   if (selected.value?.id === 'relay-site-detail') return Boolean(selectedRecord.value);
   if (item.path.startsWith('/api/admin/web/users/')) {
+    if (item.path.endsWith('/access')) return canChangeAccountAccess(props.roles, props.actorId, selectedRecord.value);
     const status = selectedRecord.value && readAt(selectedRecord.value, 'user.status');
     if (status === 'PENDING' || status === 'DELETED') return false;
     if (['grant-role', 'revoke-role'].includes(item.id) && (status !== 'ACTIVE' || selectedRecord.value && readAt(selectedRecord.value, 'user.active') !== true)) return false;
-    return canManageAccount(props.roles, props.actorId, selectedRecord.value?.user, item.path.endsWith('/access'));
+    return canManageAccount(props.roles, props.actorId, selectedRecord.value?.user);
   }
   return true;
 }
@@ -368,11 +380,30 @@ function boundField(name: string) {
 function matchesScope(values: AdminControlValues) {
   return Object.entries(props.recordValues ?? {}).every(([field, value]) => values[field] === value);
 }
+function verifyActionTarget(values: AdminControlValues) {
+  if (!matchesScope(values)) throw new Error(t("The reviewed action targets a different record.", "L’action examinée concerne un autre dossier."));
+  if (selected.value?.id !== 'user-access-management' || !selectedRecord.value) return;
+  const expectedUserId = readAt(selectedRecord.value, 'user.id');
+  if (values.userId !== expectedUserId || readValues.userId !== expectedUserId) {
+    throw new Error(t("Reload this account before continuing.", "Actualisez ce compte avant de poursuivre."));
+  }
+}
+function verifiedUserLabel(record: Record<string, unknown>, id: unknown) {
+  const user = readAt(record, 'user');
+  const name = readAt(record, 'user.displayName') || readAt(record, 'user.email');
+  const reference = referenceText(user, 'id', '');
+  return [name, reference].filter(Boolean).join(' · ') || referenceForId('userId', id);
+}
+function isQuickAccessAction(id: string) {
+  return selected.value?.id === 'user-access-management' && (id === 'suspend' || id === 'restore');
+}
 function scopedRows(rows: Record<string, unknown>[], rowId: string) {
   return props.recordId ? rows.filter((row) => text(readAt(row, rowId)) === props.recordId) : rows;
 }
 function showActionField(field: AdminControlField) {
   if (boundField(field.name) || hiddenActionFields.includes(field.name)) return false;
+  if (selected.value?.id === 'user-access-management' && field.name === 'userId') return false;
+  if (action.value && isQuickAccessAction(action.value.id) && ['active', 'status'].includes(field.name)) return false;
   if (props.deliveryMission && field.name === 'missionId') return false;
   if (['deletionRequestId', 'operationId'].includes(field.name) || (selected.value?.id === 'relay-site-detail' && field.name === 'relayPointId')) return false;
   return field.name !== 'completionEvidence' || actionValues.status === 'COMPLETED';
@@ -407,6 +438,13 @@ function chooseAction(id: string) {
   error.value = "";
   completed.value = false;
   reset(actionValues, action.value?.fields, selectedRecord.value);
+}
+async function openQuickAccessAction() {
+  const shortcut = quickAccessAction.value;
+  if (!shortcut || loading.value || working.value || pending.value || uncertain.value) return;
+  if (actionId.value !== shortcut.id || completed.value) chooseAction(shortcut.id);
+  await nextTick();
+  actionForm.value?.querySelector<HTMLTextAreaElement>('textarea[name="reason"]')?.focus();
 }
 async function refresh() {
   const service = selected.value;
@@ -477,6 +515,7 @@ function prepareAction() {
     return;
   try {
     const values = structuredClone({ ...readValues, ...actionValues, ...props.recordValues });
+    verifyActionTarget(values);
     if (action.value.id === 'resolve-cancellation' && !availableMerchantCancellationDecisions(selectedRecord.value).includes(String(values.decision))) {
       throw new Error(t("Choose a decision offered by the current cancellation case.", "Choisissez une décision proposée dans ce dossier d’annulation."));
     }
@@ -551,7 +590,7 @@ async function confirmAction() {
   notice.value = "";
   const values = pending.value?.values ?? reviewedValues.value!;
   try {
-    if (!matchesScope(values)) throw new Error(t("The reviewed action targets a different record.", "L’action examinée concerne un autre dossier."));
+    verifyActionTarget(values);
     if (!pending.value)
       pending.value = {
         actorId: props.actorId,
@@ -1078,24 +1117,34 @@ defineExpose({ refresh, openControl, working });
                 }}
               </p>
             </div>
-            <select
-              :value="actionId"
-              :disabled="busy || confirmationOpen || !!pending"
-              :aria-label="t('Choose service action', 'Choisir une action')"
-              @change="chooseAction(($event.target as HTMLSelectElement).value)"
-            >
-              <option value="">{{ t('Choose an action…', 'Choisir une action…') }}</option>
-              <option
-                v-for="item in actions"
-                :key="item.id"
-                :value="item.id"
+            <div class="control-action-buttons">
+              <button
+                v-if="quickAccessAction"
+                type="button"
+                class="secondary"
+                :class="{ 'suspend-access-button': quickAccessAction.id === 'suspend' }"
+                :disabled="loading || working || !!pending || uncertain"
+                @click="openQuickAccessAction"
               >
-                {{ controlCopy(item.label) }}{{ canAct(item) ? "" : t(' · unavailable', ' · indisponible') }}
-              </option>
-            </select>
+                {{ controlCopy(quickAccessAction.label) }}
+              </button>
+              <select
+                v-if="pickerActions.length"
+                :value="isQuickAccessAction(actionId) ? '' : actionId"
+                :disabled="busy || confirmationOpen || !!pending"
+                :aria-label="t('Choose service action', 'Choisir une action')"
+                @change="chooseAction(($event.target as HTMLSelectElement).value)"
+              >
+                <option value="">{{ quickAccessAction ? t('Other actions…', 'Autres actions…') : t('Choose an action…', 'Choisir une action…') }}</option>
+                <option v-for="item in pickerActions" :key="item.id" :value="item.id">
+                  {{ controlCopy(item.label) }}{{ canAct(item) ? "" : t(' · unavailable', ' · indisponible') }}
+                </option>
+              </select>
+            </div>
           </div>
           <form
             v-if="action"
+            ref="actionForm"
             class="action-form"
             @submit.prevent="prepareAction"
           >
@@ -1117,10 +1166,17 @@ defineExpose({ refresh, openControl, working });
               "
             >
               <div class="action-field-grid">
-                <label
-                  v-for="field in action.fields.filter(showActionField)"
-                  :key="field.name"
-                  ><span
+                <template v-for="field in action.fields.filter(showActionField)" :key="field.name">
+                  <AdminActionReasonField
+                    v-if="field.name === 'reason' && reasonSuggestions.length"
+                    :label="controlCopy(field.label)"
+                    :model-value="String(actionValues[field.name] ?? '')"
+                    :suggestions="reasonSuggestions"
+                    :required="field.required"
+                    :max-length="field.maxLength"
+                    @update:model-value="actionValues[field.name] = $event"
+                  />
+                  <label v-else><span
                     >{{ controlCopy(field.label)
                     }}<small v-if="field.required || field.name === 'completionEvidence'"> *</small></span
                   ><select
@@ -1186,8 +1242,8 @@ defineExpose({ refresh, openControl, working });
                     :min="field.min"
                     :max="field.max"
                     :step="field.integer ? 1 : 'any'"
-                  /><small v-if="field.description">{{ controlCopy(field.description) }}</small></label
-                >
+                  /><small v-if="field.description">{{ controlCopy(field.description) }}</small></label>
+                </template>
               </div>
               <div class="form-footer">
                 <p class="subtle">
@@ -1195,7 +1251,7 @@ defineExpose({ refresh, openControl, working });
                 </p>
                 <button
                   type="submit"
-                  :disabled="busy || !canAct(action) || uncertain || completed"
+                  :disabled="busy || !canAct(action) || uncertain || completed || needsActionReason"
                 >
                   <span v-if="busy" class="loader small" /><AdminIcon
                     v-else
@@ -1238,7 +1294,7 @@ defineExpose({ refresh, openControl, working });
               v-if="completed"
               type="button"
               class="secondary"
-              @click="chooseAction(actionId)"
+              @click="chooseAction(isQuickAccessAction(actionId) ? '' : actionId)"
             >
               {{ t('Start another action', 'Commencer une autre action') }}
             </button>
@@ -1294,6 +1350,9 @@ defineExpose({ refresh, openControl, working });
             <dt>{{ controlCopy(field.label) }}</dt>
             <dd v-if="field.name === 'missionId' && deliveryMission">{{ referenceText(selectedRecord) }}</dd>
             <dd v-else-if="field.name === 'messageId'">{{ selectedRecord?.title ?? t('Selected message', 'Message sélectionné') }}</dd>
+            <dd v-else-if="field.name === 'userId' && selected?.id === 'user-access-management' && selectedRecord">
+              {{ verifiedUserLabel(selectedRecord, reviewedValues?.userId) }}
+            </dd>
             <dd v-else-if="hasAdminReference(field.name)">{{ referenceForId(field.name, reviewedValues?.[field.name]) }}</dd>
             <dd v-else>{{ text(reviewedValues?.[field.name]) }}</dd>
           </div>
@@ -1316,6 +1375,9 @@ defineExpose({ refresh, openControl, working });
 </template>
 
 <style scoped>
+.control-action-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.control-action-buttons select { max-width: 270px; font-size: 12px; }
+.control-action-buttons .suspend-access-button { color: var(--red); }
 .workspace-tool-picker {
   width: min(100%, 420px);
   margin-bottom: 12px;

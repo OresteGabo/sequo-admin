@@ -247,6 +247,15 @@
 }
 .admin-shell .workspace-history-links button { justify-content: space-between; }
 .admin-shell .orders-split-panel { gap: 14px; margin-top: 12px }
+.admin-shell .users-split-panel { grid-template-columns: minmax(0, 1fr); align-items: start; gap: 16px; }
+.admin-shell .users-table table { min-width: 470px; }
+.admin-shell .users-table tbody tr { cursor: pointer; }
+.admin-shell .user-row-select { display: grid; justify-items: start; gap: 2px; min-width: 0; text-align: start; overflow-wrap: anywhere; }
+.admin-shell .user-account-tabs { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 12px; }
+.admin-shell .user-account-tabs [aria-current='page'] { background: var(--dispatch-attention); border-color: var(--dispatch-row-marker); }
+@media (min-width: 1140px) {
+  .admin-shell .users-split-panel { grid-template-columns: minmax(0, 1fr) minmax(245px, 30%); }
+}
 @media (min-width: 1080px) {
   .admin-shell .orders-split-panel {
     grid-template-columns: minmax(0, 1fr) minmax(250px, 310px);

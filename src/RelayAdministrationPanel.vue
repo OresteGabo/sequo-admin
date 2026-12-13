@@ -11,7 +11,7 @@ type Mission = { id: string; orderId: string; relayPointId: string | null; statu
 const missionField = computed<AdminControlField>(() => ({ name: 'missionId', label: t('Delivery mission', 'Mission de livraison'), type: 'string', location: 'path', required: true, maxLength: 128 }))
 const props = defineProps<{ request: Request; actorId: string; roles: readonly string[]; managedOnboarding?: boolean; operationsWorking?: boolean }>()
 const canManageSite = computed(() => canManagePersonnel(props.roles))
-const emit = defineEmits<{ changed: []; openControl: [id: string, values: Record<string, unknown>] }>()
+const emit = defineEmits<{ changed: []; openControl: [id: string, values: Record<string, unknown>]; openAccount: [userId: string] }>()
 const storageKey = `sequo_relay_admin_pending:${props.actorId}`
 const rows = ref<RelaySite[]>([]), selected = ref<RelaySetup | null>(null), siteId = ref(''), error = ref(''), notice = ref(''), busy = ref(false), stale = ref(true)
 const name = ref(''), latitude = ref(''), longitude = ref(''), city = ref(''), neighborhood = ref(''), landmark = ref('')
@@ -425,6 +425,10 @@ defineExpose({ openSite, showOperations });
       </form>
       <div class="relay-tools relay-section-tools">
         <button class="text-button" type="button" @click="openControl(selected ? 'relay-site-detail' : 'relay-site-management')">{{ selected && canManageSite ? t('Manage operator assignment', 'Gérer l’affectation de l’opérateur') : t('Relay assignment and history', 'Affectation et historique du point relais') }} →</button>
+        <button v-if="selected?.site.operatorUserId" class="text-button" type="button" :disabled="busy || !!pending || operationsWorking"
+          @click="emit('openAccount', selected.site.operatorUserId)">
+          {{ t('View operator account', 'Voir le compte de l’opérateur') }}
+        </button>
         <button v-if="selected && isOwner(roles)" class="text-button" type="button" @click="openControl('owner-hubs')">{{ t('Hub profile and removal →', 'Profil et retrait du point relais →') }}</button>
       </div>
       <slot name="onboarding" />

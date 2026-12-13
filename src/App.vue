@@ -33,6 +33,8 @@ import LocalFixtureGuide from "./LocalFixtureGuide.vue";
 import CatalogRiderRecord from "./CatalogRiderRecord.vue";
 import RiderRoster from "./RiderRoster.vue";
 import type { RiderRosterPane } from "./riderRoster";
+import AccountProviderCard from "./AccountProviderCard.vue";
+import SelectedUserPreview from "./SelectedUserPreview.vue";
 import OwnerAppleLinkDialog from "./OwnerAppleLinkDialog.vue";
 import { adminTierLabel, canManagePersonnel, hasAdminRole, isOwner } from "./adminPermissions";
 import PartnerOnboardingPanel from "./PartnerOnboardingPanel.vue";
@@ -70,6 +72,7 @@ type Section = {
 
 type WorkspaceLayer =
   | { kind: "controls"; control?: string; values?: Record<string, unknown>; deliveryMission?: string }
+  | { kind: "user-account"; userId: string; pane: "access" | "profile" }
   | { kind: "catalog-rider-record"; category: "catalog" | "riders"; id: string; name: string; userId?: string; initialPane?: RiderRosterPane | "options" }
   | { kind: "merchant-payouts"; candidatesOnly: boolean }
   | { kind: "grouped-deliveries" | "reports" | "finance" | "commission-override" | "rider-directory" };
@@ -314,6 +317,8 @@ const usersError = ref("");
 const userSearch = ref("");
 const userRoleFilter = ref<"ALL" | RoleCode>("ALL");
 const adminUsers = ref<AdminUserRow[]>([]);
+const selectedUserId = ref("");
+const selectedUser = computed(() => adminUsers.value.find(user => user.id === selectedUserId.value) ?? adminUsers.value[0]);
 const userPage = ref(0);
 const moreUsers = ref(false);
 const merchantsLoading = ref(false);
@@ -1574,6 +1579,7 @@ function clearSession() {
   dashboardOverview.value = null;
   dashboardSnapshot.value = null;
   adminUsers.value = [];
+  selectedUserId.value = "";
   adminMerchants.value = [];
   userPage.value = 0;
   merchantPage.value = 0;
@@ -1924,6 +1930,10 @@ async function openService(
   if (!layeredSections.has(section)) serviceControls.value?.$el?.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 async function openWorkspaceControl(controlId: string, values: Record<string, unknown>) {
+  if (controlId === "user-access-management" && typeof values.userId === "string") {
+    openUserAccount(values.userId);
+    return;
+  }
   if (activeSection.value === "catalog" && typeof values.productId === "string") {
     showWorkspaceLayer({ kind: "catalog-rider-record", category: "catalog", id: values.productId, name: "",
       initialPane: controlId === "catalog-customizations" ? "options" : "details" });
@@ -1968,6 +1978,7 @@ const workspaceBackLabel = computed(() => {
 
 const workspaceLayerTitle = computed(() => {
   const layer = workspaceLayer.value;
+  if (layer?.kind === "user-account") return t("User account details", "Détails du compte utilisateur");
   if (layer?.kind === "catalog-rider-record")
     return layer.name || (layer.category === "catalog" ? t("Product details", "Détails du produit") : t("Rider details", "Détails du livreur"));
   if (layer?.kind === "rider-directory") return t("Rider directory", "Répertoire des livreurs");
@@ -2015,6 +2026,24 @@ function openCommissionSettings() {
 function openDelivery(missionId: string) {
   if (!missionId) return;
   showWorkspaceLayer({ kind: "controls", control: "delivery-mission-detail", values: { missionId }, deliveryMission: missionId });
+}
+
+function openUserAccount(userId: string) {
+  if (!userId) return;
+  showWorkspaceLayer({ kind: "user-account", userId, pane: "access" });
+}
+
+function switchUserAccountPane(pane: "access" | "profile") {
+  const layer = workspaceLayer.value;
+  if (layer?.kind !== "user-account" || layer.pane === pane) return;
+  showWorkspaceLayer({ ...layer, pane });
+}
+
+function accountProvider(record: Record<string, unknown>): string | undefined {
+  const identity = record.user as { id?: string; provider?: unknown } | undefined;
+  return typeof identity?.provider === "string"
+    ? identity.provider
+    : adminUsers.value.find(user => user.id === identity?.id)?.provider;
 }
 
 function openCatalogRiderRecord(row: Record<string, unknown>, initialPane?: RiderRosterPane) {
@@ -2994,54 +3023,37 @@ function onWorkspaceLocation() {
             </div>
             <div
               v-if="!usersLoading && !usersError && adminUsers.length"
-              class="table"
-              role="table"
-              :aria-label="w('Users and roles')"
+              class="split-panel users-split-panel"
             >
-              <div class="table-row users-row table-head" role="row">
-                <span role="columnheader">{{ w("User") }}</span>
-                <span role="columnheader">{{ w("Provider") }}</span>
-                <span role="columnheader">{{ w("Roles") }}</span>
-                <span role="columnheader">{{ w("State") }}</span>
+              <div class="resource-table-wrap users-table">
+                <table class="resource-table" :aria-label="w('Users and roles')">
+                  <thead>
+                    <tr>
+                      <th scope="col">{{ w("User") }}</th>
+                      <th scope="col">{{ w("Provider") }}</th>
+                      <th scope="col">{{ w("Roles") }}</th>
+                      <th scope="col">{{ w("State") }}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="user in adminUsers" :key="user.id"
+                      :class="{ 'row-selected': selectedUser?.id === user.id }"
+                      @click="selectedUserId = user.id">
+                      <td>
+                        <button class="text-button user-row-select" type="button" :aria-pressed="selectedUser?.id === user.id"
+                          @click.stop="selectedUserId = user.id">
+                          <strong>{{ user.displayName || user.email || user.phoneNumber || t("Unnamed user", "Utilisateur sans nom") }}</strong>
+                          <small>{{ user.displayName && (user.email || user.phoneNumber) || referenceText(user) }}</small>
+                        </button>
+                      </td>
+                      <td><AccountProviderCard :provider="user.provider" compact /></td>
+                      <td>{{ humanizeRoles(user.roles) }}</td>
+                      <td>{{ !user.active && user.status === "ACTIVE" ? w("Inactive") : humanize(user.status) }}</td>
+                    </tr>
+                  </tbody>
+                </table>
               </div>
-              <div
-                v-for="user in adminUsers"
-                :key="user.id"
-                class="table-row users-row"
-                role="row"
-              >
-                <span role="cell">
-                  <strong>{{
-                    user.displayName ||
-                    user.email ||
-                    user.phoneNumber ||
-                    user.id
-                  }}</strong>
-                  <small>{{ [user.email, user.phoneNumber, referenceText(user)].filter(Boolean).join(" · ") }}</small>
-                </span>
-                <span role="cell"
-                  ><span class="status-pill">{{
-                    humanize(user.provider)
-                  }}</span></span
-                >
-                <span role="cell">{{ humanizeRoles(user.roles) }}</span>
-                <span role="cell"
-                  >{{ !user.active && user.status === "ACTIVE" ? w("Inactive") : humanize(user.status)
-                  }}<button
-                    class="text-button"
-                    type="button"
-                    @click="
-                      openService('users', 'user-access-management', {
-                        userId: user.id,
-                      })
-                    "
-                  >
-                    {{ w("Manage access") }}<AdminIcon
-                      name="chevron_right"
-                      :size="14"
-                    /></button
-                ></span>
-              </div>
+              <SelectedUserPreview v-if="selectedUser" :user="selectedUser" @open-details="openUserAccount" />
             </div>
             <nav v-if="userPage || moreUsers" class="filters directory-pages" :aria-label="w('User pages')">
               <button type="button" class="secondary" :disabled="usersLoading || userPage === 0" @click="loadUsers(userPage - 1)">{{ w("Previous") }}</button>
@@ -3157,6 +3169,10 @@ function onWorkspaceLocation() {
                     </dd>
                   </div>
                 </dl>
+                <button v-if="selectedMerchant.ownerUserId" class="text-button" type="button"
+                  @click="openUserAccount(selectedMerchant.ownerUserId)">
+                  {{ t("View owner account", "Voir le compte du propriétaire") }}<AdminIcon name="chevron_right" :size="14" />
+                </button>
               </aside>
             </div>
           </article>
@@ -3316,6 +3332,7 @@ function onWorkspaceLocation() {
             :operations-working="workspaceWorking"
             @changed="onControlChanged"
             @open-control="openWorkspaceControl"
+            @open-account="openUserAccount"
           >
             <template #parcels>
               <article class="panel relay-parcel-panel">
@@ -3516,7 +3533,38 @@ function onWorkspaceLocation() {
               :refresh-key="controlRefreshKey"
               @changed="onControlChanged"
               @open-mission="openDelivery"
+              @open-account="openUserAccount"
             />
+            <template v-else-if="workspaceLayer.kind === 'user-account' && currentUser">
+              <nav v-if="isOwner(currentUser.roles)" class="user-account-tabs" :aria-label="t('User account tools', 'Outils du compte utilisateur')">
+                <button type="button" class="secondary" :aria-current="workspaceLayer.pane === 'access' ? 'page' : undefined"
+                  :disabled="workspaceWorking" @click="switchUserAccountPane('access')">
+                  {{ t("Access and roles", "Accès et rôles") }}
+                </button>
+                <button type="button" class="secondary" :aria-current="workspaceLayer.pane === 'profile' ? 'page' : undefined"
+                  :disabled="workspaceWorking" @click="switchUserAccountPane('profile')">
+                  {{ t("Edit profile", "Modifier le profil") }}
+                </button>
+              </nav>
+              <OperationsControlPanel
+                ref="serviceControls"
+                :key="workspaceLayerKey"
+                category="users"
+                :request="apiRequest"
+                :actor-id="currentUser.id"
+                :roles="currentUser.roles"
+                :refresh-key="controlRefreshKey"
+                :control-ids="[workspaceLayer.pane === 'access' ? 'user-access-management' : 'owner-accounts']"
+                :record-id="workspaceLayer.userId"
+                :record-values="{ userId: workspaceLayer.userId }"
+                tool-layer
+                @changed="onControlChanged"
+              >
+                <template v-if="workspaceLayer.pane === 'access'" #record-context="{ record }">
+                  <AccountProviderCard :provider="accountProvider(record)" />
+                </template>
+              </OperationsControlPanel>
+            </template>
             <OperationsControlPanel
               v-else-if="workspaceLayer.kind === 'rider-directory' && currentUser"
               category="riders"

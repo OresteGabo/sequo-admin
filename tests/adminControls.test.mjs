@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { adminReasonSuggestions } from '../src/adminActionReasons.ts'
 import {
   adminControlCatalog,
   getAdminControl,
@@ -43,6 +44,29 @@ test('catalog create uses the admin route, safe initial state and only declared 
       basePriceCfa: 1400, bargainingEnabled: false,
     },
   })
+})
+
+test('account access shortcuts require an auditable reason and send the reviewed text', () => {
+  const control = 'user-access-management'
+  const [suggestedReason] = adminReasonSuggestions(control, 'suspend')[0]
+  const values = { userId: 'target-user', expectedUpdatedAt: '2026-01-10T12:00:00.123456Z', idempotencyKey: 'suspend-1' }
+  assert.deepEqual(buildAdminControlRequest(control, 'suspend', { ...values, reason: '  ' + suggestedReason + '  ' }), {
+    path: '/api/admin/web/users/target-user/access', method: 'PUT', body: {
+      active: false, status: 'SUSPENDED', expectedUpdatedAt: values.expectedUpdatedAt, reason: suggestedReason, idempotencyKey: 'suspend-1',
+    },
+  })
+  assert.deepEqual(buildAdminControlRequest(control, 'restore', { ...values, reason: 'Revue terminée.', idempotencyKey: 'restore-1' }), {
+    path: '/api/admin/web/users/target-user/access', method: 'PUT', body: {
+      active: true, status: 'ACTIVE', expectedUpdatedAt: values.expectedUpdatedAt, reason: 'Revue terminée.', idempotencyKey: 'restore-1',
+    },
+  })
+  for (const action of ['suspend', 'restore']) {
+    for (const reason of [undefined, '   ']) assert.throws(() => buildAdminControlRequest(control, action, { ...values, reason }), /reason.*required/i)
+  }
+  for (const [service, action] of [['courier-availability', 'pause'], ['owner-merchants', 'archive'], ['owner-hubs', 'restore'], ['relay-site-detail', 'remove-operator']]) {
+    assert.ok(adminReasonSuggestions(service, action).length > 0)
+    assert.ok(getAdminControl(service).actions.find(item => item.id === action)?.fields.some(field => field.name === 'reason' && field.required))
+  }
 })
 
 test('path identifiers cannot traverse and query IDs are encoded independently', () => {

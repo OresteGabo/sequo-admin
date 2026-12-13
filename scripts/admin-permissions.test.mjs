@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { hasAdminAccess, canManagePersonnel, canManageAccount, grantableRoles, adminTierLabel, hasAdminRole } from '../src/adminPermissions.ts'
+import { accountAccessShortcut, canChangeAccountAccess, hasAdminAccess, canManagePersonnel, canManageAccount, grantableRoles, adminTierLabel, hasAdminRole } from '../src/adminPermissions.ts'
 const person = { id: 'person', roles: ['COURIER', 'CUSTOMER'] }
 test('three tiers merge support into operations without promoting legacy support', () => {
   assert.equal(adminTierLabel(['ADMIN']), 'Operations · support included')
@@ -31,4 +31,21 @@ test('owners may appoint administrators but self changes stay disabled', () => {
     assert.equal(canManageAccount(roles, 'self', { id: 'self', roles }), false)
     assert.equal(canManageAccount(roles, 'self', null), false)
   }
+})
+
+test('account access shortcuts follow record state and current authority', () => {
+  const active = { user: { ...person, status: 'ACTIVE', active: true }, canChangeAccess: true }
+  assert.equal(accountAccessShortcut(['STAFF_MANAGER'], 'manager', active), 'suspend')
+  assert.equal(accountAccessShortcut(['STAFF_MANAGER'], 'manager', {
+    ...active, user: { ...active.user, status: 'SUSPENDED', active: false },
+  }), 'restore')
+  assert.equal(accountAccessShortcut(['SUPER_ADMIN'], 'owner', {
+    ...active, user: { ...active.user, status: 'LOCKED' },
+  }), 'restore')
+  assert.equal(accountAccessShortcut(['SUPER_ADMIN'], 'owner', { ...active, canChangeAccess: false }), undefined)
+  assert.equal(accountAccessShortcut(['ADMIN'], 'operator', active), undefined)
+  assert.equal(accountAccessShortcut(['SUPER_ADMIN'], 'person', active), undefined)
+  assert.equal(canChangeAccountAccess(['SUPER_ADMIN'], 'owner', { ...active, user: { ...active.user, status: 'PENDING' } }), false)
+  assert.equal(canChangeAccountAccess(['STAFF_MANAGER'], 'manager', { ...active, user: { ...active.user, roles: ['ADMIN', 'COURIER'] } }), false)
+  assert.equal(canChangeAccountAccess(['STAFF_MANAGER'], 'manager', { user: active.user }), true)
 })
