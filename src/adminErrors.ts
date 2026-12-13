@@ -1,7 +1,18 @@
 import { t } from './adminLocale.ts'
 
 /** Messages written by the Admin client for expected validation and workflow failures. */
-export class AdminDisplayError extends Error {}
+export class AdminDisplayError extends Error {
+  private readonly french?: string
+
+  constructor(english: string, french?: string) {
+    super(english)
+    this.french = french
+  }
+
+  displayMessage(): string {
+    return t(this.message, this.french ?? this.message)
+  }
+}
 
 export class AdminRequestError extends Error {
   readonly status?: number
@@ -102,7 +113,7 @@ export function appendRequestId(message: string, cause: unknown): string {
 }
 
 export function displayAdminError(cause: unknown, fallback: string): string {
-  if (cause instanceof AdminDisplayError) return cause.message
+  if (cause instanceof AdminDisplayError) return cause.displayMessage()
   if (cause instanceof AdminNetworkError) {
     if (cause.kind === 'offline') return t('You’re offline. Reconnect and try again.', 'Vous êtes hors ligne. Reconnectez-vous et réessayez.')
     if (cause.kind === 'timeout') return t('The server took too long to respond. Try again.', 'Le serveur a mis trop de temps à répondre. Réessayez.')

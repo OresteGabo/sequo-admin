@@ -22,11 +22,14 @@ function displayMessage(key: keyof typeof messages): string {
   return t(english, french);
 }
 const status = ref<keyof typeof messages | "">("");
-const error = ref("");
+const error = ref<{ key: "signInRequired" | "generationFailed"; cause: unknown }>();
+const errorLabel = computed(() => error.value
+  ? appendRequestId(displayMessage(error.value.key), error.value.cause)
+  : "");
 const pending = ref(false);
 const expiresAt = ref(0);
 const expiryLabel = computed(() => new Date(expiresAt.value).toLocaleTimeString(
-  adminLanguage.value === 'fr' ? 'fr-FR' : undefined,
+  t('en-US', 'fr-FR'),
   { hour: 'numeric', minute: '2-digit' },
 ));
 let expiryTimer: number | undefined;
@@ -43,7 +46,7 @@ function reset() {
   generation++;
   clearKey();
   status.value = "";
-  error.value = "";
+  error.value = undefined;
   pending.value = false;
 }
 
@@ -60,7 +63,7 @@ function expireKey() {
 async function generateKey() {
   if (!dialog.value?.open || pending.value || linkToken.value) return;
   const requestGeneration = ++generation;
-  error.value = "";
+  error.value = undefined;
   status.value = "";
   pending.value = true;
   try {
@@ -83,7 +86,7 @@ async function generateKey() {
     if (requestGeneration === generation) {
       const needsOwnerSignIn = failure instanceof Error && "code" in failure &&
         failure.code === "apple_link_admin_session_required";
-      error.value = appendRequestId(displayMessage(needsOwnerSignIn ? "signInRequired" : "generationFailed"), failure);
+      error.value = { key: needsOwnerSignIn ? "signInRequired" : "generationFailed", cause: failure };
     }
   } finally {
     if (requestGeneration === generation) pending.value = false;
@@ -143,7 +146,7 @@ onBeforeUnmount(reset);
       <small>{{ t('Expires at', 'Expire à') }} {{ expiryLabel }}</small>
     </div>
     <p v-if="status" class="notice-text" role="status">{{ displayMessage(status) }}</p>
-    <p v-if="error" class="error-text" role="alert">{{ error }}</p>
+    <p v-if="error" class="error-text" role="alert">{{ errorLabel }}</p>
     <div class="dialog-actions">
       <button class="secondary" type="button" @click="closeDialog">{{ t('Close', 'Fermer') }}</button>
       <button v-if="!linkToken" type="button" :disabled="pending" autofocus @click="generateKey">

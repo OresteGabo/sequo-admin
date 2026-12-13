@@ -1,5 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { computed } from 'vue'
+import { displayAdminError } from '../src/adminErrors.ts'
+import { adminLanguage, setAdminLanguage } from '../src/adminLocale.ts'
 import { blankPartnerDraft, partnerDetails, partnerRejectionEmailMessage, preparePartnerIntent, restorePartnerIntent, sendPartnerIntent, verifyPartnerOperation } from '../src/partnerOnboarding.ts'
 const actor='reviewer',key='saved-partner-action',applicationId='ac04e3ad-81aa-45c0-85ed-792737042e40'
 const draft=()=>({...blankPartnerDraft(),displayName:'Partner',phoneNumber:'+22890123457',city:'Lomé',neighborhood:'Tokoin',vehicleType:'Moto'})
@@ -52,4 +55,32 @@ test('rejection email messaging follows server status and never assumes delivery
  assert.equal(partnerRejectionEmailMessage({...operation,rejectionEmailStatus:'SENT'}),'The email provider accepted the message for demo@example.test.')
  assert.match(partnerRejectionEmailMessage({...operation,details:{email:null},rejectionEmailStatus:'NO_EMAIL'}),/Email unavailable/)
  assert.match(partnerRejectionEmailMessage({...operation,rejectionEmailStatus:'NOT_QUEUED'}),/No rejection email was queued/)
+})
+
+test('current validation and email status follow the language without changing the saved record', () => {
+ const previousLanguage = adminLanguage.value
+ setAdminLanguage('en')
+ try {
+  let failure
+  assert.throws(() => partnerDetails('RIDER', {...draft(), vehicleType: 'Boat'}), error => {
+   failure = error
+   return true
+  })
+  const operation = {action: 'REJECT', details: {email: 'demo@example.test'}, rejectionEmailStatus: 'QUEUED'}
+  const warning = computed(() => displayAdminError(failure, 'Fallback'))
+  const deliveryStatus = computed(() => partnerRejectionEmailMessage(operation))
+
+  assert.equal(warning.value, 'Choose the rider vehicle.')
+  assert.equal(deliveryStatus.value, 'Email queued for demo@example.test.')
+
+  setAdminLanguage('fr')
+  assert.equal(warning.value, 'Choisissez le véhicule du livreur.')
+  assert.equal(deliveryStatus.value, 'E-mail mis en file d’attente pour demo@example.test.')
+
+  setAdminLanguage('en')
+  assert.equal(warning.value, 'Choose the rider vehicle.')
+  assert.equal(operation.rejectionEmailStatus, 'QUEUED')
+ } finally {
+  setAdminLanguage(previousLanguage)
+ }
 })

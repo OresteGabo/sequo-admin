@@ -28,7 +28,7 @@ const selectedHeadingId = useId()
 const roster = ref<RiderRosterRow[]>([])
 const selectedId = ref('')
 const loading = ref(false)
-const failed = ref('')
+const failed = ref<(() => string) | null>(null)
 const loaded = ref(false)
 const emptyFilters: RiderRosterFilters = { search: '', dispatchStatus: '', vehicle: '', workforce: '' }
 const filters = reactive({ ...emptyFilters })
@@ -126,7 +126,7 @@ function riderOptions(field: 'vehicleType' | 'workforceType', selected: string) 
 
 const vehicleOptions = computed(() => riderOptions('vehicleType', filters.vehicle))
 const workforceOptions = computed(() => riderOptions('workforceType', filters.workforce))
-const visibleRiders = computed(() => filterRiderRoster(roster.value, filters))
+const visibleRiders = computed(() => filterRiderRoster(roster.value, filters, rider => label(vehicles, riderFilterValue(rider.vehicleType))))
 const selectedRider = computed(() => visibleRiders.value.find(row => row.id === selectedId.value) ?? visibleRiders.value[0])
 const hasFilters = computed(() => Boolean(filters.search.trim() || filters.dispatchStatus || filters.vehicle || filters.workforce))
 const summary = computed(() => [
@@ -155,7 +155,7 @@ function selectSummary(dispatchStatus: DispatchStatus | '' = '') {
 async function load() {
   const version = ++requestVersion
   loading.value = true
-  failed.value = ''
+  failed.value = null
   try {
     const data = await readRiderRoster(props.request)
     if (version === requestVersion) {
@@ -164,7 +164,7 @@ async function load() {
     }
   } catch (failure) {
     if (version === requestVersion) {
-      failed.value = displayAdminError(failure, t('Could not load the rider roster.', 'Impossible de charger la liste des livreurs.'))
+      failed.value = () => displayAdminError(failure, t('Could not load the rider roster.', 'Impossible de charger la liste des livreurs.'))
     }
   } finally {
     if (version === requestVersion) loading.value = false
@@ -240,7 +240,7 @@ onBeforeUnmount(() => { requestVersion++ })
         </header>
         <div v-if="failed" class="roster-load-error">
           <p class="error-text" role="alert">
-            {{ failed }}
+            {{ failed() }}
             <template v-if="roster.length">{{ t('Showing the last loaded roster.', 'La dernière liste chargée reste affichée.') }}</template>
           </p>
           <button type="button" class="secondary" :disabled="loading" @click="load">

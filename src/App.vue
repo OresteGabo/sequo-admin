@@ -289,7 +289,13 @@ const accessToken = ref("");
 const refreshToken = ref("");
 const currentUser = ref<CurrentUser | null>(null);
 watch(() => currentUser.value?.id, () => clearAdminReferenceCache(), { flush: "sync" });
-const authError = ref("");
+type WorkspaceMessage = string | (() => string);
+
+function messageText(message: WorkspaceMessage): string {
+  return typeof message === "function" ? message() : w(message);
+}
+
+const authError = ref<WorkspaceMessage>("");
 const authNotice = ref("");
 const authLoading = ref(false);
 const loginRequestId = ref("");
@@ -303,7 +309,7 @@ let loginPollTimer: number | null = null;
 let loginPollRequest: AbortController | null = null;
 let loginPollFailures = 0;
 let loginPollRetryAt = 0;
-const phonePollError = ref("");
+const phonePollError = ref<WorkspaceMessage>("");
 const loginCountdownTimer = ref<ReturnType<typeof window.setInterval> | null>(
   null,
 );
@@ -319,11 +325,11 @@ const emailCodeRetryAfterSeconds = ref(0);
 const emailCodeTimer = ref<ReturnType<typeof window.setInterval> | null>(null);
 const socialLoginLoading = ref<SocialProvider | "">("");
 const dashboardLoading = ref(false);
-const dashboardError = ref("");
+const dashboardError = ref<WorkspaceMessage>("");
 const dashboardOverview = ref<AdminOverview | null>(null);
 const dashboardSnapshot = ref<AdminOperationsSnapshot | null>(null);
 const usersLoading = ref(false);
-const usersError = ref("");
+const usersError = ref<WorkspaceMessage>("");
 const userSearch = ref("");
 const userRoleFilter = ref<"ALL" | RoleCode>("ALL");
 const adminUsers = ref<AdminUserRow[]>([]);
@@ -332,7 +338,7 @@ const selectedUser = computed(() => adminUsers.value.find(user => user.id === se
 const userPage = ref(0);
 const moreUsers = ref(false);
 const merchantsLoading = ref(false);
-const merchantsError = ref("");
+const merchantsError = ref<WorkspaceMessage>("");
 const merchantSearch = ref("");
 const selectedMerchantId = ref("");
 const adminMerchants = ref<AdminMerchantRow[]>([]);
@@ -340,12 +346,12 @@ const merchantPage = ref(0);
 const moreMerchants = ref(false);
 const directoryRequests = { users: 0, merchants: 0 };
 const ordersLoading = ref(false);
-const ordersError = ref("");
+const ordersError = ref<WorkspaceMessage>("");
 const orderSearch = ref("");
 const selectedOrderId = ref("");
 const adminOrders = ref<AdminOrderRow[]>([]);
 const sectionLoading = ref(false);
-const sectionError = ref("");
+const sectionError = ref<WorkspaceMessage>("");
 const sectionGroups = ref<AdminReadGroup[]>([]);
 const workspaceLayer = ref<WorkspaceLayer | null>(null);
 const workspaceLayerKey = ref(0);
@@ -425,7 +431,9 @@ const canVerifyEmailCode = computed(
 const googleLoginReady = computed(() => Boolean(googleWebClientId));
 const loginStatusLabel = computed(() => {
   if (!loginStatus.value) return w("Ready");
-  return humanize(loginStatus.value);
+  if (loginStatus.value === "PENDING") return w("Waiting for approval");
+  if (loginStatus.value === "CONSUMED") return t("Used", "Utilisé");
+  return formatAdminCode(loginStatus.value, adminLanguage.value);
 });
 const loginCountdownLabel = computed(() => {
   if (!loginExpiresAt.value) return "";
@@ -699,7 +707,8 @@ const displayedOrders = computed(() => {
       order.paymentStatus,
       order.orderStatus,
       order.customerFacingStatus,
-      ...[order.serviceLevel, order.route, order.paymentStatus, order.orderStatus].map(humanize),
+      ...[order.serviceLevel, order.route, order.paymentStatus, order.orderStatus]
+        .flatMap(value => [formatAdminCode(value, "en"), formatAdminCode(value, "fr")]),
     ].some((value) => String(value).toLowerCase().includes(query));
   });
 });
@@ -829,7 +838,7 @@ async function verifySession() {
     scheduleWorkspacePoll();
   } catch (failure) {
     if (version === sessionVersion) {
-      authError.value = displayAdminError(failure, w("We could not verify this admin session."));
+      authError.value = () => displayAdminError(failure, w("We could not verify this admin session."));
     }
   } finally {
     sessionCheckInFlight = false;
@@ -882,7 +891,7 @@ async function requestPhoneLogin() {
     startLoginPolling();
   } catch (failure) {
     if (attempt === phoneLoginAttempt) {
-      authError.value = displayAdminError(failure, w("We could not create a phone login request. Try again in a moment."));
+      authError.value = () => displayAdminError(failure, w("We could not create a phone login request. Try again in a moment."));
     }
   } finally {
     authLoading.value = false;
@@ -940,7 +949,7 @@ async function requestEmailCode() {
       "If this account can use SEQUO Admin, a login code will arrive by email.";
     startEmailCodeTimer();
   } catch (failure) {
-    authError.value = failure instanceof AdminRequestError && failure.status === 503
+    authError.value = () => failure instanceof AdminRequestError && failure.status === 503
       ? appendRequestId(w("Email sign-in is temporarily unavailable. Please contact SEQUO support."), failure)
       : displayAdminError(failure, w("We could not send an email code. Try again in a moment."));
   } finally {
@@ -979,7 +988,7 @@ async function verifyEmailCode() {
     const message = failure instanceof AdminRequestError && failure.code === "device_session_conflict"
       ? "Open SEQUO Admin in a new tab, then request a new email code."
       : "We could not verify this email code. Check the code or request a new one.";
-    authError.value = failure instanceof AdminNetworkError ? displayAdminError(failure, w(message)) : appendRequestId(w(message), failure);
+    authError.value = () => failure instanceof AdminNetworkError ? displayAdminError(failure, w(message)) : appendRequestId(w(message), failure);
   } finally {
     emailCodeLoading.value = false;
   }
@@ -1046,7 +1055,7 @@ async function completeSocialLogin(
     await verifySession();
   } catch (failure) {
     clearSession();
-    authError.value = displayAdminError(failure, w("Social login could not open SEQUO Admin. Use phone approval instead."));
+    authError.value = () => displayAdminError(failure, w("Social login could not open SEQUO Admin. Use phone approval instead."));
   } finally {
     socialLoginLoading.value = "";
   }
@@ -1157,7 +1166,7 @@ async function pollPhoneLoginStatus() {
     }
   } catch (failure) {
     if (attempt === phoneLoginAttempt && !exchangeInProgress.value && loginPollRequest === controller) {
-      phonePollError.value = displayAdminError(failure, w("We could not check the phone approval yet."));
+      phonePollError.value = () => displayAdminError(failure, w("We could not check the phone approval yet."));
       if (failure instanceof AdminRequestError && [401, 403, 404, 410].includes(failure.status ?? 0)) {
         loginStatus.value = "EXPIRED";
         stopPhoneLoginAttempt();
@@ -1260,7 +1269,7 @@ async function exchangeApprovedPhoneLogin() {
     await verifySession();
   } catch (failure) {
     if (attempt === phoneLoginAttempt) {
-      authError.value = displayAdminError(failure, w("Approval was received, but the workspace could not open. Request a new code."));
+      authError.value = () => displayAdminError(failure, w("Approval was received, but the workspace could not open. Request a new code."));
     }
   } finally {
     if (attempt === phoneLoginAttempt) stopPhoneLoginAttempt();
@@ -1273,7 +1282,7 @@ function isCancelledRead(failure: unknown) {
 
 async function loadRead<T>(
   loading: Ref<boolean>,
-  error: Ref<string>,
+  error: Ref<WorkspaceMessage>,
   read: () => Promise<T>,
   apply: (data: T) => void | boolean,
   failure: string,
@@ -1289,7 +1298,7 @@ async function loadRead<T>(
     }
   } catch (cause) {
     if (version === sessionVersion && !isCancelledRead(cause)) {
-      error.value = displayAdminError(cause, w(failure));
+      error.value = () => displayAdminError(cause, w(failure));
     }
   } finally {
     if (version === sessionVersion) loading.value = false;
@@ -1313,7 +1322,7 @@ async function loadDirectory<T>(
   directory: keyof typeof directoryRequests,
   filters: { query: string; page: number; role?: string },
   loading: Ref<boolean>,
-  error: Ref<string>,
+  error: Ref<WorkspaceMessage>,
   apply: (data: AdminDirectoryPage<T>) => void,
 ) {
   if (!isAuthenticated.value) return;
@@ -1330,7 +1339,9 @@ async function loadDirectory<T>(
     }
   } catch (failure) {
     if (isCurrent() && !isCancelledRead(failure)) {
-      error.value = displayAdminError(failure, w(`Could not load ${directory}. Refresh to try again.`));
+      error.value = () => displayAdminError(failure, w(directory === "users"
+        ? "Could not load users. Refresh to try again."
+        : "Could not load merchants. Refresh to try again."));
     }
   } finally {
     if (isCurrent()) loading.value = false;
@@ -1392,12 +1403,12 @@ function loadDashboard() {
     ([overview, snapshot]) => {
       if (overview.status === "fulfilled") dashboardOverview.value = overview.value;
       if (snapshot.status === "fulfilled") dashboardSnapshot.value = snapshot.value;
-      const failures = [];
-      if (overview.status === "rejected" && !isCancelledRead(overview.reason)) failures.push(displayAdminError(overview.reason,
+      const errors: Array<() => string> = [];
+      if (overview.status === "rejected" && !isCancelledRead(overview.reason)) errors.push(() => displayAdminError(overview.reason,
         t("Order totals are unavailable. Try refreshing.", "Les totaux des commandes sont indisponibles. Essayez d’actualiser.")));
-      if (snapshot.status === "rejected" && !isCancelledRead(snapshot.reason)) failures.push(displayAdminError(snapshot.reason,
+      if (snapshot.status === "rejected" && !isCancelledRead(snapshot.reason)) errors.push(() => displayAdminError(snapshot.reason,
         t("The operations summary is unavailable. Try refreshing.", "Le récapitulatif opérationnel est indisponible. Essayez d’actualiser.")));
-      dashboardError.value = [...new Set(failures)].join(" ");
+      dashboardError.value = errors.length ? () => [...new Set(errors.map(display => display()))].join(" ") : "";
       return overview.status === "fulfilled" || snapshot.status === "fulfilled";
     },
     "Could not load dashboard data. Refresh to try again.",
@@ -1427,7 +1438,7 @@ async function loadSection(section: AdminReadSection) {
     }
   } catch (failure) {
     if (request === sectionRequest && !isCancelledRead(failure)) {
-      sectionError.value = displayAdminError(failure, w("Could not load this section. Refresh to try again."));
+      sectionError.value = () => displayAdminError(failure, w("Could not load this section. Refresh to try again."));
     }
   } finally {
     if (request === sectionRequest) sectionLoading.value = false;
@@ -1470,7 +1481,7 @@ async function apiRequest<T>(
       }
       if (response.status === 401) {
         clearSession();
-        authError.value = appendRequestId(w("Your session ended. Please sign in again."),
+        authError.value = () => appendRequestId(w("Your session ended. Please sign in again."),
           new AdminRequestError(401, "session_ended", responseRequestId(response)));
       } else if (response.status === 403) {
         const diagnostic = await inspectForbiddenSession(async () => {
@@ -1487,7 +1498,7 @@ async function apiRequest<T>(
         if (diagnostic === "unavailable") throw new AdminRequestError(undefined, undefined, responseRequestId(response));
         if (diagnostic === "ended" || diagnostic === "not_admin") {
           clearSession();
-          authError.value = appendRequestId(w(diagnostic === "ended"
+          authError.value = () => appendRequestId(w(diagnostic === "ended"
             ? "Your session ended. Please sign in again."
             : "This account is not allowed to use SEQUO Admin."),
           new AdminRequestError(403, "forbidden", responseRequestId(response)));
@@ -1572,7 +1583,7 @@ async function signOut() {
     })).catch(() => undefined);
     if (!response?.ok && version === sessionVersion && authNotice.value === signedOut && !accessToken.value) {
       authNotice.value = "";
-      authError.value = t(
+      authError.value = () => t(
         "You signed out of this tab. The server could not confirm that the session ended.",
         "Vous êtes déconnecté de cet onglet. Le serveur n’a pas pu confirmer la fin de la session.",
       );
@@ -1585,7 +1596,7 @@ function formatCount(value: number): string {
 }
 
 function formatAmount(value: number, englishLocale?: string): string {
-  return value.toLocaleString(adminLanguage.value === "fr" ? "fr-FR" : englishLocale);
+  return value.toLocaleString(t(englishLocale ?? "en-US", "fr-FR"));
 }
 
 function humanize(value?: string | null): string {
@@ -1595,40 +1606,10 @@ function humanize(value?: string | null): string {
     STAFF_MANAGER: "Staff manager",
     SUPER_ADMIN: "Owner",
     SUPPORT_AGENT: "Legacy support (read only)",
-    CUSTOMER: "Customer",
-    COURIER: "Courier",
-    MERCHANT_OWNER: "Merchant owner",
-    MERCHANT_STAFF: "Merchant staff",
-    RELAY_PARTNER: "Relay partner",
-    GOOGLE: "Google",
-    EMAIL: "Email",
-    ACTIVE: "Active",
-    INACTIVE: "Inactive",
-    PAUSED: "Paused",
-    PENDING_REVIEW: "Pending review",
-    EXPRESS: "Express",
-    CLASSIC: "Classic",
-    HOME_DELIVERY: "Home delivery",
-    RELAY_POINT: "Relay point",
-    FASTEST_AVAILABLE: "Fastest available",
-    LOWEST_COST: "Lowest cost",
-    STANDARD: "Standard",
-    VALIDATED: "Paid",
-    PENDING: "Pending",
-    ACCEPTED_FOR_FULFILLMENT: "Accepted for fulfillment",
-    DELIVERED: "Delivered",
-    YAS_TOGO: "Yas Togo",
-    MOOV_AFRICA: "Moov Africa",
   };
-  return w(
-    specialLabels[value] ??
-    value
-      .toLowerCase()
-      .split("_")
-      .filter(Boolean)
-      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-      .join(" ")
-  );
+  return Object.hasOwn(specialLabels, value)
+    ? w(specialLabels[value]!)
+    : formatAdminCode(value, adminLanguage.value);
 }
 
 function merchantWalletLabel(value?: string | null): string {
@@ -1828,7 +1809,7 @@ const workspaceWorking = computed(() => Boolean(
 const lastUpdatedAt = ref<Date | null>(null);
 const lastSyncLabel = computed(() => {
   if (!lastUpdatedAt.value) return t("Waiting for updates", "En attente de données");
-  const time = lastUpdatedAt.value.toLocaleTimeString(adminLanguage.value === "fr" ? "fr-FR" : undefined, {
+  const time = lastUpdatedAt.value.toLocaleTimeString(t("en-US", "fr-FR"), {
     hour: "2-digit", minute: "2-digit",
   });
   return t(`Last synced ${time}`, `Dernière actualisation à ${time}`);
@@ -1840,7 +1821,7 @@ let workspaceRetryAt = 0;
 let workspaceRetryAfterAt = 0;
 let workspaceReadFailed = false;
 let workspaceReadSucceeded = false;
-const workspaceConnectionError = ref("");
+const workspaceConnectionError = ref<WorkspaceMessage>("");
 const navigationGroups = computed(() =>
   [
     {
@@ -1959,7 +1940,8 @@ const activityChartLabel = computed(() =>
     .join(", "),
 );
 function dailyOrdersLabel(day: { label: string; count: number }): string {
-  return t(`${day.label}: ${day.count} orders`, `${day.label} : ${day.count} ${day.count === 1 ? "commande" : "commandes"}`);
+  return t(`${day.label}: ${day.count} ${day.count === 1 ? "order" : "orders"}`,
+    `${day.label} : ${day.count} ${day.count === 1 ? "commande" : "commandes"}`);
 }
 const exportRows = computed<Record<string, unknown>[]>(() =>
   activeSection.value === "users"
@@ -2234,7 +2216,7 @@ function recordWorkspaceFailure(failure: unknown) {
   } else if (retryAfter) {
     workspaceRetryAt = Math.max(workspaceRetryAt, Date.now() + retryAfter);
   }
-  workspaceConnectionError.value = displayAdminError(failure, t(
+  workspaceConnectionError.value = () => displayAdminError(failure, t(
     "SEQUO is temporarily unavailable. Automatic refresh will retry.",
     "SEQUO est temporairement indisponible. L’actualisation automatique reprendra.",
   ));
@@ -2437,7 +2419,7 @@ async function enterDevelopmentWorkspace() {
     await verifySession();
   } catch (failure) {
     if (version === sessionVersion)
-      authError.value = appendRequestId(w("Could not open the local workspace. Start it and try again."), failure);
+      authError.value = () => appendRequestId(w("Could not open the local workspace. Start it and try again."), failure);
   } finally {
     developmentLoading.value = false;
   }
@@ -2634,11 +2616,11 @@ function onWorkspaceLocation() {
         <p v-if="authNotice" class="notice-text" role="status">
           {{ w(authNotice) }}
         </p>
-        <p v-if="authError" class="error-text" role="alert">{{ w(authError) }}</p>
+        <p v-if="authError" class="error-text" role="alert">{{ messageText(authError) }}</p>
         <p v-if="!browserOnline && !authError" class="notice-text" role="status">
           {{ t("You’re offline. Reconnect to continue signing in.", "Vous êtes hors ligne. Reconnectez-vous pour poursuivre la connexion.") }}
         </p>
-        <p v-else-if="phonePollError && !authError" class="notice-text" role="status">{{ phonePollError }}</p>
+        <p v-else-if="phonePollError && !authError" class="notice-text" role="status">{{ messageText(phonePollError) }}</p>
         <button
           v-if="accessToken && !currentUser && !authLoading && authError"
           type="button"
@@ -2931,7 +2913,7 @@ function onWorkspaceLocation() {
         <p v-if="!browserOnline" class="notice-text" role="status">
           {{ t("You’re offline. Automatic refresh will resume when you reconnect.", "Vous êtes hors ligne. L’actualisation automatique reprendra à la reconnexion.") }}
         </p>
-        <p v-else-if="workspaceConnectionError" class="notice-text" role="status">{{ workspaceConnectionError }}</p>
+        <p v-else-if="workspaceConnectionError" class="notice-text" role="status">{{ messageText(workspaceConnectionError) }}</p>
         <AdminErrorBoundary :reset-key="activeSection" @retry="refreshWorkspace">
         <template v-if="active.id === 'dashboard'"
           ><div class="overview-toolbar">
@@ -2941,7 +2923,7 @@ function onWorkspaceLocation() {
             <span class="subtle">{{ lastSyncLabel }}</span>
           </div>
           <p v-if="dashboardError" class="error-text" role="alert">
-            {{ w(dashboardError) }}
+            {{ messageText(dashboardError) }}
             <span v-if="dashboardOverview || dashboardSnapshot">{{ t("Showing the last loaded data where available.", "Affichage des dernières données chargées lorsqu’elles sont disponibles.") }}</span>
           </p>
           <section class="metrics-grid" :aria-label="w('Admin dashboard cards')">
@@ -2989,7 +2971,7 @@ function onWorkspaceLocation() {
               </div>
               <div v-else-if="ordersError && !adminOrders.length" class="empty-state chart-empty" role="alert">
                 <AdminIcon name="warning" :size="24" />
-                <p>{{ w(ordersError) }}</p>
+                <p>{{ messageText(ordersError) }}</p>
                 <button class="text-button" type="button" @click="loadOrders">
                   {{ w("Try again") }}
                 </button>
@@ -3073,7 +3055,7 @@ function onWorkspaceLocation() {
             >
               <span class="loader" />{{ w("Loading orders…") }}
             </div>
-            <p v-else-if="ordersError && !recentOrders.length" class="error-text" role="alert">{{ w(ordersError) }}</p>
+            <p v-else-if="ordersError && !recentOrders.length" class="error-text" role="alert">{{ messageText(ordersError) }}</p>
             <div v-else-if="!recentOrders.length" class="empty-state">
               <span class="empty-icon"
                 ><AdminIcon name="receipt_long" :size="27"
@@ -3083,7 +3065,7 @@ function onWorkspaceLocation() {
             </div>
             <div v-else class="resource-table-wrap">
               <p v-if="ordersError" class="error-text" role="alert">
-                {{ w(ordersError) }} {{ t("Showing the last loaded orders.", "Affichage des dernières commandes chargées.") }}
+                {{ messageText(ordersError) }} {{ t("Showing the last loaded orders.", "Affichage des dernières commandes chargées.") }}
               </p>
               <table class="resource-table">
                 <thead>
@@ -3184,7 +3166,7 @@ function onWorkspaceLocation() {
               </button>
             </div>
             <p v-if="usersError" class="error-text" role="alert">
-              {{ w(usersError) }}
+              {{ messageText(usersError) }}
               <span v-if="adminUsers.length">{{ t("Showing the last loaded records.", "Affichage des derniers dossiers chargés.") }}</span>
             </p>
             <p v-else-if="usersLoading && !adminUsers.length" role="status">{{ w("Loading users…") }}</p>
@@ -3266,7 +3248,7 @@ function onWorkspaceLocation() {
               </button>
             </div>
             <p v-if="merchantsError" class="error-text" role="alert">
-              {{ w(merchantsError) }}
+              {{ messageText(merchantsError) }}
               <span v-if="adminMerchants.length">{{ t("Showing the last loaded records.", "Affichage des derniers dossiers chargés.") }}</span>
             </p>
             <p v-else-if="merchantsLoading && !adminMerchants.length" role="status">{{ w("Loading merchants…") }}</p>
@@ -3292,7 +3274,7 @@ function onWorkspaceLocation() {
               <div class="table" role="table" :aria-label="w('Merchant list')">
                 <div class="table-row merchant-row table-head" role="row">
                   <span role="columnheader">{{ w("Merchant") }}</span>
-                  <span role="columnheader">Commission</span>
+                  <span role="columnheader">{{ t("Commission", "Commission") }}</span>
                   <span role="columnheader">{{ w("Status") }}</span>
                 </div>
                 <button
@@ -3308,9 +3290,9 @@ function onWorkspaceLocation() {
                     <strong>{{ merchant.name }}</strong>
                     <small>{{ referenceText(merchant) }}</small>
                   </span>
-                  <span
-                    >{{ (merchant.commissionRateBps / 100).toFixed(2) }}%</span
-                  >
+                  <span>{{ (merchant.commissionRateBps / 10_000).toLocaleString(t("en-US", "fr-FR"), {
+                    style: "percent", minimumFractionDigits: 2, maximumFractionDigits: 2,
+                  }) }}</span>
                   <span>{{ humanize(merchant.status) }}</span>
                 </button>
               </div>
@@ -3422,7 +3404,7 @@ function onWorkspaceLocation() {
               </button>
             </div>
             <p v-if="ordersError" class="error-text" role="alert">
-              {{ w(ordersError) }}
+              {{ messageText(ordersError) }}
               <span v-if="displayedOrders.length">{{ t("Showing the last loaded records.", "Affichage des derniers dossiers chargés.") }}</span>
             </p>
             <p v-else-if="ordersLoading && !displayedOrders.length" role="status">{{ w("Loading orders…") }}</p>
@@ -3443,7 +3425,7 @@ function onWorkspaceLocation() {
                 <div class="table-row order-row table-head" role="row">
                   <span role="columnheader">{{ w("Order") }}</span>
                   <span role="columnheader">{{ w("Payment") }}</span>
-                  <span role="columnheader">Total</span>
+                  <span role="columnheader">{{ t("Total", "Total") }}</span>
                   <span role="columnheader">{{ w("Status") }}</span>
                 </div>
                 <button
@@ -3485,7 +3467,7 @@ function onWorkspaceLocation() {
                 </button>
                 <dl>
                   <div>
-                    <dt>Service</dt>
+                    <dt>{{ t("Service", "Service") }}</dt>
                     <dd>
                       {{ formatAdminCode(selectedOrder.serviceLevel, adminLanguage) }} ·
                       {{ formatAdminCode(selectedOrder.fulfillmentPriority, adminLanguage) }}
@@ -3532,7 +3514,7 @@ function onWorkspaceLocation() {
             <template #parcels>
               <article class="panel relay-parcel-panel">
                 <p v-if="sectionLoading" role="status">{{ w("Loading") }}…</p>
-                <p v-else-if="sectionError" class="error-text" role="alert">{{ w(sectionError) }}</p>
+                <p v-else-if="sectionError" class="error-text" role="alert">{{ messageText(sectionError) }}</p>
                 <AdminSummaryTables v-else :groups="sectionGroups" />
               </article>
             </template>
@@ -3587,7 +3569,7 @@ function onWorkspaceLocation() {
               </button>
             </div>
             <p v-if="sectionLoading && !sectionGroups.length" role="status">{{ w("Loading") }}…</p>
-            <p v-else-if="sectionError" class="error-text" role="alert">{{ w(sectionError) }}</p>
+            <p v-else-if="sectionError" class="error-text" role="alert">{{ messageText(sectionError) }}</p>
             <template v-else>
               <AdminSummaryTables :groups="sectionGroups.filter(group => !group.policyKey)" />
               <BusinessPolicyRows
@@ -3625,7 +3607,7 @@ function onWorkspaceLocation() {
               {{ w("Loading") }} {{ w(active.label).toLowerCase() }}…
             </p>
             <p v-if="sectionError" class="error-text" role="alert">
-              {{ w(sectionError) }}
+              {{ messageText(sectionError) }}
               <span v-if="sectionGroups.length">{{ t("Showing the last loaded records.", "Affichage des derniers dossiers chargés.") }}</span>
             </p>
             <AdminSummaryTables v-if="sectionGroups.length || (!sectionLoading && !sectionError)" :groups="sectionGroups" />
@@ -3802,7 +3784,7 @@ function onWorkspaceLocation() {
               </div>
               <p>{{ t('Showing up to 50 records. Open merchant settlement history for more.', 'Jusqu’à 50 dossiers affichés. Consultez l’historique des règlements pour en voir davantage.') }}</p>
               <p v-if="sectionLoading" role="status">{{ t('Loading payouts…', 'Chargement des versements…') }}</p>
-              <p v-else-if="sectionError" class="error-text" role="alert">{{ w(sectionError) }}</p>
+              <p v-else-if="sectionError" class="error-text" role="alert">{{ messageText(sectionError) }}</p>
               <AdminSummaryTables v-else :groups="paymentReportGroups(sectionGroups, 'merchant-payouts', workspaceLayer.candidatesOnly)" />
             </article>
             <CommissionOverridePanel
@@ -3814,7 +3796,7 @@ function onWorkspaceLocation() {
             />
             <article v-else-if="workspaceLayer.kind === 'reports'" class="panel">
               <p v-if="sectionLoading" role="status">{{ t('Loading reports…', 'Chargement des rapports…') }}</p>
-              <p v-else-if="sectionError" class="error-text" role="alert">{{ w(sectionError) }}</p>
+              <p v-else-if="sectionError" class="error-text" role="alert">{{ messageText(sectionError) }}</p>
               <AdminSummaryTables v-else :groups="active.id === 'payments' ? paymentReportGroups(sectionGroups, 'payment-events') : sectionGroups" />
             </article>
             </AdminErrorBoundary>
@@ -3843,9 +3825,10 @@ function onWorkspaceLocation() {
           /><button
             type="button"
             class="key-button"
+            :aria-label="t('Close search', 'Fermer la recherche')"
             @click="commandOpen = false"
           >
-            Esc
+            {{ t("Esc", "Échap") }}
           </button>
         </div>
         <p id="command-title" class="nav-group-label">{{ w("Navigate to") }}</p>

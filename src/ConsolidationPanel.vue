@@ -26,7 +26,7 @@ type FinalHandoff = {
   holder: 'SEQUO' | 'RIDER' | 'CUSTOMER'; pickupAt?: string | null
 }
 type PendingAction = {
-  description: string; submit: () => Promise<void>; applied: () => boolean; acknowledged: boolean
+  description: () => string; submit: () => Promise<void>; applied: () => boolean; acknowledged: boolean
   canRevise?: () => boolean
 }
 const props = defineProps<{ request: Request; initialManifestId?: string }>()
@@ -47,8 +47,8 @@ const busy = ref(false)
 const stale = ref(true)
 const pending = ref<PendingAction | null>(null)
 const mayRevise = ref(false)
-const error = ref('')
-const message = ref('')
+const error = ref<(() => string) | null>(null)
+const message = ref<(() => string) | null>(null)
 let disposed = false
 onUnmounted(() => { disposed = true })
 const timestamp = (value: string | null | undefined) => value ? formatAdminDateTime(value) : '—'
@@ -159,14 +159,22 @@ async function viewManifest(manifest: Manifest) {
 }
 async function run(operation: () => Promise<void>) {
   if (busy.value) return
-  busy.value = true; error.value = ''; message.value = ''; mayRevise.value = false
-  try { await operation(); if (!disposed) message.value = pending.value ? t('Updated. The action is still awaiting confirmation.', 'Dossier actualisé. L’action reste à confirmer.') : t('Grouping updated.', 'Regroupement actualisé.') }
+  busy.value = true; error.value = null; message.value = null; mayRevise.value = false
+  try {
+    await operation()
+    if (!disposed) message.value = pending.value
+      ? () => t('Updated. The action is still awaiting confirmation.', 'Dossier actualisé. L’action reste à confirmer.')
+      : () => t('Grouping updated.', 'Regroupement actualisé.')
+  }
   catch (caught) {
     if (!disposed) {
       stale.value = true
-      const readbackError = pending.value?.acknowledged ? t('Action received. Its result could not be verified. ', 'Action reçue. Son résultat n’a pas pu être vérifié. ') : ''
-      const detail = displayAdminError(caught, t('Action was not confirmed.', 'L’action reste à confirmer.'))
-      error.value = `${readbackError}${detail} ${t('Refresh or retry the same action before making another change.', 'Actualisez le dossier ou réessayez la même action avant toute autre modification.')}`
+      const acknowledged = pending.value?.acknowledged
+      error.value = () => {
+        const warning = acknowledged ? t('Action received. Its result could not be verified. ', 'Action reçue. Son résultat n’a pas pu être vérifié. ') : ''
+        const detail = displayAdminError(caught, t('Action was not confirmed.', 'L’action reste à confirmer.'))
+        return `${warning}${detail} ${t('Refresh or retry the same action before making another change.', 'Actualisez le dossier ou réessayez la même action avant toute autre modification.')}`
+      }
     }
   } finally { if (!disposed) busy.value = false }
 }
@@ -193,8 +201,8 @@ async function execute(action: PendingAction) {
     await refresh()
   })
 }
-async function start(description: string, submit: () => Promise<void>, applied: () => boolean, canRevise?: () => boolean) {
-  if (busy.value || stale.value || pending.value || !window.confirm(description)) return
+async function start(description: () => string, submit: () => Promise<void>, applied: () => boolean, canRevise?: () => boolean) {
+  if (busy.value || stale.value || pending.value || !window.confirm(description())) return
   const action = { description, submit, applied, acknowledged: false, canRevise }
   pending.value = action
   await execute(action)
@@ -203,16 +211,16 @@ function retry() { if (pending.value) void execute(pending.value) }
 function revise() {
   if (!mayRevise.value || stale.value || busy.value) return
   pending.value = null; mayRevise.value = false
-  message.value = t('Review the refreshed records before submitting a revised action.', 'Examinez les données actualisées avant de soumettre une action modifiée.')
+  message.value = () => t('Review the refreshed records before submitting a revised action.', 'Examinez les données actualisées avant de soumettre une action modifiée.')
 }
 async function post(path: string, body: unknown) { await props.request(path, true, 'POST', body) }
 async function review(cooperative: Cooperative, status: 'APPROVED' | 'REJECTED') {
   const reason = reviewReason.value.trim()
-  if (!reason) { error.value = t('Enter a reason for the cooperative decision.', 'Indiquez le motif de la décision concernant la coopérative.'); return }
+  if (!reason) { error.value = () => t('Enter a reason for the cooperative decision.', 'Indiquez le motif de la décision concernant la coopérative.'); return }
   const id = cooperative.id
   const body = Object.freeze({ status, reason })
-  const action = status === 'APPROVED' ? t('Approve cooperative', 'Approuver la coopérative') : t('Reject cooperative', 'Refuser la coopérative')
-  await start(`${action} ${cooperative.name} (${referenceText(cooperative)})${t('?', ' ?')}\n${t('Reason:', 'Motif :')} ${reason}`, async () => {
+  const action = () => status === 'APPROVED' ? t('Approve cooperative', 'Approuver la coopérative') : t('Reject cooperative', 'Refuser la coopérative')
+  await start(() => `${action()} ${cooperative.name} (${referenceText(cooperative)})${t('?', ' ?')}\n${t('Reason:', 'Motif :')} ${reason}`, async () => {
     await post(`/api/admin/cooperatives/${encoded(id)}/review`, body)
   }, () => cooperatives.value.some(item => item.id === id && item.status === status && item.reviewReason === reason))
 }
@@ -233,8 +241,8 @@ async function createGrouping() {
   const cooperative = cooperativeId.value
   if (!order) return
   const body = Object.freeze({ manifestId: crypto.randomUUID(), orderId: order, ...(cooperative ? { cooperativeId: cooperative } : {}) })
-  const cooperativeName = cooperatives.value.find(item => item.id === cooperative)?.name || approvedGroupingLabel()
-  await start(t(`Validate grouping for the verified order?\nCooperative: ${cooperativeName}.`, `Valider le regroupement pour la commande vérifiée ?\nCoopérative : ${cooperativeName}.`), async () => {
+  const cooperativeName = cooperatives.value.find(item => item.id === cooperative)?.name
+  await start(() => t(`Validate grouping for the verified order?\nCooperative: ${cooperativeName || approvedGroupingLabel()}.`, `Valider le regroupement pour la commande vérifiée ?\nCoopérative : ${cooperativeName || approvedGroupingLabel()}.`), async () => {
     const accepted = await props.request<Manifest>('/api/consolidations', true, 'POST', body)
     const saved = await props.request<Manifest>(`/api/consolidations/${encoded(accepted.manifestId)}`)
     if (!disposed) selectManifest(saved)
@@ -250,9 +258,10 @@ async function receive(subOrderId: string) {
   if (!manifest || !metadata || !readyReceipts.value.has(subOrderId)) return
   const id = manifest.manifestId
   const body = Object.freeze({ metadata })
-  const packageReference = referenceText(manifest.sellerPackages.find(part => part.subOrderId === subOrderId), 'subOrderId')
-  const orderReference = referenceText(manifest, 'orderId')
-  await start(t(`Confirm actual SEQUO receipt of ${packageReference} for order ${orderReference}?\nReceipt reference: ${metadata}`, `Confirmer la réception physique de ${packageReference} par SEQUO pour la commande ${orderReference} ?\nRéférence de réception : ${metadata}`), async () => {
+  const part = manifest.sellerPackages.find(part => part.subOrderId === subOrderId)
+  const packageReference = () => referenceText(part, 'subOrderId')
+  const orderReference = () => referenceText(manifest, 'orderId')
+  await start(() => t(`Confirm actual SEQUO receipt of ${packageReference()} for order ${orderReference()}?\nReceipt reference: ${metadata}`, `Confirmer la réception physique de ${packageReference()} par SEQUO pour la commande ${orderReference()} ?\nRéférence de réception : ${metadata}`), async () => {
     await post(`/api/consolidations/${encoded(id)}/seller-packages/${encoded(subOrderId)}/collected`, body)
   }, () => group(id)?.sellerPackages.some(item => item.subOrderId === subOrderId && item.collected) === true)
 }
@@ -262,10 +271,10 @@ async function seal() {
   if (!manifest || !packageId) return
   const id = manifest.manifestId
   const body = Object.freeze({ event: 'SequoCreatesFinalPackage', finalPackageId: packageId })
-  const orderReference = referenceText(manifest, 'orderId')
-  await start(t(`Seal the final package for order ${orderReference}?\nVerify all merchant packages are physically in SEQUO custody.`, `Sceller le colis final de la commande ${orderReference} ?\nVérifiez que SEQUO détient physiquement tous les colis des commerçants.`), async () => {
+  const orderReference = () => referenceText(manifest, 'orderId')
+  await start(() => t(`Seal the final package for order ${orderReference()}?\nVerify all merchant packages are physically in SEQUO custody.`, `Sceller le colis final de la commande ${orderReference()} ?\nVérifiez que SEQUO détient physiquement tous les colis des commerçants.`), async () => {
     const result = await props.request<{ accepted: boolean }>(`/api/consolidations/${encoded(id)}/transitions`, true, 'POST', body)
-    if (!result.accepted) throw new AdminDisplayError(t('The package could not be sealed. Refresh and verify that all merchant packages were received.', 'Impossible de sceller le colis. Actualisez et vérifiez la réception de tous les colis commerçants.'))
+    if (!result.accepted) throw new AdminDisplayError('The package could not be sealed. Refresh and verify that all merchant packages were received.', 'Impossible de sceller le colis. Actualisez et vérifiez la réception de tous les colis commerçants.')
   }, () => group(id)?.finalPackageId === packageId && ['Consolidated', 'Dispatched'].includes(group(id)?.status ?? ''))
 }
 async function dispatch() {
@@ -273,10 +282,11 @@ async function dispatch() {
   if (!manifest) return
   const id = manifest.manifestId
   const body = Object.freeze({})
-  const action = manifest.status === 'Dispatched' ? t('Verify recorded final package', 'Vérifier l’expédition enregistrée du colis final') : t('Dispatch final package', 'Expédier le colis final')
-  const parcel = referenceText(manifest, 'finalPackageId')
-  const order = referenceText(manifest, 'orderId')
-  await start(`${action} ${parcel} ${t(`for order ${order}?\nThe final package can be dispatched once.`, `pour la commande ${order} ?\nLe colis final peut être expédié une seule fois.`)}`, async () => {
+  const verify = manifest.status === 'Dispatched'
+  const action = () => verify ? t('Verify recorded final package', 'Vérifier l’expédition enregistrée du colis final') : t('Dispatch final package', 'Expédier le colis final')
+  const parcel = () => referenceText(manifest, 'finalPackageId')
+  const order = () => referenceText(manifest, 'orderId')
+  await start(() => `${action()} ${parcel()} ${t(`for order ${order()}?\nThe final package can be dispatched once.`, `pour la commande ${order()} ?\nLe colis final peut être expédié une seule fois.`)}`, async () => {
     await post(`/api/consolidations/${encoded(id)}/dispatch-final-package`, body)
   }, () => group(id)?.status === 'Dispatched')
 }
@@ -287,9 +297,9 @@ async function handOffFinalPackage() {
   if (!manifest || !handoff?.courierId || handoff.assignmentAttempt == null || !canHandOffFinalPackage.value || !proofMetadata) return
   const body = Object.freeze({ courierId: handoff.courierId, assignmentAttempt: handoff.assignmentAttempt, proofMetadata })
   const path = finalHandoffPath(manifest.manifestId)
-  const parcel = handoff.packageReference || referenceText(manifest, 'finalPackageId')
-  const courier = referenceText(handoff, 'courierId', t('listed in Dispatch', 'indiqué dans les livraisons'))
-  await start(t(`Confirm that you checked rider ${courier} and physically handed them final package ${parcel}?`, `Confirmer que vous avez vérifié le livreur ${courier} et lui avez remis physiquement le colis final ${parcel} ?`), async () => {
+  const parcel = () => handoff.packageReference || referenceText(manifest, 'finalPackageId')
+  const courier = () => referenceText(handoff, 'courierId', t('listed in Dispatch', 'indiqué dans les livraisons'))
+  await start(() => t(`Confirm that you checked rider ${courier()} and physically handed them final package ${parcel()}?`, `Confirmer que vous avez vérifié le livreur ${courier()} et lui avez remis physiquement le colis final ${parcel()} ?`), async () => {
     await post(path, body)
   }, () => finalHandoff.value?.missionId === handoff.missionId && Boolean(finalHandoff.value.pickupAt),
   () => !finalHandoffLoadFailed.value)
@@ -310,11 +320,11 @@ defineExpose({ busy })
     <div class="panel-heading"><h3>{{ t('Grouping and cooperative approval', 'Regroupement et approbation des coopératives') }}</h3><button class="secondary" type="button" :disabled="busy" @click="run(refresh)">{{ t('Refresh grouping', 'Actualiser le regroupement') }}</button></div>
     <p>{{ t('Validate the actual merchants and packed packages before grouping. Receipt confirmation records physical custody; it does not replace courier pickup.', 'Vérifiez les commerçants concernés et les colis préparés avant le regroupement. La confirmation enregistre la réception physique, après le retrait par le livreur.') }}</p>
     <p v-if="busy" role="status">{{ t('Loading operation…', 'Chargement de l’opération…') }}</p>
-    <p v-if="error" class="error-text" role="alert">{{ error }}</p>
-    <p v-if="message" role="status">{{ message }}</p>
+    <p v-if="error" class="error-text" role="alert">{{ error() }}</p>
+    <p v-if="message" role="status">{{ message() }}</p>
     <p v-if="stale" role="status">{{ t('Refresh the grouping before taking another action.', 'Actualisez le regroupement avant toute autre action.') }}</p>
     <aside v-if="pending" class="consolidation-card">
-      <strong>{{ t('Unconfirmed action:', 'Action à confirmer :') }} {{ pending.description }}</strong>
+      <strong>{{ t('Unconfirmed action:', 'Action à confirmer :') }} {{ pending.description() }}</strong>
       <p>{{ t('Retry uses the same details. Refresh first to make changes.', 'La relance reprend les mêmes informations. Actualisez d’abord le dossier pour les modifier.') }}</p>
       <button type="button" :disabled="busy" @click="retry">{{ t('Retry saved grouping action', 'Réessayer l’action de regroupement enregistrée') }}</button>
       <button v-if="mayRevise" class="secondary" type="button" :disabled="busy || stale" @click="revise">{{ t('Edit after refreshing', 'Modifier après actualisation') }}</button>

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { AdminDisplayError, appendRequestId, displayAdminError, readAdminJson } from '../src/adminErrors.ts'
 
+import { setAdminLanguage } from '../src/adminLocale.ts'
+
 const requestId = 'ccef63d2-8d35-4ae3-aa0f-24b5694e6a14'
 const fallback = 'Could not load orders. Try again.'
 const internalMessage = 'SQL error under /private/app/internal.kt'
@@ -77,4 +79,16 @@ test('request deadlines and network errors produce safe feedback', async () => {
   const finished = new AbortController()
   assert.equal(await withAdminDeadline(async () => 'confirmed', finished), 'confirmed')
   assert.equal(finished.signal.aborted, false)
+})
+
+test('a pending validation error changes language when redisplayed', () => {
+  const failure = new AdminDisplayError('Choose an order first.', 'Choisissez d’abord une commande.')
+  assert.equal(displayAdminError(failure, fallback), 'Choose an order first.')
+  try {
+    setAdminLanguage('fr')
+    assert.equal(displayAdminError(failure, fallback), 'Choisissez d’abord une commande.')
+    assert.equal(failure.message, 'Choose an order first.')
+  } finally {
+    setAdminLanguage('en')
+  }
 })

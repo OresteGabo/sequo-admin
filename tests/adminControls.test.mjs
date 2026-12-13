@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { formatAdminCode } from '../src/adminControlCopy.ts'
+import { formatAdminCode, formatAdminNotification, translateAdminControlCopy } from '../src/adminControlCopy.ts'
 import test from 'node:test'
 import { adminReasonSuggestions } from '../src/adminActionReasons.ts'
 import {
@@ -428,4 +428,50 @@ test('every configured operator choice has a plain label while keeping its origi
   assert.equal(formatAdminCode('VALIDATED', 'en'), 'Payment verified')
   assert.equal(formatAdminCode('PointDeRelai', 'fr'), 'Point relais')
   assert.equal(formatAdminCode('UNKNOWN_TECHNICAL_STATE', 'en'), 'Not listed')
+})
+
+test('every configured operator caption has French copy', () => {
+  const languageNeutral = new Set(['', 'Description', 'Page', '+228…', 'Options', 'Note', 'Action', 'Code'])
+  for (const control of adminControlCatalog) {
+    const descriptors = [
+      control,
+      ...(control.read?.fields ?? []),
+      ...(control.read?.columns ?? []),
+      ...control.actions.flatMap(action => [action, ...action.fields]),
+    ]
+    for (const descriptor of descriptors) {
+      for (const key of ['label', 'description', 'reason', 'placeholder', 'confirmation']) {
+        const caption = descriptor[key]
+        if (typeof caption === 'string' && !languageNeutral.has(caption)) {
+          assert.notEqual(translateAdminControlCopy(caption, 'fr'), caption, `${control.id} ${key}: ${caption}`)
+        }
+      }
+    }
+  }
+})
+
+test('inbox translates recognized platform notices and preserves written messages', () => {
+  const payment = {
+    eventType: 'PAYMENT_CONFIRMED',
+    title: 'Payment confirmed',
+    body: 'Payment was confirmed and fulfillment can continue.',
+  }
+  assert.equal(formatAdminNotification(payment, 'title', 'fr'), 'Paiement confirmé')
+  assert.equal(formatAdminNotification(payment, 'body', 'fr'), 'Le paiement est confirmé. La commande peut être traitée.')
+  const written = { ...payment, body: 'Please verify this order with the merchant.' }
+  assert.equal(formatAdminNotification(written, 'title', 'fr'), written.title)
+  assert.equal(formatAdminNotification(written, 'body', 'fr'), written.body)
+  const cancellation = {
+    eventType: 'MERCHANT_CANCELLED_ORDER',
+    title: 'Commande annulée par le vendeur',
+    body: 'Le paiement reste confirmé. Aucun remboursement n’a été effectué.',
+  }
+  assert.equal(formatAdminNotification(cancellation, 'title', 'en'), 'Merchant cancelled the order')
+  const request = {
+    eventType: 'RETURN_REQUESTED',
+    title: 'Return requested',
+    body: 'Return return-123 was requested for order order-456.',
+  }
+  assert.equal(formatAdminNotification(request, 'body', 'fr'), 'Le retour return-123 a été demandé pour la commande order-456.')
+  assert.equal(formatAdminNotification(request, 'body', 'en'), request.body)
 })

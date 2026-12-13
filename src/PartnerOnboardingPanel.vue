@@ -2,9 +2,9 @@
 import { AdminDisplayError, displayAdminError } from './adminErrors'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import type { AdminControlRequest } from './adminControls'
-import { adminLanguage, formatAdminDateTime, t } from './adminLocale'
+import { formatAdminDateTime, t } from './adminLocale'
 import {
-  blankPartnerDraft, draftFromDetails, partnerDetails, partnerRejectionEmailMessage,
+  blankPartnerDraft, draftFromDetails, partnerDetails, partnerRejectionEmailMessage as rejectionEmailMessage,
   preparePartnerIntent, restorePartnerIntent, sendPartnerIntent, verifyPartnerOperation,
   type PartnerApplication, type PartnerIntent, type PartnerKind, type PartnerOperation, type PartnerPreview,
 } from './partnerOnboarding'
@@ -13,26 +13,16 @@ const props = defineProps<{ kind: PartnerKind; request: AdminControlRequest; act
 const emit = defineEmits<{ changed: []; manage: [operation: PartnerOperation] }>()
 const label = computed(() => ({ VENDOR: 'vendor', RIDER: 'rider', HUB: 'hub' }[props.kind]))
 const frenchLabel = computed(() => ({ VENDOR: 'commerçant', RIDER: 'livreur', HUB: 'point relais' }[props.kind]))
-const modes = [{ id: 'DIRECT', label: 'New' }, { id: 'APPLICATIONS', label: 'Applications' }] as const
+const modes = ['DIRECT', 'APPLICATIONS'] as const
 const states = computed(() => ({ PENDING: t('Pending', 'En attente'), APPROVED: t('Approved', 'Approuvée'), REJECTED: t('Declined', 'Refusée') }))
-const vehicleLabels: Readonly<Record<string, string>> = { Moto: 'Moto', Bicycle: 'Vélo', Car: 'Voiture', Van: 'Camionnette' }
+const vehicleLabels: Readonly<Record<string, readonly [string, string]>> = {
+  Moto: ['Motorcycle', 'Moto'], Bicycle: ['Bicycle', 'Vélo'], Car: ['Car', 'Voiture'], Van: ['Van', 'Camionnette'],
+}
 const actionLabels: Readonly<Record<string, readonly [string, string]>> = {
   SUBMIT: ['Submitted', 'Candidature déposée'],
   APPROVE: ['Approved', 'Candidature approuvée'],
   REJECT: ['Declined', 'Candidature refusée'],
   REGISTER: ['Registered', 'Inscription enregistrée'],
-}
-const validationMessages: Readonly<Record<string, string>> = {
-  'Enter the person’s name, city and neighborhood.': 'Indiquez le nom de la personne, sa ville et son quartier.',
-  'Provide an email or international phone number.': 'Indiquez une adresse e-mail ou un numéro de téléphone international.',
-  'Check the email address.': 'Vérifiez l’adresse e-mail.',
-  'Use an international phone number, for example +228…': 'Utilisez un numéro de téléphone international, par exemple +228…',
-  'Enter the shop or hub name.': 'Indiquez le nom de la boutique ou du point relais.',
-  'Choose the rider vehicle.': 'Sélectionnez le véhicule du livreur.',
-  'Enter both valid coordinates or leave both empty.': 'Saisissez deux coordonnées valides ou laissez les deux champs vides.',
-  'Confirm the hub coordinates before approval.': 'Confirmez les coordonnées du point relais avant l’approbation.',
-  'Confirm the review reason and workforce.': 'Confirmez le motif de la décision et le statut du livreur.',
-  'Refresh this application before reviewing it.': 'Actualisez cette candidature avant de l’examiner.',
 }
 const declineReasonLimit = 240
 const dialog = ref<HTMLDialogElement | null>(null)
@@ -40,6 +30,11 @@ const focusTarget = ref<HTMLElement | null>(null)
 const mode = ref<'DIRECT' | 'APPLICATIONS'>('DIRECT')
 const step = ref<'QUEUE' | 'DETAIL' | 'APPROVE' | 'DECLINE'>('QUEUE')
 const state = ref<PartnerApplication['state']>('PENDING')
+const emptyQueueText = computed(() => {
+  if (state.value === 'APPROVED') return t('No approved applications.', 'Aucune candidature approuvée.')
+  if (state.value === 'REJECTED') return t('No declined applications.', 'Aucune candidature refusée.')
+  return t('No pending applications.', 'Aucune candidature en attente.')
+})
 const rows = ref<PartnerApplication[]>([])
 const queuePendingCount = ref<number>()
 const count = computed(() => props.pendingCount ?? queuePendingCount.value)
@@ -57,8 +52,8 @@ const pending = ref<PartnerIntent | null>(null)
 const result = ref<PartnerOperation | null>(null)
 const loading = ref(false)
 const busy = ref(false)
-const error = ref('')
-const notice = ref('')
+const error = ref<(() => string) | null>(null)
+const notice = ref<(() => string) | null>(null)
 const absent = ref(false)
 const storageKey = computed(() => `sequo_partner_pending:${props.actorId}:${props.kind}`)
 const locked = computed(() => busy.value || pending.value !== null || reviewed.value !== null)
@@ -68,33 +63,13 @@ let generation = 0
 let queueRequest = 0
 
 function message(error: unknown) {
-  const safe = displayAdminError(error, t('The partner action could not be confirmed.', 'L’action concernant le partenaire n’a pas pu être confirmée.'))
-  if (safe === 'The saved partner review is invalid. Inspect server history before clearing it.') {
-    return t('The saved decision could not be reopened. Check the application history before discarding it.', 'Impossible de rouvrir la décision. Vérifiez l’historique de la candidature avant de l’abandonner.')
-  }
-  if (safe === 'The server did not confirm the reviewed partner operation. Retry the saved intent.') {
-    return t('The decision is awaiting confirmation. Retry the same action.', 'La décision reste à confirmer. Relancez la même action.')
-  }
-  return t(safe, Object.hasOwn(validationMessages, safe) ? validationMessages[safe]! : safe)
+  return displayAdminError(error, t('The partner action could not be confirmed.', 'L’action concernant le partenaire n’a pas pu être confirmée.'))
 }
 function vehicleLabel(vehicle: string | null | undefined) {
-  return vehicle && Object.hasOwn(vehicleLabels, vehicle) ? t(vehicle, vehicleLabels[vehicle]!) : vehicle
+  return vehicle && Object.hasOwn(vehicleLabels, vehicle) ? t(...vehicleLabels[vehicle]!) : t('Vehicle unavailable', 'Véhicule indisponible')
 }
 function actionLabel(action: string) {
   return Object.hasOwn(actionLabels, action) ? t(...actionLabels[action]!) : t('Action unavailable', 'Action indisponible')
-}
-function rejectionEmailMessage(operation: PartnerOperation): string | null {
-  if (adminLanguage.value === 'en') return partnerRejectionEmailMessage(operation)
-  if (operation.action !== 'REJECT') return null
-  const recipient = operation.details?.email?.trim()
-  switch (operation.rejectionEmailStatus) {
-    case 'QUEUED': return recipient ? `E-mail mis en file d’attente pour ${recipient}.` : 'E-mail de refus mis en file d’attente.'
-    case 'SENT': return recipient ? `Le prestataire de messagerie a accepté le message destiné à ${recipient}.` : 'Le prestataire de messagerie a accepté le message.'
-    case 'FAILED': return 'L’e-mail de refus n’a pas pu être envoyé.'
-    case 'NO_EMAIL': return 'Aucune adresse e-mail n’a été fournie dans la candidature.'
-    case 'NOT_QUEUED': return 'Aucun e-mail de refus n’a été mis en file d’attente.'
-    default: return null
-  }
 }
 function clearDraft() {
   Object.assign(draft, blankPartnerDraft())
@@ -111,7 +86,7 @@ async function loadQueue() {
   const requestId = ++queueRequest
   const filter = state.value
   loading.value = true
-  error.value = ''
+  error.value = null
   try {
     const data = await props.request<PartnerApplication[]>(`/api/admin/web/partner-applications?kind=${props.kind}&state=${filter}`)
     if (current !== generation || requestId !== queueRequest) return
@@ -120,7 +95,7 @@ async function loadQueue() {
   } catch (failure) {
     if (current === generation && requestId === queueRequest) {
       rows.value = []
-      error.value = message(failure)
+      error.value = () => message(failure)
     }
   } finally {
     if (current === generation && requestId === queueRequest) loading.value = false
@@ -132,8 +107,8 @@ function chooseMode(next: typeof mode.value) {
   step.value = 'QUEUE'
   selected.value = null
   result.value = null
-  notice.value = ''
-  error.value = ''
+  notice.value = null
+  error.value = null
   clearDraft()
   if (next === 'APPLICATIONS') {
     state.value = 'PENDING'
@@ -158,14 +133,14 @@ function reviewApplication(application: PartnerApplication) {
   selected.value = application
   step.value = 'DETAIL'
   result.value = null
-  notice.value = ''
-  error.value = ''
+  notice.value = null
+  error.value = null
   clearDraft()
   void focusView()
 }
 function showDecision(next: 'APPROVE' | 'DECLINE') {
   if (locked.value || selected.value?.state !== 'PENDING') return
-  error.value = ''
+  error.value = null
   reason.value = ''
   if (next === 'APPROVE') Object.assign(draft, draftFromDetails(selected.value.details))
   step.value = next
@@ -175,27 +150,27 @@ function returnToQueue(later = false) {
   if (locked.value) return
   selected.value = null
   step.value = 'QUEUE'
-  error.value = ''
+  error.value = null
   clearDraft()
-  notice.value = later ? t('No decision recorded. The application stays pending.', 'Aucune décision enregistrée. La candidature reste en attente.') : ''
+  notice.value = later ? () => t('No decision recorded. The application stays pending.', 'Aucune décision enregistrée. La candidature reste en attente.') : null
   void focusView()
 }
 async function review() {
   if (locked.value) return
-  error.value = ''
-  notice.value = ''
+  error.value = null
+  notice.value = null
   const current = generation
   busy.value = true
   try {
     const details = partnerDetails(props.kind, draft)
-    if (!reason.value.trim()) throw new AdminDisplayError(t('Add the reason for this registration or approval.', 'Indiquez le motif de cette inscription ou approbation.'))
+    if (!reason.value.trim()) throw new AdminDisplayError('Add the reason for this registration or approval.', 'Indiquez le motif de cette inscription ou approbation.')
     const data = await props.request<PartnerPreview>('/api/admin/web/onboarding/preview', true, 'POST', { kind: props.kind, details })
     if (current !== generation) return
     preview.value = data
     reviewed.value = preparePartnerIntent(props.actorId, props.kind, data, reason.value, crypto.randomUUID(), workforce.value, selected.value)
     void focusView()
   } catch (failure) {
-    if (current === generation) error.value = message(failure)
+    if (current === generation) error.value = () => message(failure)
   } finally {
     if (current === generation) busy.value = false
   }
@@ -204,10 +179,10 @@ function reviewReject() {
   if (locked.value || selected.value?.state !== 'PENDING') return
   const applicantReason = reason.value.trim()
   if (!applicantReason || applicantReason.length > declineReasonLimit) {
-    error.value = t(`Enter an applicant-facing reason of up to ${declineReasonLimit} characters.`, `Indiquez un motif destiné à la personne candidate, en ${declineReasonLimit} caractères maximum.`)
+    error.value = () => t(`Enter an applicant-facing reason of up to ${declineReasonLimit} characters.`, `Indiquez un motif destiné à la personne candidate, en ${declineReasonLimit} caractères maximum.`)
     return
   }
-  error.value = ''
+  error.value = null
   reviewed.value = {
     actorId: props.actorId,
     kind: props.kind,
@@ -224,7 +199,7 @@ function reviewReject() {
 function editReview() {
   reviewed.value = null
   preview.value = null
-  error.value = ''
+  error.value = null
   void focusView()
 }
 function deferReview() {
@@ -244,7 +219,7 @@ async function applyResult(operation: PartnerOperation, recovered = false) {
     step.value = 'QUEUE'
     state.value = 'PENDING'
   }
-  notice.value = recovered ? t('Action confirmed in the history.', 'Action confirmée dans l’historique.') : operation.action === 'REJECT'
+  notice.value = () => recovered ? t('Action confirmed in the history.', 'Action confirmée dans l’historique.') : operation.action === 'REJECT'
     ? t('Application rejected. The review was recorded.', 'Candidature refusée. La décision a été enregistrée.')
     : t('Registration recorded. The person can sign in through their own app to obtain the approved access.', 'Inscription enregistrée. La personne peut se connecter à son application pour accéder aux fonctions approuvées.')
   emit('changed')
@@ -257,20 +232,20 @@ async function confirm() {
   try {
     sessionStorage.setItem(storageKey.value, JSON.stringify(intent))
   } catch {
-    error.value = t('The reviewed action could not be saved for retry. No request was sent.', 'L’action examinée n’a pas pu être enregistrée pour un nouvel essai. Aucune requête n’a été envoyée.')
+    error.value = () => t('The reviewed action could not be saved for retry. No request was sent.', 'L’action examinée n’a pas pu être enregistrée pour un nouvel essai. Aucune requête n’a été envoyée.')
     return
   }
   pending.value = intent
   reviewed.value = null
   absent.value = false
   busy.value = true
-  error.value = ''
+  error.value = null
   const current = generation
   try {
     const operation = await sendPartnerIntent(props.request, intent)
     if (current === generation) await applyResult(operation)
   } catch (failure) {
-    if (current === generation) error.value = `${message(failure)} ${t('The exact reviewed action is retained for recovery.', 'L’action examinée a été conservée à l’identique pour permettre sa reprise.')}`
+    if (current === generation) error.value = () => `${message(failure)} ${t('The exact reviewed action is retained for recovery.', 'L’action examinée a été conservée à l’identique pour permettre sa reprise.')}`
   } finally {
     if (current === generation) busy.value = false
   }
@@ -280,7 +255,7 @@ async function checkPending() {
   if (!intent || busy.value) return
   const current = generation
   busy.value = true
-  error.value = ''
+  error.value = null
   absent.value = false
   try {
     const data = await props.request<{ operation: PartnerOperation | null }>(`/api/admin/web/onboarding/operations/${encodeURIComponent(intent.body.idempotencyKey)}`)
@@ -289,10 +264,10 @@ async function checkPending() {
       await applyResult(verifyPartnerOperation(data.operation, intent), true)
     } else {
       absent.value = true
-      notice.value = t('No saved action found. Retry the same action or reopen the application before editing.', 'Aucune action enregistrée. Relancez la même action ou rouvrez la candidature avant de la modifier.')
+      notice.value = () => t('No saved action found. Retry the same action or reopen the application before editing.', 'Aucune action enregistrée. Relancez la même action ou rouvrez la candidature avant de la modifier.')
     }
   } catch (failure) {
-    if (current === generation) error.value = message(failure)
+    if (current === generation) error.value = () => message(failure)
   } finally {
     if (current === generation) busy.value = false
   }
@@ -302,13 +277,13 @@ async function editUnrecorded() {
   if (!intent || !absent.value || busy.value) return
   const current = generation
   busy.value = true
-  error.value = ''
+  error.value = null
   try {
     if (intent.action !== 'REGISTER') {
       const currentApplications = await props.request<PartnerApplication[]>(`/api/admin/web/partner-applications?kind=${props.kind}&state=PENDING`)
       if (current !== generation) return
       const application = currentApplications.find(row => row.id === intent.applicationId)
-      if (!application) throw new AdminDisplayError(t('The saved application is no longer pending in this queue. Check its server history before retrying.', 'La candidature enregistrée n’est plus en attente. Consultez son historique sur le serveur avant de réessayer.'))
+      if (!application) throw new AdminDisplayError('The saved application is no longer pending in this queue. Check its server history before retrying.', 'La candidature enregistrée n’est plus en attente. Consultez son historique sur le serveur avant de réessayer.')
       selected.value = application
       mode.value = 'APPLICATIONS'
       step.value = intent.action === 'REJECT' ? 'DECLINE' : 'APPROVE'
@@ -319,14 +294,14 @@ async function editUnrecorded() {
     sessionStorage.removeItem(storageKey.value)
     pending.value = null
     absent.value = false
-    notice.value = ''
+    notice.value = null
     clearDraft()
     if (intent.body.details) Object.assign(draft, draftFromDetails(intent.body.details))
     reason.value = intent.body.reason
     workforce.value = intent.body.workforceType || 'Freelancer'
     void focusView()
   } catch (failure) {
-    if (current === generation) error.value = message(failure)
+    if (current === generation) error.value = () => message(failure)
   } finally {
     if (current === generation) busy.value = false
   }
@@ -349,8 +324,8 @@ watch(() => [props.actorId, props.kind], () => {
   reviewed.value = null
   pending.value = null
   result.value = null
-  notice.value = ''
-  error.value = ''
+  notice.value = null
+  error.value = null
   busy.value = false
   loading.value = false
   absent.value = false
@@ -359,9 +334,9 @@ watch(() => [props.actorId, props.kind], () => {
     const saved = sessionStorage.getItem(storageKey.value)
     if (saved) {
       pending.value = restorePartnerIntent(saved, props.actorId, props.kind)
-      notice.value = t('A reviewed action is saved. Check its result or retry the same details.', 'Une action examinée est enregistrée. Vérifiez le résultat ou réessayez avec les mêmes informations.')
+      notice.value = () => t('A reviewed action is saved. Check its result or retry the same details.', 'Une action examinée est enregistrée. Vérifiez le résultat ou réessayez avec les mêmes informations.')
     }
-  } catch (failure) { error.value = message(failure) }
+  } catch (failure) { error.value = () => message(failure) }
 }, { immediate: true })
 onBeforeUnmount(() => { generation++; dialog.value?.close() })
 defineExpose({ open })
@@ -375,15 +350,15 @@ defineExpose({ open })
     </header>
     <nav class="partner-modes" :aria-label="t('Onboarding view', 'Inscription des partenaires')">
       <button
-        v-for="item in modes" :key="item.id" type="button" class="secondary"
-        :aria-pressed="mode === item.id" :disabled="locked"
-        :aria-describedby="item.id === 'APPLICATIONS' && countDescription ? 'partner-onboarding-pending-count' : undefined"
-        @click="chooseMode(item.id)"
-      >{{ item.id === 'DIRECT' ? t(item.label, 'Nouvelle inscription') : t(item.label, 'Candidatures') }}<span v-if="item.id === 'APPLICATIONS' && count" class="partner-count" aria-hidden="true">{{ count }}</span></button>
+        v-for="item in modes" :key="item" type="button" class="secondary"
+        :aria-pressed="mode === item" :disabled="locked"
+        :aria-describedby="item === 'APPLICATIONS' && countDescription ? 'partner-onboarding-pending-count' : undefined"
+        @click="chooseMode(item)"
+      >{{ item === 'DIRECT' ? t('New', 'Nouvelle inscription') : t('Applications', 'Candidatures') }}<span v-if="item === 'APPLICATIONS' && count" class="partner-count" aria-hidden="true">{{ count }}</span></button>
       <span v-if="countDescription" id="partner-onboarding-pending-count" hidden>{{ countDescription }}</span>
     </nav>
-    <p v-if="error" class="error-text" role="alert">{{ error }}</p>
-    <p v-if="notice" class="notice-text" role="status">{{ notice }}</p>
+    <p v-if="error" class="error-text" role="alert">{{ error() }}</p>
+    <p v-if="notice" class="notice-text" role="status">{{ notice() }}</p>
 
     <section v-if="result" class="partner-result">
       <h3 ref="focusTarget" tabindex="-1">{{ result.action === 'REJECT' ? t('Review recorded', 'Décision enregistrée') : t(`${label[0]!.toUpperCase() + label.slice(1)} profile ready`, `Profil du ${frenchLabel} prêt`) }}</h3>
@@ -448,7 +423,7 @@ defineExpose({ open })
         <button type="button" class="secondary" :disabled="loading" @click="loadQueue">{{ t('Refresh applications', 'Actualiser les candidatures') }}</button>
       </div>
       <p v-if="loading" role="status">{{ t('Loading applications…', 'Chargement des candidatures…') }}</p>
-      <p v-else-if="!error && !rows.length" class="subtle">{{ t(`No ${states[state].toLowerCase()} applications.`, `Aucune candidature ${states[state].toLowerCase()}.`) }}</p>
+      <p v-else-if="!error && !rows.length" class="subtle">{{ emptyQueueText }}</p>
       <ul v-else-if="rows.length" class="partner-application-list">
         <li v-for="row in rows" :key="row.id">
           <div>

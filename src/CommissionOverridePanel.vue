@@ -10,7 +10,7 @@ const emit = defineEmits<{ changed: [] }>()
 const storageKey = `sequo_commission_pending:${props.actorId}`
 const merchantId = ref(''); const percent = ref(''); const reason = ref('')
 const current = ref<CommissionRead | null>(null); const stale = ref(true); const busy = ref(false)
-const error = ref(''); const notice = ref(''); const preview = ref<CommissionIntent | null>(null)
+const error = ref<(() => string) | null>(null); const notice = ref<(() => string) | null>(null); const preview = ref<CommissionIntent | null>(null)
 const pending = ref<CommissionIntent | null>(restore())
 let disposed = false
 onUnmounted(() => { disposed = true })
@@ -39,38 +39,41 @@ function showRead(read: CommissionRead) {
 }
 async function refresh() {
   if (busy.value) return
-  busy.value = true; error.value = ''; notice.value = ''; current.value = null; stale.value = true; preview.value = null
+  busy.value = true; error.value = null; notice.value = null; current.value = null; stale.value = true; preview.value = null
   try {
     const read = await readCommission(pending.value?.merchantId ?? merchantId.value, props.request)
     if (disposed) return
     showRead(read)
-    if (pending.value && commissionIntentRecorded(read, pending.value)) { save(null); reason.value = ''; emit('changed'); notice.value = t("Commission change confirmed.", "Modification du taux confirmée.") }
-    else notice.value = pending.value ? t("The change is still unconfirmed. Check the history before trying again.", "La modification reste à confirmer. Consultez l’historique avant de réessayer.") : t("Current rate loaded.", "Taux actuel affiché.")
-  } catch (caught) { if (!disposed) error.value = displayAdminError(caught, t("Commission terms could not be read.", "Impossible de lire les conditions de commission.")) }
+    if (pending.value && commissionIntentRecorded(read, pending.value)) { save(null); reason.value = ''; emit('changed'); notice.value = () => t("Commission change confirmed.", "Modification du taux confirmée.") }
+    else notice.value = pending.value ? () => t("The change is still unconfirmed. Check the history before trying again.", "La modification reste à confirmer. Consultez l’historique avant de réessayer.") : () => t("Current rate loaded.", "Taux actuel affiché.")
+  } catch (caught) { if (!disposed) error.value = () => displayAdminError(caught, t("Commission terms could not be read.", "Impossible de lire les conditions de commission.")) }
   finally { if (!disposed) busy.value = false }
 }
 function prepare(action: 'SET' | 'RESET') {
   if (busy.value || stale.value || pending.value || !current.value) return
-  error.value = ''; notice.value = ''
+  error.value = null; notice.value = null
   try { preview.value = createCommissionIntent(current.value, props.actorId, action, percent.value, reason.value, crypto.randomUUID()) }
-  catch (caught) { error.value = displayAdminError(caught, t("Review the proposed change.", "Vérifiez la modification proposée.")) }
+  catch (caught) { error.value = () => displayAdminError(caught, t("Review the proposed change.", "Vérifiez la modification proposée.")) }
 }
 async function submit() {
   if (busy.value) return
   const intent = pending.value ?? preview.value
   if (!intent) return
-  save(intent); preview.value = null; busy.value = true; error.value = ''; notice.value = ''; current.value = null; stale.value = true
+  save(intent); preview.value = null; busy.value = true; error.value = null; notice.value = null; current.value = null; stale.value = true
   try {
     const read = await writeCommissionIntent(intent, props.request, () => { if (!disposed) save({ ...intent, acknowledged: true }) })
     if (disposed) return
-    showRead(read); save(null); reason.value = ''; emit('changed'); notice.value = t("Commission change confirmed.", "Modification du taux confirmée.")
+    showRead(read); save(null); reason.value = ''; emit('changed'); notice.value = () => t("Commission change confirmed.", "Modification du taux confirmée.")
   } catch (caught) {
-    if (!disposed) error.value = `${pending.value?.acknowledged ? t("Change received. ", "Modification reçue. ") : ''}${displayAdminError(caught, t("The change was not confirmed.", "La modification reste à confirmer."))} ${t("Refresh to check the history before changing these details.", "Actualisez l’historique avant de modifier ces informations.")}`
+    if (!disposed) {
+      const acknowledged = pending.value?.acknowledged
+      error.value = () => `${acknowledged ? t("Change received. ", "Modification reçue. ") : ''}${displayAdminError(caught, t("The change was not confirmed.", "La modification reste à confirmer."))} ${t("Refresh to check the history before changing these details.", "Actualisez l’historique avant de modifier ces informations.")}`
+    }
   } finally { if (!disposed) busy.value = false }
 }
 function revise() {
   if (busy.value || stale.value || !current.value) return
-  save(null); preview.value = null; reason.value = ''; notice.value = t("Saved retry discarded. Check the current rate before starting again.", "Relance enregistrée abandonnée. Vérifiez le taux actuel avant de recommencer.")
+  save(null); preview.value = null; reason.value = ''; notice.value = () => t("Saved retry discarded. Check the current rate before starting again.", "Relance enregistrée abandonnée. Vérifiez le taux actuel avant de recommencer.")
 }
 onMounted(() => { if (pending.value) { merchantId.value = pending.value.merchantId; void refresh() } })
 
@@ -82,7 +85,7 @@ defineExpose({ busy })
     <h3>{{ t('Merchant commission rate', 'Taux de commission du commerçant') }}</h3>
     <p>{{ t('A new rate applies to future orders. Existing orders and payouts keep their recorded rates.', 'Le nouveau taux s’applique aux prochaines commandes. Les commandes et versements existants gardent leur taux.') }}</p>
     <form class="filter-row" @submit.prevent="refresh"><label>{{ t('Merchant reference', 'Référence du commerçant') }}<AdminReferenceInput v-model="merchantId" :field="referenceField('merchantId', 'Merchant reference')" :request="request" :disabled="busy || Boolean(pending) || Boolean(preview)" /></label><button class="secondary" type="submit" :disabled="busy || !merchantId.trim() || Boolean(preview)">{{ busy ? t('Please wait…', 'Veuillez patienter…') : t('Find current rate', 'Rechercher le taux actuel') }}</button></form>
-    <p v-if="error" class="error-text" role="alert">{{ error }}</p><p v-if="notice" role="status">{{ notice }}</p>
+    <p v-if="error" class="error-text" role="alert">{{ error() }}</p><p v-if="notice" role="status">{{ notice() }}</p>
     <aside v-if="pending" class="commission-card">
       <h4>{{ pending.action === 'SET' ? t('Custom rate awaiting confirmation for', 'Taux personnalisé à confirmer pour') : t('Standard rate restoration awaiting confirmation for', 'Rétablissement du taux standard à confirmer pour') }} {{ current ? referenceText(current, 'merchantId') : t('Saved merchant', 'Commerçant enregistré') }}</h4>
       <p>{{ rate(pending.beforeRateBps) }} → {{ rate(pending.afterRateBps) }} · {{ pending.body.reason }}</p>

@@ -18,7 +18,7 @@ const emit = defineEmits<{ changed: [] }>()
 const cooperatives = computed(() => props.category === 'cooperatives')
 const benefits = computed(() => props.category === 'benefits')
 const directoryControl = computed(() => cooperatives.value ? 'cooperative-directory' : benefits.value ? 'subscription-plans' : 'negotiation-oversight')
-const layer = ref<{ kind: 'record'; id: string; label: string } | { kind: 'create' | 'grouped' | 'policy' } | null>(null)
+const layer = ref<{ kind: 'record'; id: string; label?: string } | { kind: 'create' | 'grouped' | 'policy' } | null>(null)
 const detail = ref<InstanceType<typeof OperationsControlPanel> | null>(null)
 const heading = ref<HTMLElement | null>(null)
 let returnFocus: HTMLElement | null = null
@@ -33,7 +33,11 @@ const actionIds = computed(() => layer.value?.kind === 'create' ? ['create'] :
   layer.value?.kind === 'record' && cooperatives.value ? ['add-member', 'review'] : [])
 const title = computed(() => {
   const current = layer.value
-  if (current?.kind === 'record') return current.label
+  if (current?.kind === 'record') {
+    if (current.label) return current.label
+    if (cooperatives.value) return t('Cooperative details', 'Détail de la coopérative')
+    return benefits.value ? t('Subscription plan', 'Abonnement') : t('Negotiation history', 'Historique de la négociation')
+  }
   if (current?.kind === 'create') return t('Add cooperative', 'Ajouter une coopérative')
   if (current?.kind === 'policy') return t('Benefits policy', 'Politique des avantages')
   return t('Grouped orders and packages', 'Commandes groupées et colis')
@@ -47,9 +51,7 @@ function open(next: NonNullable<typeof layer.value>) {
 function openRecord(row: Record<string, unknown>) {
   if (typeof row.id !== 'string' || !row.id) return
   const label = cooperatives.value || benefits.value ? row.name : row.productName
-  open({ kind: 'record', id: row.id, label: typeof label === 'string' && label ? label :
-    cooperatives.value ? t('Cooperative details', 'Détail de la coopérative') :
-      benefits.value ? t('Subscription plan', 'Abonnement') : t('Negotiation history', 'Historique de la négociation') })
+  open({ kind: 'record', id: row.id, label: typeof label === 'string' ? label : undefined })
 }
 function close() {
   if (detail.value?.working) return

@@ -13,7 +13,7 @@ type DeliveryRow = Record<string, unknown> & { id: string }
 
 const deliveries = ref<DeliveryRow[]>([])
 const loading = ref(false)
-const failed = ref('')
+const failed = ref<(() => string) | null>(null)
 const search = ref('')
 const status = ref('')
 let requestVersion = 0
@@ -69,7 +69,7 @@ const visibleDeliveries = computed(() => {
   const query = referenceSearchQuery(search.value)
   return deliveries.value.filter((row) =>
     (!status.value || row.status === status.value) &&
-    (!query || [deliveryReference(row), orderReference(row), riderReference(row), statusLabel(row)]
+    (!query || [deliveryReference(row), orderReference(row), riderReference(row), statusLabel(row.status)]
       .some(value => value.toLowerCase().includes(query))),
   )
 })
@@ -81,14 +81,14 @@ function hasDeliveryId(row: Record<string, unknown>): row is DeliveryRow {
 async function load() {
   const version = ++requestVersion
   loading.value = true
-  failed.value = ''
+  failed.value = null
   try {
     const result = await readAdminControl('delivery-overview', { limit: 100 }, props.request)
     if (!result.rows.every(hasDeliveryId)) throw new Error('Delivery identities are unavailable.')
     if (version === requestVersion) deliveries.value = result.rows
   } catch (failure) {
     if (version === requestVersion) {
-      failed.value = displayAdminError(failure, t('Could not load deliveries.', 'Impossible de charger les livraisons.'))
+      failed.value = () => displayAdminError(failure, t('Could not load deliveries.', 'Impossible de charger les livraisons.'))
     }
   } finally {
     if (version === requestVersion) loading.value = false
@@ -128,7 +128,7 @@ onBeforeUnmount(() => { requestVersion++ })
     </div>
 
     <p v-if="failed" class="error-text" role="alert">
-      {{ failed }}
+      {{ failed() }}
       <template v-if="deliveries.length">{{ t('Showing the last loaded deliveries.', 'Les dernières livraisons chargées restent affichées.') }}</template>
     </p>
     <p v-else-if="loading && !deliveries.length" role="status">{{ t('Loading deliveries…', 'Chargement des livraisons…') }}</p>

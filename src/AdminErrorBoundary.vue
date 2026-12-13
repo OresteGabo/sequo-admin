@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { defineComponent, nextTick, onErrorCaptured, ref, watch } from 'vue'
+import { computed, defineComponent, nextTick, onErrorCaptured, ref, watch } from 'vue'
 import AdminIcon from './AdminIcon.vue'
 import { t } from './adminLocale'
 import { appendRequestId } from './adminErrors'
@@ -7,7 +7,11 @@ import { appendRequestId } from './adminErrors'
 const props = defineProps<{ resetKey?: string | number; page?: boolean }>()
 const emit = defineEmits<{ retry: [] }>()
 const failed = ref(false)
-const message = ref('')
+const failure = ref<unknown>()
+const message = computed(() => appendRequestId(t(
+  'Try opening this view again.',
+  'Réessayez d’ouvrir cette vue.',
+), failure.value))
 const retryButton = ref<HTMLButtonElement>()
 
 // Render the slot in a child so errors in its inline templates reach this boundary too.
@@ -19,20 +23,22 @@ const BoundaryContent = defineComponent({
 
 onErrorCaptured((cause) => {
   if (!failed.value) {
-    message.value = appendRequestId(t(
-      'Try opening this view again.',
-      'Réessayez d’ouvrir cette vue.',
-    ), cause)
+    failure.value = cause
     failed.value = true
     void nextTick(() => retryButton.value?.focus())
   }
   return false
 })
 
-watch(() => props.resetKey, () => { failed.value = false })
+watch(() => props.resetKey, clearFailure)
+
+function clearFailure() {
+  failed.value = false
+  failure.value = undefined
+}
 
 function retry() {
-  failed.value = false
+  clearFailure()
   emit('retry')
 }
 </script>

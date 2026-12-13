@@ -1,5 +1,5 @@
 import { AdminDisplayError, appendRequestId } from './adminErrors.ts'
-import { adminLanguage, t } from './adminLocale.ts'
+import { t } from './adminLocale.ts'
 import { translateAdminControlCopy } from './adminControlCopy.ts'
 import { hasAdminRole } from './adminPermissions.ts'
 import { hasAdminReference } from './adminReferences.ts'
@@ -447,7 +447,7 @@ export const adminControlCatalog: readonly AdminControlDescriptor[] = [
 
 export function getAdminControl(id: string): AdminControlDescriptor {
   const control = adminControlCatalog.find(item => item.id === id)
-  if (!control) throw new AdminDisplayError(t('This tool is unavailable.', 'Cet outil est indisponible.'))
+  if (!control) throw new AdminDisplayError('This tool is unavailable.', 'Cet outil est indisponible.')
   return control
 }
 
@@ -460,11 +460,13 @@ function valueAt(value: unknown, path: string): unknown {
 
 function fieldValue(field: AdminControlField, values: AdminControlValues): string | number | boolean | undefined {
   const supplied = values[field.name] ?? field.defaultValue
-  const label = translateAdminControlCopy(field.label, adminLanguage.value)
   function invalid(english: string, french: string): never {
     if (hiddenAdminActionFields.includes(field.name))
-      throw new AdminDisplayError(t('Could not prepare this action. Refresh and try again.', 'Impossible de préparer cette action. Actualisez puis réessayez.'))
-    throw new AdminDisplayError(t(`${label}: ${english}`, `${label} : ${french}`))
+      throw new AdminDisplayError('Could not prepare this action. Refresh and try again.', 'Impossible de préparer cette action. Actualisez puis réessayez.')
+    throw new AdminDisplayError(
+      `${translateAdminControlCopy(field.label, "en")}: ${english}`,
+      `${translateAdminControlCopy(field.label, "fr")} : ${french}`,
+    )
   }
   if (supplied === undefined || supplied === null || (typeof supplied === 'string' && !supplied.trim())) {
     if (field.required) invalid('required.', 'champ obligatoire.')
@@ -497,7 +499,7 @@ function fieldValue(field: AdminControlField, values: AdminControlValues): strin
 }
 
 function build(pathTemplate: string, method: AdminControlMethod, fields: readonly AdminControlField[], values: AdminControlValues): BuiltAdminControlRequest {
-  if (!pathTemplate.startsWith('/api/') || pathTemplate.includes('://')) throw new AdminDisplayError(t('This action is unavailable.', 'Cette action est indisponible.'))
+  if (!pathTemplate.startsWith('/api/') || pathTemplate.includes('://')) throw new AdminDisplayError('This action is unavailable.', 'Cette action est indisponible.')
   let path = pathTemplate
   const query = new URLSearchParams()
   const body: Record<string, unknown> = {}
@@ -505,32 +507,38 @@ function build(pathTemplate: string, method: AdminControlMethod, fields: readonl
     const value = fieldValue(field, values)
     if (value === undefined) continue
     if (field.location === 'path') {
-      if (value === '.' || value === '..') throw new AdminDisplayError(t('Check the record reference.', 'Vérifiez la référence du dossier.'))
+      if (value === '.' || value === '..') throw new AdminDisplayError('Check the record reference.', 'Vérifiez la référence du dossier.')
       path = path.replaceAll(`{${field.name}}`, encodeURIComponent(String(value)))
     }
     else if (field.location === 'query') query.set(field.name, String(value))
     else body[field.name] = value
   }
-  if (/[{}]/.test(path)) throw new AdminDisplayError(t('Select a record to continue.', 'Sélectionnez un dossier pour continuer.'))
+  if (/[{}]/.test(path)) throw new AdminDisplayError('Select a record to continue.', 'Sélectionnez un dossier pour continuer.')
   if (query.size) path += `?${query}`
   return { path, method, ...(Object.keys(body).length ? { body } : {}) }
 }
 
 export function buildAdminControlRequest(controlId: string, actionId: string | null, values: AdminControlValues = {}): BuiltAdminControlRequest {
   const control = getAdminControl(controlId)
-  if (!control.supported) throw new AdminDisplayError(control.reason ? translateAdminControlCopy(control.reason, adminLanguage.value) : t('This tool is unavailable.', 'Cet outil est indisponible.'))
+  if (!control.supported) throw new AdminDisplayError(
+    control.reason ? translateAdminControlCopy(control.reason, 'en') : 'This tool is unavailable.',
+    control.reason ? translateAdminControlCopy(control.reason, 'fr') : 'Cet outil est indisponible.',
+  )
   if (actionId === null) {
-    if (!control.read) throw new AdminDisplayError(t('Records are unavailable here.', 'Les dossiers sont indisponibles ici.'))
+    if (!control.read) throw new AdminDisplayError('Records are unavailable here.', 'Les dossiers sont indisponibles ici.')
     return build(control.read.path, 'GET', control.read.fields ?? [], values)
   }
   const action = control.actions.find(item => item.id === actionId)
-  if (!action || !action.supported) throw new AdminDisplayError(action?.reason ? translateAdminControlCopy(action.reason, adminLanguage.value) : t('This action is not supported.', 'Cette action est indisponible.'))
+  if (!action || !action.supported) throw new AdminDisplayError(
+    action?.reason ? translateAdminControlCopy(action.reason, 'en') : 'This action is not supported.',
+    action?.reason ? translateAdminControlCopy(action.reason, 'fr') : 'Cette action est indisponible.',
+  )
   if (actionId === 'review-deletion') {
     if (typeof values.status !== 'string' || !availableDeletionReviewStatuses(values.expectedStatus).includes(values.status)) {
-      throw new AdminDisplayError(t('Choose an available decision for the current deletion request status.', 'Choisissez une décision disponible pour l’état actuel de la demande de suppression.'))
+      throw new AdminDisplayError('Choose an available decision for the current deletion request status.', 'Choisissez une décision disponible pour l’état actuel de la demande de suppression.')
     }
     if (values.status === 'COMPLETED' && (typeof values.completionEvidence !== 'string' || !values.completionEvidence.trim())) {
-      throw new AdminDisplayError(t('A reference confirming deletion is required.', 'Une référence confirmant la suppression est nécessaire.'))
+      throw new AdminDisplayError('A reference confirming deletion is required.', 'Une référence confirmant la suppression est nécessaire.')
     }
     if (values.status !== 'COMPLETED') return build(action.path, action.method, action.fields, { ...values, completionEvidence: undefined })
   }
@@ -543,12 +551,12 @@ export async function readAdminControl(controlId: string, values: AdminControlVa
   const data = await request<unknown>(call.path)
   const selected = control.read?.resultPath ? valueAt(data, control.read.resultPath) : data
   const rows = control.read?.shape === 'list' ? selected : [selected]
-  if (!Array.isArray(rows) || rows.some(row => row === null || typeof row !== 'object' || Array.isArray(row))) throw new AdminDisplayError(t('Could not read the record. Refresh before continuing.', 'Impossible de lire le dossier. Actualisez avant de continuer.'))
-  if (rows.some(row => { const id = valueAt(row, control.read!.rowId); return (typeof id !== 'string' && typeof id !== 'number') || id === '' })) throw new AdminDisplayError(t('Could not identify the record. Refresh before continuing.', 'Impossible d’identifier le dossier. Actualisez avant de continuer.'))
+  if (!Array.isArray(rows) || rows.some(row => row === null || typeof row !== 'object' || Array.isArray(row))) throw new AdminDisplayError('Could not read the record. Refresh before continuing.', 'Impossible de lire le dossier. Actualisez avant de continuer.')
+  if (rows.some(row => { const id = valueAt(row, control.read!.rowId); return (typeof id !== 'string' && typeof id !== 'number') || id === '' })) throw new AdminDisplayError('Could not identify the record. Refresh before continuing.', 'Impossible d’identifier le dossier. Actualisez avant de continuer.')
   const identityFields = control.read!.fields?.filter(field => field.location === 'path' || field.name === control.read!.rowId) ?? []
   if (control.read!.shape === 'record' && identityFields.length === 1 && rows.length === 1) {
     const requested = fieldValue(identityFields[0]!, values)
-    if (requested !== undefined && String(valueAt(rows[0], control.read!.rowId)) !== String(requested)) throw new AdminDisplayError(t('A different record was returned. Refresh before continuing.', 'Un autre dossier a été chargé. Actualisez avant de continuer.'))
+    if (requested !== undefined && String(valueAt(rows[0], control.read!.rowId)) !== String(requested)) throw new AdminDisplayError('A different record was returned. Refresh before continuing.', 'Un autre dossier a été chargé. Actualisez avant de continuer.')
   }
   return { controlId, data, rows: rows as Record<string, unknown>[] }
 }
@@ -559,7 +567,19 @@ export async function runAdminControlAction(controlId: string, actionId: string,
   const action = control.actions.find(item => item.id === actionId)!
   // No blind replay of mutations; the transport still enforces authenticated sessions and server errors.
   const response = await request<unknown>(call.path, false, call.method, call.body)
-  const result: AdminControlActionResult = { acknowledged: true, response, readback: null, readbackError: null }
+  let readbackFailure: { cause: unknown } | null = null
+  const result: AdminControlActionResult = {
+    acknowledged: true,
+    response,
+    readback: null,
+    get readbackError() {
+      if (!readbackFailure) return null
+      return appendRequestId(t(
+        'Action received. Refresh and check the record before retrying.',
+        'Action reçue. Actualisez et vérifiez le dossier avant de réessayer.',
+      ), readbackFailure.cause)
+    },
+  }
   if (action.readback) {
     const readValues: AdminControlValues = { ...values }
     for (const [target, source] of Object.entries(action.readback.values ?? {})) readValues[target] = source.startsWith('response.') ? valueAt(response, source.slice(9)) : values[source]
@@ -567,15 +587,12 @@ export async function runAdminControlAction(controlId: string, actionId: string,
       const readback = await readAdminControl(action.readback.controlId, readValues, request)
       if ((actionId === 'resolve-cancellation' && readback.rows[0]?.reviewStatus !== call.body?.decision) ||
           (actionId === 'review-deletion' && readback.rows[0]?.status !== call.body?.status)) {
-        throw new AdminDisplayError(t('Could not verify the decision in the current record.', 'Impossible de vérifier la décision dans le dossier.'))
+        throw new AdminDisplayError('Could not verify the decision in the current record.', 'Impossible de vérifier la décision dans le dossier.')
       }
       result.readback = readback
     }
     catch (failure) {
-      result.readbackError = appendRequestId(t(
-        'Action received. Refresh and check the record before retrying.',
-        'Action reçue. Actualisez et vérifiez le dossier avant de réessayer.',
-      ), failure)
+      readbackFailure = { cause: failure }
     }
   }
   return result

@@ -8,7 +8,7 @@ import ActivityHistorySearch from "./ActivityHistorySearch.vue";
 import { activityActionLabel, activityResultLabel, isOperationalActivity } from "./activityHistory";
 import AdminIcon from "./AdminIcon.vue";
 import { adminLanguage, formatAdminDateTime, t } from "./adminLocale";
-import { formatAdminCode, translateAdminControlCopy } from "./adminControlCopy";
+import { formatAdminCode, formatAdminNotification, translateAdminControlCopy } from "./adminControlCopy";
 import AdminReferenceInput from "./AdminReferenceInput.vue";
 import AdminOrderDetails from "./AdminOrderDetails.vue";
 import { hasAdminReference, referenceText, referenceDisplayValue, referenceDisplayTree, referenceForId, referenceSearchQuery, humanRecordEntries } from "./adminReferences";
@@ -68,8 +68,10 @@ const records = ref<Record<string, unknown>[]>([]);
 const selectedRecord = ref<Record<string, unknown> | null>(null);
 const loading = ref(false);
 const busy = ref(false);
-const error = ref("");
-const notice = ref("");
+const errorMessage = ref<(() => string) | null>(null);
+const noticeMessage = ref<(() => string) | null>(null);
+const error = computed(() => errorMessage.value?.() ?? "");
+const notice = computed(() => noticeMessage.value?.() ?? "");
 const search = ref("");
 const isOrderDetail = computed(() => selected.value?.id === "order-detail");
 const isActivityHistory = computed(() => selected.value?.id === "activity-journal");
@@ -99,7 +101,7 @@ const loadedProductId = ref("");
 const loadedMerchantId = ref("");
 const lastReadAt = ref<number>();
 const lastReadTime = computed(() => lastReadAt.value === undefined ? "" : new Date(lastReadAt.value).toLocaleTimeString(
-  adminLanguage.value === "fr" ? "fr-FR" : undefined, { hour: "2-digit", minute: "2-digit" },
+  t("en-US", "fr-FR"), { hour: "2-digit", minute: "2-digit" },
 ));
 let generation = 0;
 const actions = computed(() =>
@@ -226,11 +228,12 @@ const visibleRecords = computed(() => {
       ))
       : activity;
   }
-  return query
-    ? records.value.filter((row) =>
-        JSON.stringify(row).toLowerCase().includes(query),
-      )
-    : records.value;
+  if (!query) return records.value;
+  return records.value.filter(row =>
+    selected.value?.read?.columns.some(column => columnValue(row, column).toLowerCase().includes(query)) ||
+    (isNotificationInbox.value && format(notificationValue(row, 'body')).toLowerCase().includes(query)) ||
+    JSON.stringify(row).toLowerCase().includes(query),
+  );
 });
 
 function applyActivitySearch(filters: AdminControlValues, query: string) {
@@ -291,14 +294,15 @@ const enumFields = new Set([
   "action", "actorType", "aggregateType", "afterStatus", "approvalStatus", "beforeStatus", "category",
   "channel", "configuredReadiness", "decision", "destinationType", "eventType", "fulfillmentPriority",
   "holder", "inspectionDecision", "integrationStatus", "kind", "mode", "offerType", "orderStatus",
-  "outcome", "paymentProvider", "paymentStatus", "profile", "provider", "providerStatus", "reasonCode",
+  "outcome", "paymentProvider", "paymentStatus", "previousStatus", "profile", "provider", "providerStatus", "reasonCode",
   "reconciliationStatus", "refundDeadlineState", "refundProviderStatus", "refundResponsibility", "resolution",
   "reviewStatus", "role", "roleCode", "roles", "route", "serviceLevel", "severity", "snapshotState",
   "sourceType", "state", "status", "targetRole", "transferStatus", "vehicleType", "walletProvider", "workforceType",
 ]);
+const timestampFields = new Set(["effectiveFrom", "payoutDueBy", "pausedUntil"]);
 const technicalFields = new Set([
   "apiRoute", "changeAuthority", "changeProcedure", "databaseTable", "endpoint", "httpMethod", "httpStatus", "metadata",
-  "operationId", "path", "payload", "rawPayload", "requestId", "retryKey", "runtimeSource", "schema", "source", "targetReference", "verification",
+  "operationId", "outboxId", "path", "payload", "rawPayload", "requestId", "retryKey", "runtimeSource", "schema", "source", "targetReference", "verification",
 ]);
 function fieldLabel(key: string) {
   const name = hasAdminReference(key) ? key.replace(/Id$/, "Reference") : key;
@@ -309,7 +313,7 @@ function format(value: unknown, path = "", kind?: string): string {
   if (value === null || value === undefined || value === "") return "—";
   const key = path.split(".").at(-1) ?? "";
   if (typeof value === "number") {
-    const locale = adminLanguage.value === "fr" ? "fr-FR" : undefined;
+    const locale = t("en-US", "fr-FR");
     if (kind === "money" || key.endsWith("Cfa")) return `${value.toLocaleString(locale)} CFA`;
     if (key.endsWith("Bps") || key.endsWith("Percent")) {
       const rate = key.endsWith("Bps") ? value / 10_000 : value / 100;
@@ -317,7 +321,7 @@ function format(value: unknown, path = "", kind?: string): string {
     }
   }
   if (typeof value === "string") {
-    if ((kind === "date" || key.endsWith("At")) && Number.isFinite(Date.parse(value))) return formatAdminDateTime(value);
+    if ((kind === "date" || key.endsWith("At") || timestampFields.has(key)) && Number.isFinite(Date.parse(value))) return formatAdminDateTime(value);
     if (enumFields.has(key)) return enumLabel(value);
     return value === "Reference unavailable" ? t("Reference unavailable", "Référence indisponible") : value;
   }
@@ -348,7 +352,10 @@ function recordFields(row: unknown) {
     .map(([key, original]) => {
       const record = row as Record<string, unknown>;
       const value = (key === "beforeValue" || key === "afterValue") ? priceChange(original) : undefined;
-      return { key, label: fieldLabel(key), value: value ?? referenceDisplayValue(record, key) };
+      const displayValue = isNotificationInbox.value && (key === "title" || key === "body")
+        ? notificationValue(record, key)
+        : value ?? referenceDisplayValue(record, key);
+      return { key, label: fieldLabel(key), value: displayValue };
     })
     .filter(field => {
       if (field.value === undefined) return false;
@@ -373,9 +380,19 @@ const operatorActionResult = computed(() => recordFields(result.value).map(field
   ...field,
   value: format(field.value, field.key),
 })).filter(field => field.value !== "—" && field.value !== t("See details", "Voir le détail")));
+function notificationValue(row: Record<string, unknown>, field: 'title' | 'body'): unknown {
+  return formatAdminNotification(row, field, adminLanguage.value);
+}
+const selectedMessageTitle = computed(() =>
+  selectedRecord.value && notificationValue(selectedRecord.value, 'title')
+    ? String(notificationValue(selectedRecord.value, 'title'))
+    : t('Selected message', 'Message sélectionné'),
+);
 function columnValue(row: Record<string, unknown>, column: AdminControlColumn) {
   if (selected.value?.id === "business-parameters" && column.key === "label")
     return controlCopy(String(row.label ?? ""));
+  if (isNotificationInbox.value && column.key === "title")
+    return format(notificationValue(row, 'title'));
   return format(referenceDisplayValue(row, column.key), column.key, column.format);
 }
 function reset(
@@ -472,11 +489,11 @@ function matchesScope(values: AdminControlValues) {
   return Object.entries(props.recordValues ?? {}).every(([field, value]) => values[field] === value);
 }
 function verifyActionTarget(values: AdminControlValues) {
-  if (!matchesScope(values)) throw new AdminDisplayError(t("The reviewed action targets a different record.", "L’action examinée concerne un autre dossier."));
+  if (!matchesScope(values)) throw new AdminDisplayError("The reviewed action targets a different record.", "L’action examinée concerne un autre dossier.");
   if (selected.value?.id !== 'user-access-management' || !selectedRecord.value) return;
   const expectedUserId = readAt(selectedRecord.value, 'user.id');
   if (values.userId !== expectedUserId || readValues.userId !== expectedUserId) {
-    throw new AdminDisplayError(t("Reload this account before continuing.", "Actualisez ce compte avant de poursuivre."));
+    throw new AdminDisplayError("Reload this account before continuing.", "Actualisez ce compte avant de poursuivre.");
   }
 }
 function verifiedUserLabel(record: Record<string, unknown>, id: unknown) {
@@ -519,14 +536,14 @@ function openRecord(row: Record<string, unknown>) {
 }
 function chooseAction(id: string) {
   if (pending.value) {
-    error.value = t("Review the pending action before starting another one.", "Examinez l’action en attente avant d’en commencer une autre.");
+    errorMessage.value = () => t("Review the pending action before starting another one.", "Examinez l’action en attente avant d’en commencer une autre.");
     return;
   }
   actionId.value = id;
   confirmationOpen.value = false;
   result.value = null;
-  notice.value = "";
-  error.value = "";
+  noticeMessage.value = null;
+  errorMessage.value = null;
   completed.value = false;
   reset(actionValues, action.value?.fields, selectedRecord.value);
 }
@@ -546,12 +563,11 @@ async function refresh() {
   try {
     buildAdminControlRequest(service.id, null, readValues);
   } catch (failure) {
-    error.value =
-      displayAdminError(failure, t("Choose a record to continue.", "Sélectionnez un dossier pour continuer."));
+    errorMessage.value = () => displayAdminError(failure, t("Choose a record to continue.", "Sélectionnez un dossier pour continuer."));
     return;
   }
   loading.value = true;
-  error.value = "";
+  errorMessage.value = null;
   try {
     const response = await readAdminControl(
       service.id,
@@ -585,8 +601,7 @@ async function refresh() {
     selectedRecord.value = null;
     loadedProductId.value = "";
     loadedMerchantId.value = "";
-    error.value =
-      displayAdminError(failure, t("Could not load these records. Try again.", "Impossible de charger ces dossiers. Réessayez."));
+    errorMessage.value = () => displayAdminError(failure, t("Could not load these records. Try again.", "Impossible de charger ces dossiers. Réessayez."));
   } finally {
     if (requestGeneration === generation) loading.value = false;
   }
@@ -604,19 +619,19 @@ function prepareAction() {
     const values = structuredClone({ ...readValues, ...actionValues, ...props.recordValues });
     verifyActionTarget(values);
     if (action.value.id === 'resolve-cancellation' && !availableMerchantCancellationDecisions(selectedRecord.value).includes(String(values.decision))) {
-      throw new AdminDisplayError(t("Choose a decision offered by the current cancellation case.", "Choisissez une décision proposée dans ce dossier d’annulation."));
+      throw new AdminDisplayError("Choose a decision offered by the current cancellation case.", "Choisissez une décision proposée dans ce dossier d’annulation.");
     }
     buildAdminControlRequest(selected.value.id, action.value.id, values);
     reviewedValues.value = values;
-    error.value = "";
+    errorMessage.value = null;
     confirmationOpen.value = true;
   } catch (failure) {
-    error.value =
-      action.value.fields.some((field) =>
-        ["expectedUpdatedAt", "expectedRevision"].includes(field.name) && !actionValues[field.name],
-      )
-        ? t("Select the current record above before reviewing this action.", "Sélectionnez le dossier actuel ci-dessus avant d’examiner l’action.")
-        : displayAdminError(failure, t("Check the highlighted details.", "Vérifiez les informations signalées."));
+    const needsRecord = action.value.fields.some((field) =>
+      ["expectedUpdatedAt", "expectedRevision"].includes(field.name) && !actionValues[field.name],
+    );
+    errorMessage.value = needsRecord
+        ? () => t("Select the current record above before reviewing this action.", "Sélectionnez le dossier actuel ci-dessus avant d’examiner l’action.")
+        : () => displayAdminError(failure, t("Check the highlighted details.", "Vérifiez les informations signalées."));
   }
 }
 function storageKey(controlId = selected.value?.id, record = recordScope.value) {
@@ -671,8 +686,8 @@ async function confirmAction() {
   const requestGeneration = generation;
   busy.value = true;
   confirmationOpen.value = false;
-  error.value = "";
-  notice.value = "";
+  errorMessage.value = null;
+  noticeMessage.value = null;
   const values = pending.value?.values ?? reviewedValues.value!;
   try {
     verifyActionTarget(values);
@@ -696,15 +711,15 @@ async function confirmAction() {
     if (response.readbackError) {
       pending.value.acknowledged = true;
       sessionStorage.setItem(storageKey(), JSON.stringify(pending.value));
-      notice.value = response.readbackError;
+      noticeMessage.value = () => response.readbackError ?? "";
       uncertain.value = true;
     } else {
       clearPending();
       uncertain.value = false;
       completed.value = true;
-      notice.value = response.readback
-        ? t("Action confirmed. This record is up to date.", "Action confirmée. Le dossier est à jour.")
-        : t("Action received.", "Action reçue.");
+      noticeMessage.value = response.readback
+        ? () => t("Action confirmed. This record is up to date.", "Action confirmée. Le dossier est à jour.")
+        : () => t("Action received.", "Action reçue.");
       if (response.readback?.controlId === selected.value.id) {
         records.value = scopedRows(response.readback.rows, selected.value.read!.rowId);
         const id =
@@ -729,7 +744,7 @@ async function confirmAction() {
   } catch (failure) {
     if (requestGeneration !== generation) return;
     uncertain.value = true;
-    error.value = `${displayAdminError(failure, t("The request was not confirmed.", "La demande n’a pas été confirmée."))} ${t("Refresh and check the record before retrying.", "Actualisez et vérifiez le dossier avant de réessayer.")}`;
+    errorMessage.value = () => `${displayAdminError(failure, t("The request was not confirmed.", "La demande n’a pas été confirmée."))} ${t("Refresh and check the record before retrying.", "Actualisez et vérifiez le dossier avant de réessayer.")}`;
   } finally {
     if (requestGeneration === generation) busy.value = false;
   }
@@ -741,8 +756,8 @@ function activateService(service?: AdminControlDescriptor) {
   records.value = [];
   selectedRecord.value = null;
   search.value = "";
-  error.value = "";
-  notice.value = "";
+  errorMessage.value = null;
+  noticeMessage.value = null;
   result.value = null;
   actionId.value = "";
   uncertain.value = false;
@@ -784,12 +799,10 @@ function activateService(service?: AdminControlDescriptor) {
         for (const field of service.read?.fields ?? [])
           if (stored.values[field.name] !== undefined)
             readValues[field.name] = stored.values[field.name];
-        notice.value =
-          t("Check the record before you retry the previous action.", "Vérifiez le dossier avant de relancer l’action précédente.");
+        noticeMessage.value = () => t("Check the record before you retry the previous action.", "Vérifiez le dossier avant de relancer l’action précédente.");
       }
     } catch {
-      error.value =
-        t("Could not verify the previous action. Check the record before trying again.", "Impossible de vérifier l’action précédente. Consultez le dossier avant de réessayer.");
+      errorMessage.value = () => t("Could not verify the previous action. Check the record before trying again.", "Impossible de vérifier l’action précédente. Consultez le dossier avant de réessayer.");
       uncertain.value = true;
     }
   }
@@ -1330,7 +1343,7 @@ defineExpose({ refresh, openControl, working });
                     rows="3"
                   /><input
                     v-else-if="field.name === 'messageId'"
-                    :value="actionValues.messageId ? selectedRecord?.title ?? t('Selected message', 'Message sélectionné') : ''"
+                    :value="actionValues.messageId ? selectedMessageTitle : ''"
                     readonly required :placeholder="t('Select a message above', 'Sélectionnez un message ci-dessus')"
                   /><AdminReferenceInput
                     v-else-if="hasAdminReference(field.name)"
@@ -1472,7 +1485,7 @@ defineExpose({ refresh, openControl, working });
           >
             <dt>{{ controlCopy(field.label) }}</dt>
             <dd v-if="field.name === 'missionId' && deliveryMission">{{ referenceText(selectedRecord) }}</dd>
-            <dd v-else-if="field.name === 'messageId'">{{ selectedRecord?.title ?? t('Selected message', 'Message sélectionné') }}</dd>
+            <dd v-else-if="field.name === 'messageId'">{{ selectedMessageTitle }}</dd>
             <dd v-else-if="field.name === 'userId' && selected?.id === 'user-access-management' && selectedRecord">
               {{ verifiedUserLabel(selectedRecord, reviewedValues?.userId) }}
             </dd>

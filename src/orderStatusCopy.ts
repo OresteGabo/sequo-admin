@@ -1,6 +1,7 @@
 import { t } from './adminLocale'
 
 const customerMessages: Record<string, readonly [string, string]> = {
+  'Refund confirmation is unavailable.': ['Refund confirmation is unavailable.', 'La confirmation du remboursement est indisponible.'],
   'Paid, waiting for seller preparation': ['Paid, waiting for seller preparation', 'Payée, en attente de préparation par le commerçant'],
   'Paid, waiting for Sequo consolidation': ['Paid, waiting for Sequo consolidation', 'Payée, en attente de regroupement par Sequo'],
   'Paid, waiting for pickup readiness': ['Paid, waiting for pickup readiness', 'Payée, en attente de mise à disposition pour le retrait'],

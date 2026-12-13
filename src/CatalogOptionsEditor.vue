@@ -13,8 +13,8 @@ const pending = ref<CatalogOptionsIntent | null>(null)
 const preview = ref<CatalogOptionsIntent | null>(null)
 const acknowledged = ref(false)
 const busy = ref(false)
-const error = ref('')
-const notice = ref('')
+const error = ref<(() => string) | null>(null)
+const notice = ref<(() => string) | null>(null)
 const storageFailed = ref(false)
 const locked = computed(() => busy.value || !!preview.value || !!pending.value)
 let generation = 0
@@ -46,46 +46,49 @@ async function refresh() {
   if (busy.value || !props.productId.trim()) return
   const version = generation
   const productId = props.productId
-  busy.value = true; error.value = ''; notice.value = ''; preview.value = null; current.value = null
+  busy.value = true; error.value = null; notice.value = null; preview.value = null; current.value = null
   try {
     const result = await readCatalogOptions(productId, props.request)
     if (version !== generation) return
     show(result)
     if (pending.value && catalogOptionsMatch(result, pending.value.body)) {
       pending.value = null; persist(null); acknowledged.value = false; emit('changed')
-      notice.value = t("Product options saved.", "Options du produit enregistrées.")
-    } else notice.value = pending.value ? t("The change is awaiting confirmation. Check the current options before retrying or discarding it.", "La modification reste à confirmer. Vérifiez les options actuelles avant de réessayer ou d’abandonner la relance.") : t("All options loaded, including unavailable choices.", "Toutes les options sont chargées, y compris les choix indisponibles.")
-  } catch (caught) { if (version === generation) error.value = message(caught) }
+      notice.value = () => t("Product options saved.", "Options du produit enregistrées.")
+    } else notice.value = pending.value ? () => t("The change is awaiting confirmation. Check the current options before retrying or discarding it.", "La modification reste à confirmer. Vérifiez les options actuelles avant de réessayer ou d’abandonner la relance.") : () => t("All options loaded, including unavailable choices.", "Toutes les options sont chargées, y compris les choix indisponibles.")
+  } catch (caught) { if (version === generation) error.value = () => message(caught) }
   finally { if (version === generation) busy.value = false }
 }
 function review() {
   if (locked.value || !current.value) return
-  error.value = ''; notice.value = ''
+  error.value = null; notice.value = null
   try { preview.value = prepareCatalogOptions(props.productId, current.value, groups.value) }
-  catch (caught) { error.value = message(caught) }
+  catch (caught) { error.value = () => message(caught) }
 }
 async function submit() {
   const intent = pending.value ?? preview.value
   if (!intent || busy.value) return
   const version = generation
-  pending.value = intent; persist(intent); preview.value = null; busy.value = true; error.value = ''; notice.value = ''; current.value = null
+  pending.value = intent; persist(intent); preview.value = null; busy.value = true; error.value = null; notice.value = null; current.value = null
   try {
     const result = await writeCatalogOptions(intent, props.request, () => { if (version === generation) acknowledged.value = true })
     if (version !== generation) return
     show(result); pending.value = null; persist(null); acknowledged.value = false; emit('changed')
-    notice.value = t("Product options saved.", "Options du produit enregistrées.")
+    notice.value = () => t("Product options saved.", "Options du produit enregistrées.")
   } catch (caught) {
-    if (version === generation) error.value = `${acknowledged.value ? t("Save request received. Refresh to check the result. ", "Demande reçue. Actualisez pour vérifier le résultat. ") : ''}${message(caught)} ${t("The reviewed request is kept unchanged.", "La demande examinée est conservée à l’identique.")}`
+    if (version === generation) {
+      const changeReceived = acknowledged.value
+      error.value = () => `${changeReceived ? t("Save request received. Refresh to check the result. ", "Demande reçue. Actualisez pour vérifier le résultat. ") : ''}${message(caught)} ${t("The reviewed request is kept unchanged.", "La demande examinée est conservée à l’identique.")}`
+    }
   } finally { if (version === generation) busy.value = false }
 }
 function discard() {
   if (!busy.value && current.value) {
     pending.value = null; persist(null); preview.value = null; acknowledged.value = false; groups.value = catalogOptionDrafts(current.value)
-    notice.value = t("Retry discarded. Check the current options before making another change.", "Relance abandonnée. Vérifiez les options actuelles avant une nouvelle modification.")
+    notice.value = () => t("Retry discarded. Check the current options before making another change.", "Relance abandonnée. Vérifiez les options actuelles avant une nouvelle modification.")
   }
 }
 watch(() => [props.productId, props.actorId], () => {
-  generation++; busy.value = false; current.value = null; groups.value = []; pending.value = restore(); preview.value = null; acknowledged.value = false; error.value = ''; notice.value = ''; storageFailed.value = false
+  generation++; busy.value = false; current.value = null; groups.value = []; pending.value = restore(); preview.value = null; acknowledged.value = false; error.value = null; notice.value = null; storageFailed.value = false
   void refresh()
 }, { immediate: true })
 defineExpose({ working: computed(() => busy.value || preview.value !== null) })
@@ -95,7 +98,7 @@ defineExpose({ working: computed(() => busy.value || preview.value !== null) })
   <section class="panel catalog-options-editor" :aria-label="t('Product options editor', 'Éditeur d’options produit')">
     <div class="options-heading"><div><h3>{{ t("Options & supplements", "Options et suppléments") }}</h3><p>{{ t('Build a clear choice for your customers. Prices are supplements to the product price, in CFA.', 'Présentez les choix clairement à vos clients. Les prix sont des suppléments au prix du produit, en francs CFA.') }}</p></div><button type="button" class="secondary" :disabled="busy || !!preview" @click="refresh">{{ busy ? t('Reading or saving…', 'Lecture ou enregistrement…') : t('Refresh options', 'Actualiser les options') }}</button></div>
     <p v-if="storageFailed" class="error-text" role="status">{{ t('Keep this page open until the change is confirmed. Refreshing may lose your draft.', 'Gardez cette page ouverte jusqu’à la confirmation. Une actualisation peut effacer votre brouillon.') }}</p>
-    <p v-if="error" class="error-text" role="alert">{{ error }}</p><p v-if="notice" role="status">{{ notice }}</p>
+    <p v-if="error" class="error-text" role="alert">{{ error() }}</p><p v-if="notice" role="status">{{ notice() }}</p>
     <aside v-if="pending" class="options-review" :aria-label="t('Unconfirmed menu change', 'Modification du menu en attente de confirmation')"><h4>{{ t('Reviewed change awaiting confirmation', 'Modification examinée en attente de confirmation') }}</h4><p>{{ t(`${pending.body.groups.length} groups · ${pending.removedGroups} groups and ${pending.removedOptions} options removed.`, `${pending.body.groups.length} groupes · ${pending.removedGroups} groupes et ${pending.removedOptions} options supprimés.`) }}</p><p>{{ t('Check the current options before retrying the same change.', 'Vérifiez les options actuelles avant de relancer la même modification.') }}</p><button type="button" :disabled="busy" @click="submit">{{ t('Verify / retry reviewed change', 'Vérifier ou relancer la modification examinée') }}</button><button type="button" class="secondary" :disabled="busy || !current" @click="discard">{{ t('Discard retry', 'Abandonner la relance') }}</button></aside>
     <form v-if="current && !pending" @submit.prevent="review">
       <p v-if="!groups.length" class="options-empty">{{ t('This product has no options. Add a group such as “Size” or “Extras”, or leave it as a plain product.', 'Ce produit n’a pas d’options. Ajoutez un groupe, par exemple « Taille » ou « Suppléments », ou gardez le produit tel quel.') }}</p>

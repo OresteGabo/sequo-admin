@@ -38,8 +38,8 @@ const inspectionResponsibility = ref('')
 const refundAmount = ref('')
 const busy = ref(false)
 const stale = ref(true)
-const error = ref('')
-const notice = ref('')
+const error = ref<(() => string) | null>(null)
+const notice = ref<(() => string) | null>(null)
 const failedReturnId = ref('')
 const mayRevise = ref(false)
 const pending = ref<Intent | null>(restoreIntent())
@@ -118,19 +118,21 @@ function applied(record: ReturnRecord, action: ReturnAction, body: Intent['body'
 }
 async function run(operation: () => Promise<void>, reading = false) {
   if (busy.value) return
-  busy.value = true; error.value = ''; notice.value = ''; mayRevise.value = false
+  busy.value = true; error.value = null; notice.value = null; mayRevise.value = false
   try { await operation() }
   catch (caught) {
     if (!disposed) {
       stale.value = true
-      const readbackWarning = pending.value?.acknowledged ? t('Action received. Its result could not be verified. ', 'Action reçue. Son résultat n’a pas pu être vérifié. ') : ''
-      const detail = displayAdminError(caught, reading
-        ? t('Return records could not be loaded.', 'Impossible de charger les données des retours.')
-        : t('Action was not confirmed.', 'L’action reste à confirmer.'))
-      const next = pending.value
-        ? t('Refresh the return or retry the same action.', 'Actualisez le retour ou réessayez la même action.')
-        : ''
-      error.value = `${readbackWarning}${detail} ${next}`.trim()
+      const retrySavedAction = Boolean(pending.value)
+      const acknowledged = pending.value?.acknowledged
+      error.value = () => {
+        const warning = acknowledged ? t('Action received. Its result could not be verified. ', 'Action reçue. Son résultat n’a pas pu être vérifié. ') : ''
+        const detail = displayAdminError(caught, reading
+          ? t('Return records could not be loaded.', 'Impossible de charger les données des retours.')
+          : t('Action was not confirmed.', 'L’action reste à confirmer.'))
+        const next = retrySavedAction ? t('Refresh the return or retry the same action.', 'Actualisez le retour ou réessayez la même action.') : ''
+        return `${warning}${detail} ${next}`.trim()
+      }
     }
   } finally {
     if (!disposed) {
@@ -151,7 +153,7 @@ async function readback(id = selected.value?.id ?? pending.value?.returnId) {
     id ? props.request<ReturnRecord>(`/api/returns/${encoded(id)}`) : Promise.resolve(null),
   ])
   if (disposed) return
-  if (detail && detail.id !== id) throw new AdminDisplayError(t('A different return was loaded. Check the reference.', 'Un autre retour a été chargé. Vérifiez la référence.'))
+  if (detail && detail.id !== id) throw new AdminDisplayError('A different return was loaded. Check the reference.', 'Un autre retour a été chargé. Vérifiez la référence.')
   const changedCase = detail?.id !== selected.value?.id
   if (changedCase) {
     collectionNote.value = ''; conditionAssessment.value = ''; responsibility.value = ''
@@ -172,7 +174,7 @@ async function readback(id = selected.value?.id ?? pending.value?.returnId) {
   }
   if (changedCase && detail) void nextTick(() => caseHeading.value?.focus())
 }
-function refresh() { void run(async () => { await readback(); notice.value = t('Return records updated.', 'Dossiers de retour actualisés.') }, true) }
+function refresh() { void run(async () => { await readback(); notice.value = () => t('Return records updated.', 'Dossiers de retour actualisés.') }, true) }
 function open(id: string) { void run(() => readback(id), true) }
 function closeCase() {
   if (busy.value || pending.value) return
@@ -205,17 +207,17 @@ async function mutate(action: ReturnAction, body?: Record<string, string | numbe
     if (disposed) return
     saveIntent({ ...intent, acknowledged: true })
     await readback(intent.returnId)
-    if (!pending.value) notice.value = t('Return updated.', 'Retour mis à jour.')
+    if (!pending.value) notice.value = () => t('Return updated.', 'Retour mis à jour.')
   })
 }
-function requireId(record: ReturnRecord | null): string { if (!record) throw new AdminDisplayError(t('Select a return first.', 'Sélectionnez d’abord un retour.')); return record.id }
+function requireId(record: ReturnRecord | null): string { if (!record) throw new AdminDisplayError('Select a return first.', 'Sélectionnez d’abord un retour.'); return record.id }
 function collect() { void mutate('collection', { metadata: collectionNote.value.trim() }) }
 function receive() { void mutate('receipt', { conditionAssessment: conditionAssessment.value.trim(), responsibility: responsibility.value }) }
 function inspect() { void mutate('inspection', { decision: inspectionDecision.value, conditionAssessment: inspectionAssessment.value.trim(), responsibility: inspectionResponsibility.value }) }
 function instructRefund() { void mutate('refund', { amountCfa: Number(refundAmount.value) }) }
 function revise() {
   if (!mayRevise.value || stale.value || busy.value) return
-  saveIntent(null); mayRevise.value = false; notice.value = t('Review the refreshed return before submitting a revised action.', 'Vérifiez les données actualisées du retour avant de soumettre l’action modifiée.')
+  saveIntent(null); mayRevise.value = false; notice.value = () => t('Review the refreshed return before submitting a revised action.', 'Vérifiez les données actualisées du retour avant de soumettre l’action modifiée.')
 }
 onMounted(() => { void run(() => readback(pending.value?.returnId ?? props.initialReturnId), true) })
 </script>
@@ -225,7 +227,7 @@ onMounted(() => { void run(() => readback(pending.value?.returnId ?? props.initi
     <p v-if="busy" role="status">{{ t('Loading return operation…', 'Chargement du retour…') }}</p>
     <div v-if="error">
       <p class="error-text" role="alert">
-        {{ error }}
+        {{ error() }}
         <template v-if="selected">{{ t('Showing the last loaded case.', 'Le dernier dossier chargé reste affiché.') }}</template>
         <template v-else-if="loadedFilter === filter && rows.length">{{ t('Showing the last loaded queue.', 'La dernière file chargée reste affichée.') }}</template>
       </p>
@@ -233,7 +235,7 @@ onMounted(() => { void run(() => readback(pending.value?.returnId ?? props.initi
         {{ t('Retry loading the case', 'Réessayer d’ouvrir le dossier') }}
       </button>
     </div>
-    <p v-if="notice" role="status">{{ notice }}</p>
+    <p v-if="notice" role="status">{{ notice() }}</p>
     <aside v-if="pending" class="return-card">
       <strong>{{ t(`Unconfirmed ${pending.action} action for`, `Action ${frenchActions[pending.action]} à confirmer pour`) }} {{ selected ? referenceText(selected) : t('Saved return', 'Retour enregistré') }}</strong>
       <p>{{ t('Check the return before editing. A retry uses the same details.', 'Vérifiez le retour avant de le modifier. La relance reprend les mêmes informations.') }}</p>

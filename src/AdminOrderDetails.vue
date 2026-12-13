@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { adminLanguage, formatAdminDateTime, t } from './adminLocale'
 import { referenceText } from './adminReferences'
+import { formatAdminCode } from './adminControlCopy'
 import { orderStatusMessage } from './orderStatusCopy'
 
 type RecordData = Record<string, unknown>
@@ -84,9 +85,8 @@ function available(value: unknown): string {
 function label(value: unknown, labels: Record<string, Label>): string {
   const name = string(value)
   if (!name) return t('Unavailable', 'Indisponible')
-  const words = name.replace(/([a-z])([A-Z])/g, '$1 $2').replaceAll('_', ' ')
-  const translated = labels[words.replaceAll(' ', '_').toUpperCase()]
-  return translated ? t(...translated) : words[0]!.toUpperCase() + words.slice(1).toLowerCase()
+  const key = name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[\s-]+/g, '_').toUpperCase()
+  return Object.hasOwn(labels, key) ? t(...labels[key]!) : formatAdminCode(name, adminLanguage.value)
 }
 
 function money(value: unknown): string {

@@ -34,11 +34,11 @@ const endpoints: Record<string, string> = {
 };
 export const hasAdminReference = (name: string) => Object.hasOwn(adminReferenceKinds, name);
 export async function readAdminReferences(name: string, request: AdminControlRequest): Promise<AdminReference[]> {
-  if (!hasAdminReference(name)) throw new AdminDisplayError(t("No choices are available for this field.", "Aucun choix disponible pour ce champ."));
+  if (!hasAdminReference(name)) throw new AdminDisplayError("No choices are available for this field.", "Aucun choix disponible pour ce champ.");
   if (!Object.hasOwn(endpoints, name)) return [];
   const rows = await request<unknown>(endpoints[name]!);
   if (!Array.isArray(rows) || rows.some(row => !row || typeof row !== "object" || typeof row.id !== "string" || !row.id))
-    throw new AdminDisplayError(t("Could not load choices. Refresh and try again.", "Impossible de charger les choix. Actualisez puis réessayez."));
+    throw new AdminDisplayError("Could not load choices. Refresh and try again.", "Impossible de charger les choix. Actualisez puis réessayez.");
   return rows.map(row => {
     const title = [row.name, row.displayName, row.deliveryCode, row.email].find(value => typeof value === "string" && value.trim());
     const ref = typeof row.publicReference === "string" && isValidReference(row.publicReference, adminReferenceKinds[name]) ? normalizeReference(row.publicReference)! : undefined;
@@ -56,16 +56,16 @@ export async function readAdminReferences(name: string, request: AdminControlReq
 }
 export async function resolveAdminReference(name: string, input: string, request: AdminControlRequest, legacyId = false): Promise<Required<Pick<AdminReference, "id" | "publicReference">>> {
   const kind = adminReferenceKinds[name];
-  if (!kind) throw new AdminDisplayError(t("No reference can be entered here.", "Aucune référence ne peut être saisie ici."));
+  if (!kind) throw new AdminDisplayError("No reference can be entered here.", "Aucune référence ne peut être saisie ici.");
   const value = input.trim();
-  if (!legacyId && !isValidReference(value, kind)) throw new AdminDisplayError(t("Check the nine characters printed on the record.", "Vérifiez les neuf caractères affichés sur le dossier."));
-  if (legacyId && (!value || value.length > 128 || /[\u0000-\u001f\u007f]/.test(value))) throw new AdminDisplayError(t("Check the older reference and try again.", "Vérifiez l’ancienne référence puis réessayez."));
+  if (!legacyId && !isValidReference(value, kind)) throw new AdminDisplayError("Check the nine characters printed on the record.", "Vérifiez les neuf caractères affichés sur le dossier.");
+  if (legacyId && (!value || value.length > 128 || /[\u0000-\u001f\u007f]/.test(value))) throw new AdminDisplayError("Check the older reference and try again.", "Vérifiez l’ancienne référence puis réessayez.");
   const reference = legacyId ? value : normalizeReference(value)!;
   const result = await request<unknown>("/api/references/resolve", true, "POST", { kind, reference, legacyId });
-  if (!result || typeof result !== "object") throw new AdminDisplayError(t("Could not verify this reference.", "Impossible de vérifier cette référence."));
+  if (!result || typeof result !== "object") throw new AdminDisplayError("Could not verify this reference.", "Impossible de vérifier cette référence.");
   const row = result as Record<string, unknown>;
   if (row.kind !== kind || typeof row.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(row.id) || typeof row.publicReference !== "string" || !isValidReference(row.publicReference, kind) ||
-      (legacyId ? row.id !== value : normalizeReference(row.publicReference) !== reference)) throw new AdminDisplayError(t("This reference did not match the record. Refresh before continuing.", "Cette référence ne correspond pas au dossier. Actualisez avant de continuer."));
+      (legacyId ? row.id !== value : normalizeReference(row.publicReference) !== reference)) throw new AdminDisplayError("This reference did not match the record. Refresh before continuing.", "Cette référence ne correspond pas au dossier. Actualisez avant de continuer.");
   knownReferences.set(cacheKey(name, row.id), normalizeReference(row.publicReference)!);
   return { id: row.id, publicReference: normalizeReference(row.publicReference)! };
 }

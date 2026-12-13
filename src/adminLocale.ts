@@ -36,5 +36,5 @@ export function t(english: string, french: string): string {
 }
 
 export function formatAdminDateTime(value: string | number | Date): string {
-  return new Date(value).toLocaleString(language.value === 'fr' ? 'fr-FR' : undefined)
+  return new Date(value).toLocaleString(t('en-US', 'fr-FR'))
 }

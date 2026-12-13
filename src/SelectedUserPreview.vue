@@ -2,7 +2,8 @@
 import { computed, useId } from 'vue'
 import AccountProviderCard from './AccountProviderCard.vue'
 import AdminIcon from './AdminIcon.vue'
-import { t } from './adminLocale'
+import { adminLanguage, t } from './adminLocale'
+import { formatAdminCode } from './adminControlCopy'
 import { referenceText } from './adminReferences'
 import { workspaceText } from './workspaceFrench'
 
@@ -56,7 +57,7 @@ const roleLabels = new Map([
   ['SUPER_ADMIN', 'Owner'],
 ])
 const roles = computed(() => props.user.roles.map(role =>
-  workspaceText(roleLabels.get(role) ?? role),
+  roleLabels.has(role) ? workspaceText(roleLabels.get(role)!) : formatAdminCode(role, adminLanguage.value),
 ).join(', '))
 </script>
 

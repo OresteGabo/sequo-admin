@@ -14,7 +14,8 @@ const manifest = () => ({ environment: 'LOCAL_FIXTURE', namespace: 'local-ops-v1
   scenarios: Array.from({ length: 26 }, (_, i) => {
     const category = ['catalog', 'relay', 'orders', 'returns'][i % 4];
     const resourceIds = category === 'relay' ? { parcelId: `fixture-parcel-${i}`, relayPointId: 'fixture-site' } : category === 'catalog' ? { productId: `fixture-product-${i}` } : category === 'orders' ? { orderId: `fixture-order-${i}` } : { returnId: `fixture-return-${i}` };
-    return { id: `fixture-scene-${i}`, title: `LOCAL MOCK scene ${i}`, summary: `Seed-time ${category} practice example.`, category, resourceIds, nextActions: ['Read the current record before acting.'], credentials: category === 'relay' ? (badManifest ? { accessToken: 'SENTINEL_MUST_NOT_RENDER' } : { pickupCode: '123456', qrNonce: 'local-proof-nonce' }) : {} };
+    return { id: `fixture-scene-${i}`, title: i === 1 ? '[TEST] Relay parcel: fresh' : `LOCAL MOCK scene ${i}`,
+      summary: i === 1 ? 'Current persisted status: Deposited; deposited 2026-11-08T10:00:00Z. Original scenario age: PT1H. No storage fees are assessed; reseeding never resets custody or credentials.' : `Seed-time ${category} practice example.`, category, resourceIds, nextActions: ['Read the current record before acting.'], credentials: category === 'relay' ? (badManifest ? { accessToken: 'SENTINEL_MUST_NOT_RENDER' } : { pickupCode: '123456', qrNonce: 'local-proof-nonce' }) : {} };
   }), note: 'LOCAL MOCK HTTP: descriptions are original seed metadata; no real payments.' });
 function respond(req, res, source) {
   const url = new URL(req.url, 'http://fixture');
@@ -102,16 +103,24 @@ const production = http.createServer((req, res) => {
     await page.$eval('[aria-label="Search practice scenarios"]', input => { input.value = 'fixture-parcel-1'; input.dispatchEvent(new Event('input', { bubbles: true })); });
     await page.waitForFunction(() => document.querySelectorAll('.fixture-scenario').length === 3);
     await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new Error('Fixture clipboard permission denied'); } } }));
-    await click(page, '.fixture-scenario:first-child .fixture-credentials > summary', 'Seed-time local proof values');
+    await click(page, '.fixture-scenario:first-child .fixture-credentials > summary', 'Original test codes and proof');
     assert.ok(await page.$eval('.fixture-scenario:first-child .fixture-credentials', element => element.textContent.includes('expire or be used once') && element.textContent.includes('refreshing does not renew')));
     await click(page, '.fixture-scenario:first-child .fixture-credentials button', 'Copy');
     await page.waitForFunction(() => document.querySelector('.local-fixture-guide')?.textContent.includes('Copy is unavailable'));
+    await page.click('.admin-language-switch [aria-label="Français"]');
+    await page.waitForFunction(() => document.querySelector('.fixture-scenario h3')?.textContent.includes('Colis en point relais · récent'));
+    assert.ok(await page.$eval('.fixture-scenario:first-child', element => element.innerText.includes('Statut · Déposé')));
+    assert.ok(await page.$eval('.fixture-scenario:first-child .fixture-credentials', element => element.innerText.includes('123456')));
+    assert.ok(await page.$eval('.local-fixture-guide', element => element.innerText.includes('La copie automatique est indisponible')));
+    await page.click('.admin-language-switch [aria-label="English"]');
+    await page.waitForFunction(() => document.querySelector('.fixture-scenario h3')?.textContent.includes('Relay parcel: fresh'));
     assert.equal(requests.filter(row => row.method !== 'GET').length, 0, 'Browsing/copy failure cannot seed, issue codes or write records');
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: '/tmp/sequo-local-fixture-guide-mock-http.png', fullPage: true });
     await click(page, '.fixture-scenario:first-child > button', 'Open Relay');
     await page.waitForFunction(() => location.hash === '#relay');
-    await page.waitForFunction(() => document.querySelector('.control-workspace')?.textContent.includes('fixture-parcel-1'));
+    await page.waitForSelector('.control-workspace');
+    await page.waitForFunction(() => [...document.querySelectorAll('.control-workspace')].some(workspace => workspace.innerText.includes('Deposited')));
     assert.ok(requests.some(row => row.path === '/api/relay/parcels/fixture-parcel-1'));
     await click(page, '.nav-button', 'Overview'); await page.waitForSelector('.local-fixture-guide .fixture-browse');
     badManifest = true; await click(page, '.local-fixture-guide header button', 'Refresh guide');
@@ -123,6 +132,6 @@ const production = http.createServer((req, res) => {
       assert.equal(await prod.$('.local-fixture-guide'), null); assert.equal(guideReads('PRODUCTION'), before, 'Production bundle never requests fixture data even when capability mock says enabled');
     }
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({ fixture: 'LOCAL_MOCK_HTTP_ONLY', checks: ['anonymous/non-admin manifest denial in UI', 'development-only guide', '26 scenes and15 accounts collapsed', 'category/search/no-results', 'seed-time one-use code wording', 'clipboard failure state', 'open exact linked resource', 'malformed credential manifest hidden', ...(devOnly ? [] : ['production guide unmounted/no manifest read'])], scenarios: 26, accounts: 15, mutations: requests.filter(row => row.method !== 'GET').length, pageErrors: errors.length, productionVerified: !devOnly, screenshot: '/tmp/sequo-local-fixture-guide-mock-http.png' }, null, 2));
+    console.log(JSON.stringify({ fixture: 'LOCAL_MOCK_HTTP_ONLY', checks: ['anonymous/non-admin manifest denial in UI', 'development-only guide', '26 scenes and15 accounts collapsed', 'category/search/no-results', 'seed-time one-use code wording', 'clipboard failure state', 'live translation of seeded labels and status', 'open exact linked resource', 'malformed credential manifest hidden', ...(devOnly ? [] : ['production guide unmounted/no manifest read'])], scenarios: 26, accounts: 15, mutations: requests.filter(row => row.method !== 'GET').length, pageErrors: errors.length, productionVerified: !devOnly, screenshot: '/tmp/sequo-local-fixture-guide-mock-http.png' }, null, 2));
   } finally { await browser.close(); await vite.close(); fs.rmSync(cacheDir, { recursive: true, force: true }); await new Promise(resolve => api.close(resolve)); if (production.listening) await new Promise(resolve => production.close(resolve)); }
 })().catch(error => { console.error(error); api.close(); production.close(); process.exitCode = 1; });

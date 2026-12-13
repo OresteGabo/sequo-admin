@@ -93,7 +93,7 @@ export function riderFilterValue(value?: string | null) {
   return value?.trim().toUpperCase() || 'NOT_SET'
 }
 
-export function filterRiderRoster(riders: readonly RiderRosterRow[], filters: RiderRosterFilters) {
+export function filterRiderRoster(riders: readonly RiderRosterRow[], filters: RiderRosterFilters, vehicleLabel?: (rider: RiderRosterRow) => string) {
   const query = searchKey(filters.search)
   const compact = referenceKey(query)
   return riders.filter(rider => {
@@ -102,7 +102,7 @@ export function filterRiderRoster(riders: readonly RiderRosterRow[], filters: Ri
     if (filters.workforce && riderFilterValue(rider.workforceType) !== filters.workforce) return false
     if (!query) return true
 
-    if ([rider.displayName, rider.vehicleType].some(value => searchKey(value).includes(query))) return true
+    if ([rider.displayName, rider.vehicleType, vehicleLabel?.(rider)].some(value => searchKey(value).includes(query))) return true
     return Boolean(compact) && [
       rider.publicReference,
       ...rider.missions.flatMap(mission => [mission.publicReference, mission.orderReference]),

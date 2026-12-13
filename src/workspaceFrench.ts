@@ -269,6 +269,10 @@ const french: Readonly<Record<string, string>> = {
   "Could not load users. Refresh to try again.": "Impossible de charger les utilisateurs. Actualisez pour réessayer.",
   "Could not load merchants. Refresh to try again.": "Impossible de charger les commerçants. Actualisez pour réessayer.",
   "Could not load dashboard data. Refresh to try again.": "Impossible de charger le tableau de bord. Actualisez pour réessayer.",
+  "Could not load the preparation queue. Refresh to try again.": "Impossible de charger la file de préparation. Actualisez pour réessayer.",
+  "Could not open the local workspace. Start it and try again.": "Impossible d’ouvrir l’espace de travail local. Démarrez-le, puis réessayez.",
+  "Staging": "Préproduction",
+  "PRODUCTION": "Production",
   "Could not load this section. Refresh to try again.": "Impossible de charger cette rubrique. Actualisez pour réessayer.",
 }
 

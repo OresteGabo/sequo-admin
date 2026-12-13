@@ -10,11 +10,11 @@ const emit = defineEmits<{ openOrder: [orderId: string] }>()
 const rows = ref<PaymentCheckout[]>([])
 const queueLoaded = ref(false)
 const queueBusy = ref(false)
-const queueError = ref('')
+const queueError = ref<(() => string) | null>(null)
 const lookupId = ref('')
 const detail = ref<PaymentInvestigation | null>(null)
 const detailBusy = ref(false)
-const detailError = ref('')
+const detailError = ref<(() => string) | null>(null)
 const failedCheckoutId = ref('')
 const queueHeading = ref<HTMLElement | null>(null)
 const detailHeading = ref<HTMLElement | null>(null)
@@ -87,19 +87,19 @@ function reconciliationStatus(status: string | null | undefined) {
 }
 async function refreshQueue() {
   if (queueBusy.value) return
-  queueBusy.value = true; queueError.value = ''
+  queueBusy.value = true; queueError.value = null
   try {
     const read = await readPaymentCheckoutQueue(props.request)
     if (!disposed) { rows.value = read; queueLoaded.value = true }
   }
-  catch (caught) { if (!disposed) queueError.value = message(caught) }
+  catch (caught) { if (!disposed) queueError.value = () => message(caught) }
   finally { if (!disposed) queueBusy.value = false }
 }
 async function lookup(id = lookupId.value.trim()) {
   lookupId.value = id
   const version = ++generation
   if (detail.value?.checkout.checkoutId !== id) detail.value = null
-  detailError.value = ''; failedCheckoutId.value = ''; detailBusy.value = true
+  detailError.value = null; failedCheckoutId.value = ''; detailBusy.value = true
   try {
     const read = await readPaymentCheckout(id, props.request)
     if (!disposed && version === generation) {
@@ -110,7 +110,7 @@ async function lookup(id = lookupId.value.trim()) {
   catch (caught) {
     if (!disposed && version === generation) {
       failedCheckoutId.value = id
-      detailError.value = caught instanceof AdminRequestError && caught.status === 404
+      detailError.value = () => caught instanceof AdminRequestError && caught.status === 404
         ? displayAdminError(caught, t('This payment session could not be found. Check the reference.', 'Cette session de paiement est introuvable. Vérifiez la référence.'))
         : message(caught)
     }
@@ -120,7 +120,7 @@ async function lookup(id = lookupId.value.trim()) {
 function closeCheckout() {
   generation++
   detail.value = null
-  detailError.value = ''
+  detailError.value = null
   failedCheckoutId.value = ''
   detailBusy.value = false
   lookupId.value = ''
@@ -135,7 +135,7 @@ watch(() => props.initialCheckoutId, id => { if (id) void lookup(id) }, { immedi
     <p v-if="detailBusy" role="status">{{ t('Loading payment session…', 'Chargement de la session…') }}</p>
     <div v-if="detailError">
       <p class="error-text" role="alert">
-        {{ detailError }}
+        {{ detailError() }}
         <template v-if="detail">{{ t('Showing the last loaded payment session.', 'La dernière session chargée reste affichée.') }}</template>
       </p>
       <button v-if="!detail && failedCheckoutId" type="button" class="secondary" @click="lookup(failedCheckoutId)">
@@ -200,14 +200,14 @@ watch(() => props.initialCheckoutId, id => { if (id) void lookup(id) }, { immedi
         </form>
       </details>
       <p v-if="queueError" class="error-text" role="alert">
-        {{ queueError }}
+        {{ queueError() }}
         <template v-if="rows.length">{{ t('Showing the last loaded payment sessions.', 'Les dernières sessions chargées restent affichées.') }}</template>
       </p>
       <p v-else-if="queueBusy" role="status">{{ t('Loading payment sessions…', 'Chargement des sessions de paiement…') }}</p>
       <p v-else-if="queueLoaded && !rows.length" role="status">{{ t('No payment sessions recorded.', 'Aucune session de paiement enregistrée.') }}</p>
       <div v-if="rows.length" class="table" role="table" :aria-label="t('Recent payment sessions', 'Sessions de paiement récentes')">
         <div class="table-row table-head" role="row">
-          <span role="columnheader">{{ t('Checkout', 'Session de paiement') }}</span>
+          <span role="columnheader">{{ t('Payment session', 'Session de paiement') }}</span>
           <span role="columnheader">{{ t('Provider / amount', 'Prestataire / montant') }}</span>
           <span role="columnheader">{{ t('Status / updated', 'Statut / mise à jour') }}</span>
         </div>

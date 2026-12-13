@@ -17,14 +17,14 @@ const props = defineProps<{ courierId: string; request: AdminControlRequest }>()
 const current = ref<PayPage>()
 const page = ref(0)
 const busy = ref(false)
-const error = ref('')
+const error = ref<(() => string) | null>(null)
 let generation = 0
 
 async function load(index: number) {
   if (busy.value) return
   const version = ++generation
   busy.value = true
-  error.value = ''
+  error.value = null
   try {
     const data = await props.request<PayPage>(`/api/admin/web/couriers/${encodeURIComponent(props.courierId)}/payout-history?page=${index}`)
     if (version !== generation) return
@@ -32,7 +32,7 @@ async function load(index: number) {
     current.value = data
     page.value = index
   } catch (failure) {
-    if (version === generation) error.value = displayAdminError(failure, t('Rider pay history could not be loaded.', 'Impossible de charger l’historique de rémunération.'))
+    if (version === generation) error.value = () => displayAdminError(failure, t('Rider pay history could not be loaded.', 'Impossible de charger l’historique de rémunération.'))
   } finally {
     if (version === generation) busy.value = false
   }
@@ -73,7 +73,7 @@ function amount(entry: PayEntry) {
       <button class="secondary" type="button" :disabled="busy" @click="load(page)">{{ t('Refresh', 'Actualiser') }}</button>
     </div>
     <p v-if="busy" role="status">{{ t('Loading pay history…', 'Chargement de l’historique…') }}</p>
-    <p v-if="error" class="error-text" role="alert">{{ error }}</p>
+    <p v-if="error" class="error-text" role="alert">{{ error() }}</p>
     <p v-if="current && !current.entries.length" role="status">{{ t('No pay entries on this page.', 'Aucune écriture de rémunération sur cette page.') }}</p>
     <div v-if="current?.entries.length" class="resource-table-wrap">
       <table class="resource-table">

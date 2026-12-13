@@ -1,4 +1,3 @@
-import { t } from './adminLocale.ts'
 import { AdminDisplayError } from './adminErrors.ts'
 import type { AdminControlDescriptor, AdminControlRequest } from './adminControls'
 
@@ -18,7 +17,7 @@ export type StoreDraft = StoreSettings & { weeklyEnabled: boolean; closureEnable
 export type StoreIntent = { merchantId: string; body: StoreSettings & { reason: string; expectedUpdatedAt: string; idempotencyKey: string } }
 
 const id = (value: string) => {
-  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value)) throw new AdminDisplayError('Select a valid merchant.')
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value)) throw new AdminDisplayError('Select a valid merchant.', 'Sélectionnez un commerçant valide.')
   return value
 }
 const path = (merchantId: string) => `/api/admin/web/merchants/${encodeURIComponent(id(merchantId))}/store`
@@ -69,9 +68,9 @@ export function validateStoreState(value: unknown, merchantId: string): Merchant
       (value.configured && !value.timezone) || value.history.some(c => !object(c) || typeof c.id !== 'string' || !c.id ||
         typeof c.action !== 'string' || typeof c.actorUserId !== 'string' || !c.actorUserId || typeof c.reason !== 'string' ||
         typeof c.idempotencyKey !== 'string' || !c.idempotencyKey || typeof c.createdAt !== 'string' || !instantValid(c.createdAt))) {
-    throw new AdminDisplayError(t('Store settings are unavailable or belong to another merchant. Refresh before editing.', 'Les paramètres sont indisponibles ou correspondent à un autre commerçant. Actualisez avant de les modifier.'))
+    throw new AdminDisplayError('Store settings are unavailable or belong to another merchant. Refresh before editing.', 'Les paramètres sont indisponibles ou correspondent à un autre commerçant. Actualisez avant de les modifier.')
   }
-  if (!value.configured && ((value.openingHours as unknown[]).length || (value.temporaryExceptions as unknown[]).length || value.temporaryClosure !== null)) throw new AdminDisplayError(t('Store settings are incomplete. Refresh before editing.', 'Les paramètres sont incomplets. Actualisez avant de les modifier.'))
+  if (!value.configured && ((value.openingHours as unknown[]).length || (value.temporaryExceptions as unknown[]).length || value.temporaryClosure !== null)) throw new AdminDisplayError('Store settings are incomplete. Refresh before editing.', 'Les paramètres sont incomplets. Actualisez avant de les modifier.')
   return value as MerchantStoreState
 }
 
@@ -92,35 +91,37 @@ export function storeDraft(state: MerchantStoreState): StoreDraft {
 
 export function prepareMerchantStore(merchantId: string, current: MerchantStoreState, draft: StoreDraft, key: string = crypto.randomUUID()): StoreIntent {
   id(merchantId)
-  if (current.merchantId !== merchantId || !instantValid(current.updatedAt)) throw new AdminDisplayError('Load the current merchant before saving.')
-  if (typeof draft.open !== 'boolean' || typeof draft.acceptingOrders !== 'boolean' || typeof draft.weeklyEnabled !== 'boolean' || typeof draft.closureEnabled !== 'boolean') throw new AdminDisplayError(t('Choose whether the store is open and can take orders.', 'Indiquez si la boutique est ouverte et si elle peut accepter les commandes.'))
-  if (!draft.reason.trim() || draft.reason.trim().length > 1000) throw new AdminDisplayError('Enter a reason of at most 1000 characters.')
-  try { if (!draft.timezone.trim()) throw new AdminDisplayError(); new Intl.DateTimeFormat('en', { timeZone: draft.timezone }) }
-  catch { throw new AdminDisplayError('Select a valid store timezone.') }
-  if (!/^[A-Za-z0-9._:-]{1,128}$/.test(key)) throw new AdminDisplayError(t('Review the change again before retrying.', 'Vérifiez la modification avant de réessayer.'))
+  if (current.merchantId !== merchantId || !instantValid(current.updatedAt)) throw new AdminDisplayError('Load the current merchant before saving.', 'Chargez la fiche du commerçant avant d’enregistrer.')
+  if (typeof draft.open !== 'boolean' || typeof draft.acceptingOrders !== 'boolean' || typeof draft.weeklyEnabled !== 'boolean' || typeof draft.closureEnabled !== 'boolean') throw new AdminDisplayError('Choose whether the store is open and can take orders.', 'Indiquez si la boutique est ouverte et si elle peut accepter les commandes.')
+  if (!draft.reason.trim() || draft.reason.trim().length > 1000) throw new AdminDisplayError('Enter a reason of at most 1000 characters.', 'Saisissez un motif de 1 000 caractères au maximum.')
+  const invalidTimezone = () => new AdminDisplayError('Select a valid store timezone.', 'Sélectionnez un fuseau horaire valide pour la boutique.')
+  if (!draft.timezone.trim()) throw invalidTimezone()
+  try { new Intl.DateTimeFormat('en', { timeZone: draft.timezone }) }
+  catch { throw invalidTimezone() }
+  if (!/^[A-Za-z0-9._:-]{1,128}$/.test(key)) throw new AdminDisplayError('Review the change again before retrying.', 'Vérifiez la modification avant de réessayer.')
   const days = draft.weeklyEnabled ? copy(draft.openingHours).sort((a, b) => a.dayOfWeek - b.dayOfWeek) : []
-  if (days.length && (days.length !== 7 || days.some((d, i) => d.dayOfWeek !== i + 1))) throw new AdminDisplayError('Configure all seven days, or use manual hours.')
+  if (days.length && (days.length !== 7 || days.some((d, i) => d.dayOfWeek !== i + 1))) throw new AdminDisplayError('Configure all seven days, or use manual hours.', 'Configurez les sept jours ou utilisez les horaires manuels.')
   for (const day of days) {
     if (day.closed) { day.opensAt = ''; day.closesAt = '' }
-    else if (!rangeValid(day.opensAt, day.closesAt)) throw new AdminDisplayError(t('Enter opening and closing times within the same day.', 'Les horaires d’ouverture et de fermeture doivent être dans la même journée.'))
+    else if (!rangeValid(day.opensAt, day.closesAt)) throw new AdminDisplayError('Enter opening and closing times within the same day.', 'Les horaires d’ouverture et de fermeture doivent être dans la même journée.')
   }
   const exceptions = copy(draft.temporaryExceptions).sort((a, b) => a.date.localeCompare(b.date))
-  if (exceptions.length > 100 || new Set(exceptions.map(e => e.date)).size !== exceptions.length) throw new AdminDisplayError('Use one exception per date, up to 100 dates.')
+  if (exceptions.length > 100 || new Set(exceptions.map(e => e.date)).size !== exceptions.length) throw new AdminDisplayError('Use one exception per date, up to 100 dates.', 'Ajoutez une seule exception par date, pour 100 dates au maximum.')
   for (const e of exceptions) {
-    if (!dateValid(e.date)) throw new AdminDisplayError('Select a valid date for each exception.')
-    if (!e.closed && !rangeValid(e.opensAt ?? '', e.closesAt ?? '')) throw new AdminDisplayError('Exception hours must open and close on the same day.')
+    if (!dateValid(e.date)) throw new AdminDisplayError('Select a valid date for each exception.', 'Sélectionnez une date valide pour chaque exception.')
+    if (!e.closed && !rangeValid(e.opensAt ?? '', e.closesAt ?? '')) throw new AdminDisplayError('Exception hours must open and close on the same day.', 'Pour chaque exception, les heures d’ouverture et de fermeture doivent être le même jour.')
     e.id = e.id ?? `date-${e.date}`
     if (e.closed) { e.opensAt = null; e.closesAt = null }
     e.reason = e.reason?.trim() || null
-    if ((e.reason?.length ?? 0) > 1000) throw new AdminDisplayError('Exception reasons must be at most 1000 characters.')
+    if ((e.reason?.length ?? 0) > 1000) throw new AdminDisplayError('Exception reasons must be at most 1000 characters.', 'Le motif d’une exception doit comporter 1 000 caractères au maximum.')
   }
   let closure = draft.closureEnabled ? copy(draft.temporaryClosure) : null
   if (draft.closureEnabled) {
-    if (!closure || !instantValid(closure.startsAt) || !instantValid(closure.endsAt) || Date.parse(closure.startsAt) >= Date.parse(closure.endsAt)) throw new AdminDisplayError(t('Enter a start and end time. The end must come after the start.', 'Indiquez un début et une fin. La fin doit être après le début.'))
+    if (!closure || !instantValid(closure.startsAt) || !instantValid(closure.endsAt) || Date.parse(closure.startsAt) >= Date.parse(closure.endsAt)) throw new AdminDisplayError('Enter a start and end time. The end must come after the start.', 'Indiquez un début et une fin. La fin doit être après le début.')
     closure.id = closure.id ?? 'temporary-closure'; closure.reason = closure.reason?.trim() || null
-    if ((closure.reason?.length ?? 0) > 1000) throw new AdminDisplayError('Closure reasons must be at most 1000 characters.')
+    if ((closure.reason?.length ?? 0) > 1000) throw new AdminDisplayError('Closure reasons must be at most 1000 characters.', 'Le motif de fermeture doit comporter 1 000 caractères au maximum.')
   }
-  if ((draft.closureReason?.trim().length ?? 0) > 1000) throw new AdminDisplayError('The closure note must be at most 1000 characters.')
+  if ((draft.closureReason?.trim().length ?? 0) > 1000) throw new AdminDisplayError('The closure note must be at most 1000 characters.', 'La note de fermeture doit comporter 1 000 caractères au maximum.')
   return { merchantId, body: { open: draft.open, acceptingOrders: draft.acceptingOrders, timezone: draft.timezone,
     openingHours: days, temporaryExceptions: exceptions, temporaryClosure: closure, closureReason: draft.closureReason?.trim() || null,
     reason: draft.reason.trim(), expectedUpdatedAt: current.updatedAt, idempotencyKey: key } }
@@ -140,10 +141,10 @@ export function restoreMerchantStoreIntent(value: unknown, merchantId: string): 
 
 export async function writeMerchantStore(intent: StoreIntent, request: AdminControlRequest, acknowledged: () => void): Promise<MerchantStoreState> {
   const result = await request<{ record: unknown; operation: StoreChange }>(path(intent.merchantId), true, 'PUT', copy(intent.body))
-  if (!result?.operation || result.operation.idempotencyKey !== intent.body.idempotencyKey) throw new AdminDisplayError(t('The save could not be confirmed. Refresh and check the current settings.', 'L’enregistrement reste à confirmer. Actualisez et vérifiez les paramètres.'))
+  if (!result?.operation || result.operation.idempotencyKey !== intent.body.idempotencyKey) throw new AdminDisplayError('The save could not be confirmed. Refresh and check the current settings.', 'L’enregistrement reste à confirmer. Actualisez et vérifiez les paramètres.')
   validateStoreState(result.record, intent.merchantId)
   acknowledged()
   const fresh = await readMerchantStore(intent.merchantId, request)
-  if (!fresh.history.some(change => change.idempotencyKey === intent.body.idempotencyKey)) throw new AdminDisplayError(t('Change received. Refresh to check the history before making another change.', 'Demande reçue. Actualisez l’historique avant toute autre modification.'))
+  if (!fresh.history.some(change => change.idempotencyKey === intent.body.idempotencyKey)) throw new AdminDisplayError('Change received. Refresh to check the history before making another change.', 'Demande reçue. Actualisez l’historique avant toute autre modification.')
   return fresh
 }

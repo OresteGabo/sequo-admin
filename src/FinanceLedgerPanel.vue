@@ -10,7 +10,7 @@ const sourceType = ref<FinanceSourceType>('DeliveryMission')
 const sourceId = ref('')
 const result = ref<FinanceSourceRead | null>(null)
 const busy = ref(false)
-const error = ref('')
+const error = ref<(() => string) | null>(null)
 let disposed = false
 onUnmounted(() => { disposed = true })
 const financeLabels: Record<string, readonly [string, string]> = {
@@ -45,7 +45,10 @@ function label(value: string) {
 function entryDescription(value: string) {
   if (Object.hasOwn(entryDescriptions, value)) return t(...entryDescriptions[value]!)
   const storageDays = /^Relay storage fee accrued for (\d+) chargeable day\(s\)\.$/.exec(value)?.[1]
-  if (storageDays) return t(`Storage fee for ${storageDays} billable day(s).`, `Frais de stockage pour ${storageDays} jour(s) facturable(s).`)
+  if (storageDays) {
+    return storageDays === '1' ? t('Storage fee for one billable day.', 'Frais de stockage pour un jour facturable.')
+      : t(`Storage fee for ${storageDays} billable days.`, `Frais de stockage pour ${storageDays} jours facturables.`)
+  }
   const contribution = /^SEQUO shortfall after (\d+) CFA of the order's delivery fee was allocated to this mission\.$/.exec(value)?.[1]
   if (contribution) {
     return t(`Delivery cost covered by Sequo after ${contribution} CFA was allocated from the order’s delivery fee.`,
@@ -60,12 +63,12 @@ const timestamp = (value: string | undefined) => value ? formatAdminDateTime(val
 async function refresh() {
   if (busy.value) return
   const kind = sourceType.value; const id = sourceId.value.trim()
-  busy.value = true; error.value = ''; result.value = null
+  busy.value = true; error.value = null; result.value = null
   try {
     const read = await readFinanceSource(kind, id, props.request)
     if (!disposed) result.value = read
   } catch (caught) {
-    if (!disposed) error.value = displayAdminError(caught, t('Finance records could not be read. Refresh to try again.', 'Impossible de consulter les pièces comptables. Actualisez pour réessayer.'))
+    if (!disposed) error.value = () => displayAdminError(caught, t('Finance records could not be read. Refresh to try again.', 'Impossible de consulter les pièces comptables. Actualisez pour réessayer.'))
   } finally { if (!disposed) busy.value = false }
 }
 </script>
@@ -79,11 +82,11 @@ async function refresh() {
       <label>{{ t('Record reference', 'Référence du dossier') }}<AdminReferenceInput :key="sourceType" v-model="sourceId" :field="referenceField(sourceType === 'DeliveryMission' ? 'missionId' : 'subOrderId', t('Record reference', 'Référence du dossier'))" :request="request" :disabled="busy" /></label>
       <button type="submit" :disabled="busy || !sourceId.trim()">{{ busy ? t('Loading accounting records…', 'Chargement des pièces comptables…') : t('Find accounting records', 'Consulter les pièces comptables') }}</button>
     </form>
-    <p v-if="error" class="error-text" role="alert">{{ error }}</p>
+    <p v-if="error" class="error-text" role="alert">{{ error() }}</p>
     <p v-if="!result && !busy && !error">{{ t('Choose a record to view its amounts.', 'Choisissez un dossier pour voir ses montants.') }}</p>
     <article v-if="result" class="finance-card">
       <h4>{{ label(result.sourceType) }} · {{ referenceText(result.snapshot ?? result.ledger?.[0], result.snapshot ? 'id' : 'sourceId') }}</h4>
-      <p v-for="message in result.errors" :key="message" class="error-text" role="alert">{{ message }}</p>
+      <p v-for="issue in result.errors" :key="issue.message" class="error-text" role="alert">{{ displayAdminError(issue, unavailable()) }}</p>
       <template v-if="result.snapshot">
         <h4>{{ t('Commission at the time of order', 'Commission du commerçant enregistrée à la commande') }}</h4>
         <p>{{ t('Order', 'Commande') }} {{ referenceText(result.snapshot, 'orderId') }} {{ t('· Merchant', '· Commerçant') }} {{ referenceText(result.snapshot, 'merchantId') }} · {{ label(result.snapshot.status) }} · {{ timestamp(result.snapshot.updatedAt) }}</p>

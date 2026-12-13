@@ -9,7 +9,7 @@ import BusinessPolicyRows from './BusinessPolicyRows.vue'
 const props = defineProps<{ request: AdminControlRequest; planId?: string; refreshKey?: number }>()
 const data = ref<BusinessParameters>()
 const loading = ref(false)
-const failed = ref('')
+const failed = ref<(() => string) | null>(null)
 let generation = 0
 const subscription = computed(() => data.value?.parameters?.find(parameter => parameter.key === 'subscriber-discounts'))
 const rules = computed(() => subscription.value?.effectiveValues['Customer eligibility'] ? t(...planEligibility) : '')
@@ -20,7 +20,7 @@ const groups = computed(() => (data.value?.parameters ?? [])
 
 async function load() {
   const current = ++generation
-  failed.value = ''
+  failed.value = null
   loading.value = true
   try {
     const response = await props.request<BusinessParameters>('/api/admin/web/business-parameters')
@@ -28,7 +28,7 @@ async function load() {
   } catch (failure) {
     if (current === generation) {
       data.value = undefined
-      failed.value = displayAdminError(failure, t('Benefit rules are unavailable. Refresh to try again.', 'Les conditions des avantages sont indisponibles. Actualisez pour réessayer.'))
+      failed.value = () => displayAdminError(failure, t('Benefit rules are unavailable. Refresh to try again.', 'Les conditions des avantages sont indisponibles. Actualisez pour réessayer.'))
     }
   } finally {
     if (current === generation) loading.value = false
@@ -42,7 +42,7 @@ onBeforeUnmount(() => { generation++ })
   <article class="panel">
     <h3>{{ planId ? t('Who gets this discount', 'Qui a droit à cette réduction') : t('Subscription and referral rules', 'Conditions d’abonnement et de parrainage') }}</h3>
     <p v-if="loading && !data" role="status">{{ t('Loading benefit rules…', 'Chargement des conditions des avantages…') }}</p>
-    <p v-else-if="failed" class="error-text" role="alert">{{ failed }}</p>
+    <p v-else-if="failed" class="error-text" role="alert">{{ failed() }}</p>
     <template v-else-if="planId">
       <p v-if="planRule">{{ planRule }}</p>
       <p v-if="rules">{{ rules }}</p>
