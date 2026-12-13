@@ -82,7 +82,9 @@ watch(open, (visible, _previous, onCleanup) => {
           <dd><AccountProviderCard :provider="account.provider" compact /></dd>
         </div>
       </dl>
+      <slot name="release" />
       <footer class="account-popover-actions">
+        <slot name="actions" />
         <button type="button" class="text-button" @click="emit('signOut')">
           <AdminIcon name="logout" :size="17" />{{ workspaceText('Sign out') }}
         </button>
@@ -131,6 +133,14 @@ watch(open, (visible, _previous, onCleanup) => {
 .account-popover-data > div { display: grid; grid-template-columns: 1fr 1.2fr; align-items: center; gap: 8px; }
 .account-popover-data dt { color: var(--muted); font-size: 12px; }
 .account-popover-data dd { margin: 0; font-size: 12px; font-weight: 550; overflow-wrap: anywhere; }
-.account-popover-actions { border-top: 1px solid var(--line); background: var(--dispatch-tint); padding: 5px 9px; }
-.account-popover-actions button { padding: 6px 7px; color: var(--ink-soft); gap: 8px; }
+.account-popover-actions { display: grid; border-top: 1px solid var(--line); background: var(--dispatch-tint); padding: 5px 9px; }
+.account-popover-actions button,
+.account-popover-actions :deep(.apple-link-trigger) {
+  justify-content: flex-start;
+  margin: 0;
+  padding: 6px 7px;
+  color: var(--ink-soft);
+  gap: 8px;
+  text-align: start;
+}
 </style>

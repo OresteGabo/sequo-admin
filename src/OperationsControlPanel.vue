@@ -10,6 +10,7 @@ import AdminIcon from "./AdminIcon.vue";
 import { adminLanguage, formatAdminDateTime, t } from "./adminLocale";
 import { translateAdminControlCopy } from "./adminControlCopy";
 import AdminReferenceInput from "./AdminReferenceInput.vue";
+import AdminOrderDetails from "./AdminOrderDetails.vue";
 import { hasAdminReference, referenceText, referenceDisplayValue, referenceDisplayTree, referenceForId, referenceSearchQuery, humanRecordEntries } from "./adminReferences";
 import CatalogOptionsEditor from "./CatalogOptionsEditor.vue";
 import MerchantStoreEditor from "./MerchantStoreEditor.vue";
@@ -69,6 +70,7 @@ const busy = ref(false);
 const error = ref("");
 const notice = ref("");
 const search = ref("");
+const isOrderDetail = computed(() => selected.value?.id === "order-detail");
 const isActivityHistory = computed(() => selected.value?.id === "activity-journal");
 const isNotificationInbox = computed(() => selected.value?.id === "notification-inbox");
 const inboxFiltersOpen = ref(false);
@@ -113,6 +115,12 @@ const reasonSuggestions = computed(() => adminReasonSuggestions(selected.value?.
 const needsActionReason = computed(() => reasonSuggestions.value.length > 0 && !String(actionValues.reason ?? '').trim());
 const readFields = computed(() => props.recordId ? [] : selected.value?.read?.fields?.filter((field) => !boundField(field.name)) ?? []);
 const catalogMerchantInputId = useId();
+const orderInputId = useId();
+const orderReferenceInput = ref<InstanceType<typeof AdminReferenceInput> | null>(null);
+const orderLookup = computed(() => isOrderDetail.value ? readFields.value.find(field => field.name === "orderId") : undefined);
+function submitOrderLookup() {
+  if (orderReferenceInput.value?.referenceReady && readValues.orderId) void refresh();
+}
 const catalogFilters = computed(() => {
   if (selected.value?.id !== "catalog-products") return;
   const merchant = readFields.value.find((field) => field.name === "merchantId");
@@ -855,8 +863,8 @@ defineExpose({ refresh, openControl, working });
           <h3>{{ deliveryMission && selectedRecord ? referenceText(selectedRecord) : controlCopy(selected.label) }}</h3>
           <p>{{ controlCopy(selected.description) }}</p>
         </div>
-        <button v-if="deliveryMission" class="icon-button secondary" type="button" :disabled="loading || busy"
-          :aria-label="t('Refresh delivery details', 'Actualiser le détail de la livraison')" @click="refresh">
+        <button v-if="deliveryMission || (isOrderDetail && !orderLookup)" class="icon-button secondary" type="button" :disabled="loading || busy"
+          :aria-label="deliveryMission ? t('Refresh delivery details', 'Actualiser le détail de la livraison') : t('Refresh order details', 'Actualiser le détail de la commande')" @click="refresh">
           <AdminIcon name="refresh" :size="17" :class="{ spinning: loading }" />
         </button>
         <span v-else-if="lastReadTime" class="subtle">{{ t("Updated", "Mis à jour à") }} {{ lastReadTime }}</span>
@@ -871,8 +879,22 @@ defineExpose({ refresh, openControl, working });
         </p>
       </div>
       <template v-else>
+        <form v-if="orderLookup" class="control-filter-grid order-lookup" @submit.prevent="submitOrderLookup">
+          <label :for="orderInputId">{{ t('Order reference', 'Référence de la commande') }}</label>
+          <AdminReferenceInput
+            ref="orderReferenceInput"
+            v-model="readValues[orderLookup.name]"
+            class="order-lookup-reference"
+            :input-id="orderInputId"
+            :field="orderLookup"
+            :request="request"
+          />
+          <button type="submit" class="secondary" :disabled="loading || !readValues.orderId || !orderReferenceInput?.referenceReady">
+            <AdminIcon name="search" :size="16" />{{ t('Load order', 'Charger la commande') }}
+          </button>
+        </form>
         <form
-          v-if="!deliveryMission && !isActivityHistory && readFields.length"
+          v-else-if="!deliveryMission && !isActivityHistory && readFields.length"
           v-show="!isNotificationInbox || inboxFiltersOpen"
           :id="isNotificationInbox ? 'notification-inbox-filters' : undefined"
           class="control-filter-grid"
@@ -953,7 +975,7 @@ defineExpose({ refresh, openControl, working });
         <p v-if="selected.id === 'account-deletion-case' && selectedRecord?.accessRevocationDeferred" class="notice-text" role="status">
           {{ t('Access remains active while protected responsibilities are reassigned. Check the linked account before approving this request.', 'L’accès reste actif pendant la réaffectation des responsabilités protégées. Vérifiez le compte associé avant d’approuver la demande.') }}
         </p>
-        <div v-if="selected.read && !deliveryMission" class="resource-toolbar">
+        <div v-if="selected.read && !deliveryMission && !isOrderDetail" class="resource-toolbar">
           <div v-if="!scopedRecord">
             <strong>{{ visibleRecords.length }}</strong>
             <span class="subtle">{{
@@ -1005,6 +1027,12 @@ defineExpose({ refresh, openControl, working });
         <div v-if="loading" class="empty-state compact-empty" role="status">
           <span class="loader" />{{ t('Loading current records…', 'Chargement des dossiers actuels…') }}
         </div>
+        <template v-else-if="isOrderDetail">
+          <AdminOrderDetails v-if="selectedRecord" :record="selectedRecord" />
+          <p v-else-if="!error" class="subtle">
+            {{ t('Enter an order reference to see its details.', 'Saisissez une référence pour voir le détail de la commande.') }}
+          </p>
+        </template>
         <div
           v-else-if="selected.read && !visibleRecords.length && !error"
           class="empty-state compact-empty"
@@ -1323,7 +1351,7 @@ defineExpose({ refresh, openControl, working });
             </button>
           </form>
         </div>
-        <details v-if="selectedRecord && !isActivityHistory" class="record-details">
+        <details v-if="selectedRecord && !isActivityHistory && !isOrderDetail" class="record-details">
           <summary>{{ t('Selected record details', 'Détails du dossier sélectionné') }}</summary>
           <dl>
             <div v-for="([key, value]) in humanRecordEntries(selectedRecord)" :key="key">

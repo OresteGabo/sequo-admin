@@ -47,7 +47,6 @@
 }
 .admin-shell .sidebar .brand-logo { width: 111px; filter: brightness(0) invert(1) }
 .admin-shell .sidebar .brand-caption { color: #e6dfd0; letter-spacing: .6px; font-size: 9px; margin-top: 1px }
-.admin-shell .sidebar-account small,
 .admin-shell .nav-group-label, .admin-shell .release-identity, .admin-shell .build-id {
   color: var(--muted);
 }
@@ -74,14 +73,6 @@
   font-variant-numeric: tabular-nums;
   color: #594019;
   background: transparent;
-}
-.admin-shell .sidebar-bottom { padding: 8px 12px }
-.admin-shell .sidebar-account { padding: 3px 0 }
-.admin-shell .sidebar-account .icon-button { padding: 4px }
-.admin-shell .user-avatar {
-  border: 0;
-  background: var(--dispatch-selected);
-  color: var(--ink-soft);
 }
 .admin-shell .topbar {
   height: 58px;
@@ -352,7 +343,6 @@
   align-items: baseline;
   gap: 4px;
 }
-.admin-shell .sidebar-account :is(strong,small) { white-space: normal; overflow-wrap: anywhere }
 .admin-shell .sidebar .sidebar-close { color: #faf8f1; }
 .admin-shell .workspace-heading-copy { display: flex; align-items: center; gap: 12px; min-width: 0 }
 .admin-shell .workspace-sticker {
@@ -456,4 +446,27 @@
 }
 @media (max-width: 920px) {
   .admin-shell .page-actions .add-partner { min-height: 38px; }
+}
+
+.admin-shell .order-lookup {
+  --order-lookup-control-height: 38px;
+  grid-template-columns: minmax(0, 25rem) max-content;
+  grid-template-areas: "label ." "reference submit";
+  align-items: start;
+  row-gap: 6px;
+}
+.order-lookup > label { grid-area: label }
+.order-lookup-reference { grid-area: reference }
+.order-lookup-reference > input { height: var(--order-lookup-control-height) }
+.admin-shell .order-lookup > button {
+  grid-area: submit;
+  align-self: start;
+  height: var(--order-lookup-control-height);
+}
+@media (max-width: 540px) {
+  .admin-shell .order-lookup {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "label" "reference" "submit";
+  }
+  .admin-shell .order-lookup > button { justify-self: start }
 }

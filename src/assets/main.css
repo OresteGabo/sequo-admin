@@ -785,54 +785,6 @@ a {
   font-size: 11px;
   color: #4b8765;
 }
-.sidebar-bottom {
-  flex: 0 0 auto;
-  border-top: 1px solid var(--line);
-  padding: 13px 4px;
-}
-.sidebar-account {
-  display: flex;
-  gap: 9px;
-  align-items: center;
-  padding: 5px 3px;
-}
-.user-avatar {
-  display: inline-grid;
-  place-items: center;
-  background: #eaf1ec;
-  color: #53735d;
-  border: 1px solid #dae6de;
-  font-size: 12px;
-  font-weight: 650;
-  border-radius: 50%;
-  width: 33px;
-  height: 33px;
-  flex: 0 0 auto;
-}
-.sidebar-account > span:nth-child(2) {
-  flex: 1;
-  min-width: 0;
-}
-.sidebar-account strong,
-.sidebar-account small {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.sidebar-account strong {
-  font-size: 12px;
-  font-weight: 550;
-}
-.sidebar-account small {
-  color: #96a198;
-  font-size: 11px;
-  margin-top: 3px;
-}
-.sidebar-account .icon-button {
-  width: 28px;
-  min-height: 30px;
-}
 .release-identity {
   display: flex;
   align-items: center;
@@ -840,7 +792,7 @@ a {
   gap: 5px;
   color: #86968a;
   font-size: 11px;
-  margin: 0 5px 10px;
+  margin: 0 16px 10px;
 }
 .build-id {
   display: block;
@@ -2120,8 +2072,7 @@ fieldset {
 .metric-card > p,
 .metric-label,
 .chart-day,
-.overview-footer,
-.sidebar-account small {
+.overview-footer {
   color: #6f8075;
 }
 .resource-table td {

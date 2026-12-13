@@ -40,7 +40,7 @@ import type { RiderRosterPane } from "./riderRoster";
 import AccountProviderCard from "./AccountProviderCard.vue";
 import SelectedUserPreview from "./SelectedUserPreview.vue";
 import OwnerAppleLinkDialog from "./OwnerAppleLinkDialog.vue";
-import { adminTierLabel, canManagePersonnel, hasAdminRole, isOwner } from "./adminPermissions";
+import { canManagePersonnel, hasAdminRole, isOwner } from "./adminPermissions";
 import PartnerOnboardingPanel from "./PartnerOnboardingPanel.vue";
 import type { PartnerKind, PartnerOperation } from "./partnerOnboarding";
 import RelayAdministrationPanel from "./RelayAdministrationPanel.vue";
@@ -2772,34 +2772,6 @@ function onWorkspaceLocation() {
           </button>
         </div>
       </nav>
-      <div class="sidebar-bottom">
-        <div v-if="releaseId && releaseEnvironment" class="release-identity">
-          <span class="status-dot" />{{ w(releaseEnvironmentLabel)
-          }}<span class="build-id" :title="releaseId">{{ releaseId }}</span>
-        </div>
-        <div class="sidebar-account">
-          <span class="user-avatar">{{ userInitials }}</span
-          ><span
-            ><strong>{{ currentUser?.displayName || "SEQUO Admin" }}</strong
-            ><small>{{
-              w(adminTierLabel(currentUser?.roles || []))
-            }}</small></span
-          ><button
-            class="icon-button"
-            type="button"
-            :aria-label="w('Sign out')"
-            :title="w('Sign out')"
-            @click="signOut"
-          >
-            <AdminIcon name="logout" :size="18" />
-          </button>
-        </div>
-        <OwnerAppleLinkDialog
-          v-if="currentUser?.active && isOwner(currentUser.roles)"
-          :key="currentUser.id"
-          :request="() => apiRequest('/api/admin-auth/apple-link', true, 'POST')"
-        />
-      </div>
     </aside>
     <span
       v-for="kind in partnerKinds"
@@ -2844,7 +2816,17 @@ function onWorkspaceLocation() {
           </button>
           <AdminLanguageSwitch />
           <AdminProfileMenu v-if="currentUser" :key="currentUser.id" :account="currentUser"
-            :initials="userInitials" @sign-out="signOut" />
+            :initials="userInitials" @sign-out="signOut">
+            <template v-if="releaseId && releaseEnvironment" #release>
+              <div class="release-identity">
+                <span class="status-dot" />{{ w(releaseEnvironmentLabel) }}
+                <span class="build-id" :title="releaseId">{{ releaseId }}</span>
+              </div>
+            </template>
+            <template v-if="currentUser.active && isOwner(currentUser.roles)" #actions>
+              <OwnerAppleLinkDialog :request="() => apiRequest('/api/admin-auth/apple-link', true, 'POST')" />
+            </template>
+          </AdminProfileMenu>
         </div>
       </header>
       <div class="workspace-content" :class="{ 'dispatch-overview': active.id === 'dashboard' }">
