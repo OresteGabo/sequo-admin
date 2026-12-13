@@ -9,6 +9,10 @@
   --dispatch-attention: #f6edde;
   --dispatch-focus: #ab762e;
   --dispatch-positive: #4f795a;
+  --dispatch-row-alternate: #f5f1e8;
+  --dispatch-row-hover: #f1e9db;
+  --dispatch-row-selected: #ebdec4;
+  --dispatch-row-marker: #9a6b27;
   --green: #795017;
   --green-dark: #654214;
   --green-ink: #594019;
@@ -185,18 +189,45 @@
 .admin-shell .table-row strong { color: var(--ink); font-size: 13px; font-weight: 640 }
 .admin-shell .table-row small, .admin-shell .resource-table td small { color: var(--muted) }
 .admin-shell .table-head, .admin-shell .resource-table th { color: var(--ink-soft); font-weight: 630; font-size: 12px }
-.admin-shell .selectable-row { background: var(--surface); border-radius: 0 }
-.admin-shell .selectable-row:hover, .admin-shell .resource-table tbody tr:hover { background: #f6f0e5 }
+.admin-shell .selectable-row { border-radius: 0 }
+.admin-shell .table > .table-row:not(.table-head),
+.admin-shell :is(.resource-table, .relay-table) > tbody > tr {
+  background-color: var(--surface);
+}
+.admin-shell .table > .table-row:nth-child(odd):where(:not(.table-head)),
+.admin-shell :is(.resource-table, .relay-table) > tbody > tr:nth-child(even) {
+  background-color: var(--dispatch-row-alternate);
+}
+.admin-shell .table > .selectable-row:hover,
+.admin-shell .resource-table > tbody > tr:hover {
+  background-color: var(--dispatch-row-hover);
+}
+.admin-shell .table > .selectable-row.row-selected,
+.admin-shell .resource-table > tbody > tr.row-selected {
+  background-color: var(--dispatch-row-selected);
+}
+.admin-shell .table > .selectable-row.row-selected,
+.admin-shell .resource-table > tbody > tr.row-selected > td:first-child {
+  box-shadow: inset 3px 0 0 var(--dispatch-row-marker);
+}
+.admin-shell .table > .selectable-row:focus-visible { outline-offset: -2px }
 .admin-shell .resource-table td, .admin-shell .resource-table th { border-color: var(--line); padding: 8px 10px }
 .admin-shell .resource-table td { color: var(--ink-soft) }
 .admin-shell .resource-table td strong { color: var(--ink); font-weight: 640 }
-.admin-shell .resource-table .row-selected { background: var(--dispatch-attention) }
 .admin-shell .table-row.order-row { grid-template-columns: minmax(0, 1.35fr) minmax(0, .62fr) minmax(0, .7fr) minmax(0, .85fr) }
 .admin-shell .table-row.order-row > :nth-child(3) { text-align: right; font-variant-numeric: tabular-nums }
-.admin-shell .workspace-content > .panel > input[type=search] { max-width: 640px; }
-.admin-shell .split-panel:has(> .table[aria-label="Order list"]) { gap: 14px; margin-top: 12px }
+.admin-shell .workspace-primary > .panel > input[type=search] { max-width: 640px; }
+.admin-shell .workspace-layer-header {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  margin-bottom: 17px;
+}
+.admin-shell .workspace-layer-header h1 { margin: 0; font-size: 30px; letter-spacing: -.8px }
+.admin-shell .workspace-back-icon { transform: scaleX(-1) }
+.admin-shell .orders-split-panel { gap: 14px; margin-top: 12px }
 @media (min-width: 1080px) {
-  .admin-shell .split-panel:has(> .table[aria-label="Order list"]) {
+  .admin-shell .orders-split-panel {
     grid-template-columns: minmax(0, 1fr) minmax(250px, 310px);
   }
 }
@@ -206,7 +237,7 @@
   border-radius: 3px;
   padding: 13px 15px;
 }
-.admin-shell .split-panel:has(> .table[aria-label="Order list"]) .detail-card {
+.admin-shell .orders-split-panel .detail-card {
   align-self: start;
   background: var(--dispatch-attention);
   border-top: 3px solid #9a6b27;

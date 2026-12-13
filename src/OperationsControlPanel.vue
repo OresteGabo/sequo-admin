@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { canManageAccount, grantableRoles, hasAdminRole, isOwner } from "./adminPermissions";
+import ActivityHistorySearch from "./ActivityHistorySearch.vue";
 import AdminIcon from "./AdminIcon.vue";
 import { adminLanguage, formatAdminDateTime, t } from "./adminLocale";
 import { translateAdminControlCopy } from "./adminControlCopy";
@@ -29,17 +30,20 @@ const props = defineProps<{
   actorId: string;
   roles: readonly string[];
   refreshKey?: number;
+  toolLayer?: boolean;
+  initialControl?: string;
+  initialValues?: AdminControlValues;
+  deliveryMission?: string;
 }>();
 const emit = defineEmits<{ changed: [] }>();
 const services = computed(() =>
   adminControlsFor(props.category, props.roles),
 );
-const selectedId = ref("");
-const selected = computed(
-  () =>
-    services.value.find((item) => item.id === selectedId.value) ??
-    services.value[0],
-);
+const selectedId = ref(initialTool());
+const selected = computed(() => {
+  if (props.toolLayer && services.value.length > 1 && !selectedId.value) return undefined;
+  return services.value.find((item) => item.id === selectedId.value) ?? services.value[0];
+});
 const readValues = reactive<AdminControlValues>({});
 const actionValues = reactive<AdminControlValues>({});
 const records = ref<Record<string, unknown>[]>([]);
@@ -49,8 +53,12 @@ const busy = ref(false);
 const error = ref("");
 const notice = ref("");
 const search = ref("");
+const isActivityHistory = computed(() => selected.value?.id === "activity-journal");
+const activityPage = computed(() => Number(readValues.page ?? 0));
+const hasOlderActivity = computed(() => activityPage.value < 100000 && records.value.length === Number(readValues.limit ?? 50));
 const actionId = ref("");
 const confirmationOpen = ref(false);
+const working = computed(() => busy.value || confirmationOpen.value);
 const reviewedValues = ref<AdminControlValues | null>(null);
 const confirmationDialog = ref<HTMLElement | null>(null);
 let confirmationTrigger: HTMLElement | null = null;
@@ -171,6 +179,21 @@ const visibleRecords = computed(() => {
       )
     : records.value;
 });
+
+function applyActivitySearch(filters: AdminControlValues, query: string) {
+  if (!isActivityHistory.value || loading.value || busy.value) return;
+  reset(readValues, selected.value?.read?.fields);
+  Object.assign(readValues, filters, { page: 0 });
+  search.value = query;
+  void refresh();
+}
+
+function changeActivityPage(offset: -1 | 1) {
+  if (!isActivityHistory.value || loading.value || busy.value) return;
+  if (offset === -1 ? activityPage.value === 0 : !hasOlderActivity.value) return;
+  readValues.page = activityPage.value + offset;
+  void refresh();
+}
 
 function readAt(row: Record<string, unknown>, path: string): unknown {
   return path
@@ -298,6 +321,7 @@ const selectedIncident = computed(() => {
 });
 function canAct(item: AdminControlAction): boolean {
   if (!item.supported || (item.allowedRoles?.length && !item.allowedRoles.some(role => hasAdminRole(props.roles, role)))) return false;
+  if (props.deliveryMission && selectedRecord.value?.id !== props.deliveryMission) return false;
   if (selectedIncident.value && ['assign', 'reassign', 'assign-policy', 'offer'].includes(item.id)) return false;
   if (item.id === 'resolve-problem' || (item.id === 'cancel' && selectedIncident.value)) {
     return selectedRecord.value?.status === 'PROBLEM_REPORTED' && selectedIncident.value?.canResolveBeforePickup === true;
@@ -317,6 +341,7 @@ function canAct(item: AdminControlAction): boolean {
 const hiddenActionFields = ['idempotencyKey', 'eventId', 'expectedUpdatedAt', 'expectedRevision', 'expectedRelayPointId', 'expectedStatus'];
 function showActionField(field: AdminControlField) {
   if (hiddenActionFields.includes(field.name)) return false;
+  if (props.deliveryMission && field.name === 'missionId') return false;
   if (['deletionRequestId', 'operationId'].includes(field.name) || (selected.value?.id === 'relay-site-detail' && field.name === 'relayPointId')) return false;
   return field.name !== 'completionEvidence' || actionValues.status === 'COMPLETED';
 }
@@ -434,7 +459,17 @@ function prepareAction() {
   }
 }
 function storageKey(controlId = selected.value?.id) {
-  return `sequo_admin_control_pending:${props.actorId}:${controlId}`;
+  const missionScope = props.deliveryMission ? `:${props.deliveryMission}` : "";
+  return `sequo_admin_control_pending:${props.actorId}:${controlId}${missionScope}`;
+}
+function initialTool(): string {
+  if (props.initialControl) return props.initialControl;
+  if (!props.toolLayer) return "";
+  try {
+    return services.value.find(service => sessionStorage.getItem(storageKey(service.id)))?.id ?? "";
+  } catch {
+    return "";
+  }
 }
 function clearPending() {
   if (selected.value) sessionStorage.removeItem(storageKey());
@@ -554,7 +589,9 @@ function activateService(service?: AdminControlDescriptor) {
   pending.value = null;
   loadedProductId.value = "";
   loadedMerchantId.value = "";
+  lastReadAt.value = undefined;
   reset(readValues, service?.read?.fields);
+  if (service?.id === props.initialControl) Object.assign(readValues, props.initialValues);
   reset(actionValues);
   if (service) {
     try {
@@ -627,19 +664,6 @@ async function openControl(controlId: string, values: AdminControlValues) {
   Object.assign(readValues, values);
   await refresh();
 }
-async function openAction(
-  controlId: string,
-  nextActionId: string,
-  values: AdminControlValues,
-) {
-  await openControl(controlId, {});
-  if (pending.value || busy.value) {
-    error.value = t("Review the pending action before starting another one.", "Examinez l’action en attente avant d’en commencer une autre.");
-    return;
-  }
-  chooseAction(nextActionId);
-  Object.assign(actionValues, values);
-}
 watch(
   () => selected.value?.id,
   () => activateService(selected.value),
@@ -660,7 +684,7 @@ watch(
 onBeforeUnmount(() => {
   generation++;
 });
-defineExpose({ refresh, openControl, openAction });
+defineExpose({ refresh, openControl, working });
 </script>
 
 <template>
@@ -669,7 +693,7 @@ defineExpose({ refresh, openControl, openAction });
     class="operations-controls"
     :aria-label="t('Service controls', 'Commandes opérationnelles')"
   >
-    <div class="section-caption">
+    <div v-if="!toolLayer && !deliveryMission" class="section-caption">
       <div>
         <span class="eyebrow">{{ t('Manage this service', 'Gérer ce service') }}</span>
         <h2>{{ t('Operational controls', 'Gestion opérationnelle') }}</h2>
@@ -679,7 +703,18 @@ defineExpose({ refresh, openControl, openAction });
         {{ services.length === 1 ? t('workspace', 'espace de gestion') : t('workspaces', 'espaces de gestion') }}</span
       >
     </div>
+    <label v-if="toolLayer && !deliveryMission && services.length > 1" class="workspace-tool-picker">
+      {{ t('Choose a tool', 'Choisir un outil') }}
+      <select :value="selected?.id ?? ''" :disabled="working"
+        @change="selectedId = ($event.target as HTMLSelectElement).value">
+        <option value="" disabled>{{ t('Select a tool…', 'Sélectionner un outil…') }}</option>
+        <option v-for="service in services" :key="service.id" :value="service.id">
+          {{ controlCopy(service.label) }}{{ service.supported ? '' : t(' · unavailable', ' · indisponible') }}
+        </option>
+      </select>
+    </label>
     <div
+      v-else-if="!toolLayer && !deliveryMission"
       class="control-services"
       role="tablist"
       :aria-label="t('Service workspaces', 'Espaces de gestion')"
@@ -706,10 +741,14 @@ defineExpose({ refresh, openControl, openAction });
     <article v-if="selected" class="panel control-workspace">
       <div class="panel-heading">
         <div>
-          <h3>{{ controlCopy(selected.label) }}</h3>
+          <h3>{{ deliveryMission && selectedRecord ? referenceText(selectedRecord) : controlCopy(selected.label) }}</h3>
           <p>{{ controlCopy(selected.description) }}</p>
         </div>
-        <span v-if="lastReadTime" class="subtle">{{ t("Updated", "Mis à jour à") }} {{ lastReadTime }}</span>
+        <button v-if="deliveryMission" class="icon-button secondary" type="button" :disabled="loading || busy"
+          :aria-label="t('Refresh delivery details', 'Actualiser le détail de la livraison')" @click="refresh">
+          <AdminIcon name="refresh" :size="17" :class="{ spinning: loading }" />
+        </button>
+        <span v-else-if="lastReadTime" class="subtle">{{ t("Updated", "Mis à jour à") }} {{ lastReadTime }}</span>
       </div>
       <div v-if="!selected.supported" class="empty-state compact-empty">
         <AdminIcon name="lock" :size="28" />
@@ -722,7 +761,7 @@ defineExpose({ refresh, openControl, openAction });
       </div>
       <template v-else>
         <form
-          v-if="selected.read?.fields?.length"
+          v-if="!deliveryMission && !isActivityHistory && selected.read?.fields?.length"
           class="control-filter-grid"
           @submit.prevent="refresh"
         >
@@ -784,7 +823,7 @@ defineExpose({ refresh, openControl, openAction });
         <p v-if="selected.id === 'account-deletion-case' && selectedRecord?.accessRevocationDeferred" class="notice-text" role="status">
           {{ t('Access remains active while protected responsibilities are reassigned. Check the linked account before approving this request.', 'L’accès reste actif pendant la réaffectation des responsabilités protégées. Vérifiez le compte associé avant d’approuver la demande.') }}
         </p>
-        <div v-if="selected.read" class="resource-toolbar">
+        <div v-if="selected.read && !deliveryMission" class="resource-toolbar">
           <div>
             <strong>{{ visibleRecords.length }}</strong>
             <span class="subtle">{{
@@ -792,7 +831,16 @@ defineExpose({ refresh, openControl, openAction });
             }}</span>
           </div>
           <div class="resource-toolbar-actions">
-            <label class="search-field"
+            <ActivityHistorySearch
+              v-if="isActivityHistory"
+              :filters="readValues"
+              :query="search"
+              :actor-field="selected.read.fields?.find(field => field.name === 'actorUserId')"
+              :request="request"
+              :disabled="loading || busy"
+              @apply="applyActivitySearch"
+            />
+            <label v-else class="search-field"
               ><AdminIcon name="search" :size="16" /><input
                 v-model="search"
                 type="search"
@@ -830,6 +878,12 @@ defineExpose({ refresh, openControl, openAction });
             }}
           </p>
         </div>
+        <dl v-else-if="deliveryMission && selected.read && selectedRecord" class="delivery-record-summary">
+          <div v-for="column in selected.read.columns.filter(item => item.key !== 'deliveryCode')" :key="column.key">
+            <dt>{{ controlCopy(column.label) }}</dt>
+            <dd>{{ format(referenceDisplayValue(selectedRecord, column.key), column.format) }}</dd>
+          </div>
+        </dl>
         <div
           v-else-if="selected.read && visibleRecords.length"
           class="resource-table-wrap"
@@ -848,6 +902,7 @@ defineExpose({ refresh, openControl, openAction });
                 v-for="(row, index) in visibleRecords"
                 :key="text(readAt(row, selected.read.rowId)) || index"
                 :class="{ 'row-selected': selectedRecord === row }"
+                :aria-current="selectedRecord === row ? 'true' : undefined"
               >
                 <td v-for="column in selected.read.columns" :key="column.key">
                   {{ format(referenceDisplayValue(row, column.key), column.format) }}
@@ -865,6 +920,18 @@ defineExpose({ refresh, openControl, openAction });
             </tbody>
           </table>
         </div>
+        <nav v-if="isActivityHistory && (activityPage > 0 || hasOlderActivity)"
+          class="activity-pagination" :aria-label="t('Activity pages', 'Pages de l’historique')">
+          <button type="button" class="secondary" :aria-disabled="loading || activityPage === 0"
+            @click="changeActivityPage(-1)">
+            {{ t('Previous', 'Précédent') }}
+          </button>
+          <span class="subtle" aria-live="polite">{{ t('Page', 'Page') }} {{ activityPage + 1 }}</span>
+          <button type="button" class="secondary" :aria-disabled="loading || !hasOlderActivity"
+            @click="changeActivityPage(1)">
+            {{ t('Next', 'Suivant') }}
+          </button>
+        </nav>
         <div v-if="relatedControls.length" class="related-controls">
           <button
             v-for="link in relatedControls"
@@ -914,13 +981,13 @@ defineExpose({ refresh, openControl, openAction });
         </aside>
         <div
           v-if="
-            selected.actions.length && selected.id !== 'catalog-customizations'
+            selected.actions.length && selected.id !== 'catalog-customizations' && (!deliveryMission || selectedRecord)
           "
           class="control-action-area"
         >
           <div class="section-caption">
             <div>
-              <h3>{{ t('Actions', 'Actions') }}</h3>
+              <h3>{{ deliveryMission ? t('Delivery actions', 'Actions de livraison') : t('Actions', 'Actions') }}</h3>
               <p>
                 {{
                   selectedRecord
@@ -1114,7 +1181,7 @@ defineExpose({ refresh, openControl, openAction });
       v-if="confirmationOpen && action"
       class="modal-backdrop"
       @click.self="confirmationOpen = false"
-      @keydown.esc="confirmationOpen = false"
+      @keydown.esc.stop="confirmationOpen = false"
     >
       <section
         ref="confirmationDialog"
@@ -1143,7 +1210,10 @@ defineExpose({ refresh, openControl, openAction });
             :key="field.name"
           >
             <dt>{{ controlCopy(field.label) }}</dt>
-            <dd>{{ field.name === 'messageId' ? selectedRecord?.title ?? t("Selected message", "Message sélectionné") : hasAdminReference(field.name) ? referenceForId(field.name, reviewedValues?.[field.name]) : text(reviewedValues?.[field.name]) }}</dd>
+            <dd v-if="field.name === 'missionId' && deliveryMission">{{ referenceText(selectedRecord) }}</dd>
+            <dd v-else-if="field.name === 'messageId'">{{ selectedRecord?.title ?? t('Selected message', 'Message sélectionné') }}</dd>
+            <dd v-else-if="hasAdminReference(field.name)">{{ referenceForId(field.name, reviewedValues?.[field.name]) }}</dd>
+            <dd v-else>{{ text(reviewedValues?.[field.name]) }}</dd>
           </div>
         </dl>
         <div class="dialog-actions">
@@ -1162,3 +1232,28 @@ defineExpose({ refresh, openControl, openAction });
     </div>
   </section>
 </template>
+
+<style scoped>
+.workspace-tool-picker {
+  width: min(100%, 420px);
+  margin-bottom: 12px;
+}
+.delivery-record-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
+  gap: 12px;
+}
+.delivery-record-summary dd { overflow-wrap: anywhere; }
+.activity-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+}
+.activity-pagination [aria-disabled='true'] {
+  opacity: 0.46;
+  cursor: default;
+}
+</style>

@@ -24,6 +24,31 @@ const rider = () => ({
   activeMissionCount: 0,
   updatedAt: applied ? "2026-11-08T08:01:00.123456Z" : revision,
 });
+const orders = ["C00-000-1TV", "C00-000-2SX", "C00-000-38E", "C00-000-4ZH"].map((publicReference, index) => ({
+  id: `order-fixture-${index + 1}`,
+  publicReference,
+  customerId: "fixture-customer",
+  serviceLevel: "STANDARD",
+  route: "HOME_DELIVERY",
+  fulfillmentPriority: "NORMAL",
+  customerFacingStatus: `Synthetic order ${index + 1}`,
+  itemSubtotalCfa: 1200,
+  deliveryFeeCfa: 400,
+  totalCfa: 1600,
+  paymentProvider: "MOBILE_MONEY",
+  paymentStatus: "PAID",
+  orderStatus: "CONFIRMED",
+  createdAt: revision,
+  updatedAt: revision,
+}));
+let ordersToServe = orders;
+const merchants = ["V00-000-15S", "V00-000-26Z", "V00-000-3QC", "V00-000-40K"].map((publicReference, index) => ({
+  id: `merchant-fixture-${index + 1}`,
+  publicReference,
+  name: `Synthetic merchant ${index + 1}`,
+  status: "ACTIVE",
+  commissionRateBps: 1500,
+}));
 const snapshot = {
   generatedAt: revision,
   merchantFulfillment: { sellerBacklog: 8, readyForPickup: 3 },
@@ -95,7 +120,11 @@ const server = http.createServer(async (req, res) => {
     result = { totals: { orders: 148 } };
   else if (url.pathname === "/api/admin/monitoring/operations")
     result = snapshot;
-  else if (url.pathname === "/api/admin/web/orders") result = [];
+  else if (url.pathname === "/api/admin/web/orders") result = ordersToServe;
+  else if (url.pathname === "/api/admin/web/merchants/search") {
+    const query = url.searchParams.get("q") ?? "";
+    result = { items: merchants.filter(({ name }) => name.toLowerCase().includes(query.toLowerCase())), page: 0, limit: 50, hasNext: false };
+  }
   else if (url.pathname === "/api/admin/web/partner-applications/pending-counts")
     result = { RIDER: 0, VENDOR: 0, HUB: 0 };
   else if (url.pathname === "/api/admin/web/couriers") result = [rider()];
@@ -215,6 +244,61 @@ const server = http.createServer(async (req, res) => {
       {}, courierReference,
     );
   }
+  async function checkSelectableRows(page, section, label, details) {
+    await clickText(page, ".nav-button", section);
+    const list = `.table[aria-label="${label}"]`;
+    const rows = `${list} .selectable-row`;
+    await page.waitForFunction((selector) => document.querySelectorAll(selector).length === 4, {}, rows);
+    await page.mouse.move(0, 0);
+    const rowState = () => page.$$eval(rows, async elements => {
+      await Promise.all(elements.flatMap(row => row.getAnimations()).map(animation => animation.finished.catch(() => {})));
+      return elements.map(row => ({
+        current: row.getAttribute("aria-current") === "true",
+        background: getComputedStyle(row).backgroundColor,
+      }));
+    });
+    const initial = await rowState();
+    assert.deepEqual(initial.map(({ current }) => current), [true, false, false, false], `${section} highlights the default detail record`);
+    assert.equal(initial[1].background, initial[3].background, `${section} repeats its row stripes`);
+    assert.notEqual(initial[1].background, initial[2].background, `${section} alternates non-selected row backgrounds`);
+    assert.notEqual(initial[0].background, initial[1].background, `${section} selection differs from the even stripe`);
+    assert.notEqual(initial[0].background, initial[2].background, `${section} selection differs from the odd stripe`);
+
+    await (await page.$$(rows))[1].click();
+    await page.waitForFunction((text) => document.querySelector(".detail-card h3")?.textContent.trim() === text, {}, details[1]);
+    await (await page.$$(rows))[1].hover();
+    const afterClick = await rowState();
+    assert.deepEqual(afterClick.map(({ current }) => current), [false, true, false, false], `${section} moves selection on click`);
+    assert.equal(afterClick[1].background, initial[0].background, `${section} selection style takes precedence over hover and stripe`);
+
+    await (await page.$$(rows))[2].focus();
+    await page.keyboard.press("Enter");
+    await page.waitForFunction((text) => document.querySelector(".detail-card h3")?.textContent.trim() === text, {}, details[2]);
+    assert.deepEqual((await rowState()).map(({ current }) => current), [false, false, true, false], `${section} selection works with the keyboard`);
+  }
+  async function checkOrderSelectionAfterFilteringAndRefresh(page) {
+    const rows = '.table[aria-label="Order list"] .selectable-row';
+    const orderSearch = 'input[aria-label="Search orders"]';
+    await page.locator(orderSearch).fill(orders[0].publicReference);
+    await page.waitForFunction((selector, reference) => {
+      const current = document.querySelectorAll(selector);
+      return current.length === 1 && current[0].getAttribute("aria-current") === "true" && current[0].textContent.includes(reference);
+    }, {}, rows, orders[0].publicReference);
+    await page.$eval(orderSearch, (input) => input.select());
+    await page.keyboard.press("Backspace");
+    await page.waitForFunction((selector, reference) => {
+      const current = document.querySelectorAll(selector);
+      return current.length === 4 && current[2].getAttribute("aria-current") === "true" && current[2].textContent.includes(reference);
+    }, {}, rows, orders[2].publicReference);
+
+    ordersToServe = [orders[0], orders[2], orders[1], orders[3]];
+    await page.click('[aria-label="Refresh workspace"]');
+    await page.waitForFunction((selector, reference) => {
+      const current = document.querySelectorAll(selector);
+      return current.length === 4 && current[1].getAttribute("aria-current") === "true" && current[1].textContent.includes(reference);
+    }, {}, rows, orders[2].publicReference);
+    assert.equal(await page.$eval('.detail-card h3', heading => heading.textContent.trim()), orders[2].customerFacingStatus);
+  }
   try {
     const anonymous = await pageFor(null, 390);
     await anonymous.waitForSelector(".auth-shell");
@@ -308,6 +392,10 @@ const server = http.createServer(async (req, res) => {
       document.documentElement.lang === "en" &&
       document.querySelector(".page-heading h1")?.textContent?.trim() === "Riders",
     );
+
+    await checkSelectableRows(page, "Orders", "Order list", orders.map(({ customerFacingStatus }) => customerFacingStatus));
+    await checkOrderSelectionAfterFilteringAndRefresh(page);
+    await checkSelectableRows(page, "Merchants", "Merchant list", merchants.map(({ name }) => name));
 
     await page.keyboard.down("Control");
     await page.keyboard.press("k");
@@ -466,7 +554,7 @@ const server = http.createServer(async (req, res) => {
     );
     assert.deepEqual(errors, []);
     console.log(
-      "PASS: sign-in isolation, production dev-entry exclusion, non-admin denial, English/French switching and persistence, automatic and manual refresh, real fixture counts, distinct return handoff/inspection queues and explicit merchant payout metric, keyboard search, confirmation cancellation/focus trap, exact revision/key retry across reload, one recorded operation, completed-tap lock, mobile navigation/width, scoped403 and expired-session clearing. Local HTTP fixtures only.",
+      "PASS: sign-in isolation, production dev-entry exclusion, non-admin denial, English/French switching and persistence, automatic and manual refresh, real fixture counts, distinct return handoff/inspection queues and explicit merchant payout metric, order and merchant row striping and selection, keyboard search, confirmation cancellation/focus trap, exact revision/key retry across reload, one recorded operation, completed-tap lock, mobile navigation/width, scoped403 and expired-session clearing. Local HTTP fixtures only.",
     );
   } finally {
     await browser.close();

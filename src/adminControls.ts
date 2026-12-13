@@ -71,6 +71,32 @@ export function availableMerchantCancellationDecisions(record: Record<string, un
 }
 const cancellationOperationId = idField('operationId', 'Cancellation case ID')
 const deletionRequestId = idField('deletionRequestId', 'Deletion request ID')
+const deliveryMissionActions: readonly AdminControlAction[] = [
+  ...[['assign', 'Assign courier'], ['reassign', 'Reassign courier']].map(([id, label]): AdminControlAction => ({ id: id!, label: label!, supported: true, method: 'POST', path: `/api/delivery/missions/{missionId}/${id}`, fields: [missionId, idField('courierId', 'Courier ID', 'body', 'courierId'), { ...bodyText('reason', 'Assignment reason'), maxLength: 1000 }, keyField], confirmation: `${label} on this mission? Confirm the current assignment and availability.`, readback: { controlId: 'delivery-mission-detail' } })),
+  { id: 'assign-policy', label: 'Assign using dispatch policy', supported: true, method: 'POST', path: '/api/delivery/missions/{missionId}/assign-policy', fields: [missionId, { ...bodyText('reason', 'Assignment reason'), maxLength: 1000 }, keyField], confirmation: 'Choose an eligible available courier using the server dispatch policy and record your reason? No client workforce, pay estimate or priority override is accepted.', readback: { controlId: 'delivery-mission-detail' } },
+  { id: 'offer', label: 'Offer assigned mission', supported: true, method: 'POST', path: '/api/delivery/missions/{missionId}/offer', fields: [missionId, { ...bodyText('reason', 'Offer reason'), maxLength: 1000 }, keyField], confirmation: 'Offer this assigned mission to its recorded courier?', readback: { controlId: 'delivery-mission-detail' } },
+  ...[['cancel', 'Cancel mission'], ['force-problem', 'Report operational problem']].map(([id, label]): AdminControlAction => ({ id: id!, label: label!, supported: true, method: 'POST', path: `/api/delivery/missions/{missionId}/${id}`, fields: [missionId, bodyText('reason', 'Reason')], confirmation: `${label}? The recorded server state will be changed.`, readback: { controlId: 'delivery-mission-detail' } })),
+  {
+    id: 'relay-reroute', label: 'Reroute to an approved relay', supported: true,
+    allowedRoles: ['ADMIN', 'STAFF_MANAGER', 'SUPER_ADMIN'],
+    method: 'POST', path: '/api/delivery/missions/{missionId}/relay-reroute',
+    description: 'Choose an available relay after the customer approves the change. The rider keeps the parcel until the new relay confirms receipt.',
+    reason: 'Select a reported delivery problem with the parcel still in rider custody.',
+    fields: [
+      missionId,
+      { ...idField('relayPointId', 'New relay reference', 'body'), valueFrom: undefined },
+      { name: 'customerApproved', label: 'Customer approved the new relay', type: 'boolean', location: 'body', required: true, requireTrue: true },
+      { ...bodyText('reason', 'Reason for the relay change'), maxLength: 1000 },
+      { ...idField('expectedRelayPointId', 'Current relay record', 'body', 'relayPointId'), required: false },
+      { ...bodyText('expectedUpdatedAt', 'Current mission revision'), valueFrom: 'updatedAt', maxLength: 64 },
+      keyField,
+    ],
+    confirmation: 'Record the customer-approved relay change for this mission?',
+    readback: { controlId: 'delivery-mission-detail' },
+  },
+  { id: 'resolve-problem', label: 'Resolve reported problem', supported: true, reason: 'Select a reported problem with the parcel confirmed at pickup.', method: 'POST', path: '/api/delivery/missions/{missionId}/resolve-problem', fields: [missionId, choice('action', 'Resolution', ['REQUEUE_FOR_DISPATCH', 'CANCEL_MISSION']), { ...bodyText('reason', 'Reason'), maxLength: 1000 }, { ...idField('replacementCourierId', 'Replacement courier ID', 'body'), valueFrom: undefined, required: false }], confirmation: 'Apply this recorded resolution? Requeue remains subject to dispatch and custody checks.', readback: { controlId: 'delivery-mission-detail' } },
+]
+
 const directoryControl = (kind: 'users' | 'merchants', label: string, columns: readonly AdminControlColumn[]): AdminControlDescriptor => ({
   id: kind, group: kind, label, supported: true, description: 'Search the complete directory and move through results by page.',
   read: { path: `/api/admin/web/${kind}/search`, shape: 'list', rowId: 'id', columns, resultPath: 'items',
@@ -259,32 +285,10 @@ export const adminControlCatalog: readonly AdminControlDescriptor[] = [
     read: { path: '/api/delivery/missions', fields: [{ ...idField('courierId', 'Courier ID', 'query', 'courierId'), required: false }, { ...choice('status', 'State', missionStatuses, 'query'), required: false }], shape: 'list', rowId: 'id', columns: cols('deliveryCode', 'orderId', 'courierId', 'status', 'destinationType', 'relayDestination.name', 'updatedAt') },
     actions: [
       { id: 'dispatch-ready', label: 'Dispatch ready merchant orders', supported: true, method: 'POST', path: '/api/delivery/missions/dispatch-ready', fields: [{ ...numeric('limit', 'Maximum orders', 'query', 1, 100), defaultValue: 50 }], confirmation: 'Evaluate ready paid orders and create eligible dispatch missions using the existing policy?', readback: { controlId: 'delivery-missions' } },
-      ...[['assign', 'Assign courier'], ['reassign', 'Reassign courier']].map(([id, label]): AdminControlAction => ({ id: id!, label: label!, supported: true, method: 'POST', path: `/api/delivery/missions/{missionId}/${id}`, fields: [missionId, idField('courierId', 'Courier ID', 'body', 'courierId'), { ...bodyText('reason', 'Assignment reason'), maxLength: 1000 }, keyField], confirmation: `${label} on this mission? Confirm the current assignment and availability.`, readback: { controlId: 'delivery-mission-detail' } })),
-      { id: 'assign-policy', label: 'Assign using dispatch policy', supported: true, method: 'POST', path: '/api/delivery/missions/{missionId}/assign-policy', fields: [missionId, { ...bodyText('reason', 'Assignment reason'), maxLength: 1000 }, keyField], confirmation: 'Choose an eligible available courier using the server dispatch policy and record your reason? No client workforce, pay estimate or priority override is accepted.', readback: { controlId: 'delivery-mission-detail' } },
-      { id: 'offer', label: 'Offer assigned mission', supported: true, method: 'POST', path: '/api/delivery/missions/{missionId}/offer', fields: [missionId, { ...bodyText('reason', 'Offer reason'), maxLength: 1000 }, keyField], confirmation: 'Offer this assigned mission to its recorded courier?', readback: { controlId: 'delivery-mission-detail' } },
-      ...[['cancel', 'Cancel mission'], ['force-problem', 'Report operational problem']].map(([id, label]): AdminControlAction => ({ id: id!, label: label!, supported: true, method: 'POST', path: `/api/delivery/missions/{missionId}/${id}`, fields: [missionId, bodyText('reason', 'Reason')], confirmation: `${label}? The recorded server state will be changed.`, readback: { controlId: 'delivery-mission-detail' } })),
-      {
-        id: 'relay-reroute', label: 'Reroute to an approved relay', supported: true,
-        allowedRoles: ['ADMIN', 'STAFF_MANAGER', 'SUPER_ADMIN'],
-        method: 'POST', path: '/api/delivery/missions/{missionId}/relay-reroute',
-        description: 'Choose an available relay after the customer approves the change. The rider keeps the parcel until the new relay confirms receipt.',
-        reason: 'Select a reported delivery problem with the parcel still in rider custody.',
-        fields: [
-          missionId,
-          { ...idField('relayPointId', 'New relay reference', 'body'), valueFrom: undefined },
-          { name: 'customerApproved', label: 'Customer approved the new relay', type: 'boolean', location: 'body', required: true, requireTrue: true },
-          { ...bodyText('reason', 'Reason for the relay change'), maxLength: 1000 },
-          { ...idField('expectedRelayPointId', 'Current relay record', 'body', 'relayPointId'), required: false },
-          { ...bodyText('expectedUpdatedAt', 'Current mission revision'), valueFrom: 'updatedAt', maxLength: 64 },
-          keyField,
-        ],
-        confirmation: 'Record the customer-approved relay change for this mission?',
-        readback: { controlId: 'delivery-mission-detail' },
-      },
-      { id: 'resolve-problem', label: 'Resolve reported problem', supported: true, reason: 'Select a reported problem with the parcel confirmed at pickup.', method: 'POST', path: '/api/delivery/missions/{missionId}/resolve-problem', fields: [missionId, choice('action', 'Resolution', ['REQUEUE_FOR_DISPATCH', 'CANCEL_MISSION']), { ...bodyText('reason', 'Reason'), maxLength: 1000 }, { ...idField('replacementCourierId', 'Replacement courier ID', 'body'), valueFrom: undefined, required: false }], confirmation: 'Apply this recorded resolution? Requeue remains subject to dispatch and custody checks.', readback: { controlId: 'delivery-mission-detail' } },
+      ...deliveryMissionActions,
     ],
   },
-  { id: 'delivery-mission-detail', group: 'deliveries', label: 'Mission detail', supported: true, description: 'Persisted mission and assignment. Rider pickup, handoff and delivery proof must use the authorized custody flow.', read: { path: '/api/delivery/missions/{missionId}', fields: [missionId], shape: 'record', rowId: 'id', columns: cols('deliveryCode', 'orderId', 'courierId', 'status', 'destinationType', 'relayDestination.name', 'updatedAt') }, actions: [] },
+  { id: 'delivery-mission-detail', group: 'deliveries', label: 'Mission detail', supported: true, description: 'Persisted mission and assignment. Rider pickup, handoff and delivery proof must use the authorized custody flow.', read: { path: '/api/delivery/missions/{missionId}', fields: [missionId], shape: 'record', rowId: 'id', columns: cols('deliveryCode', 'orderId', 'courierId', 'status', 'destinationType', 'relayDestination.name', 'updatedAt') }, actions: deliveryMissionActions },
   { id: 'activity-journal', group: 'audit', label: 'Activity history', supported: true,
     description: 'Database-backed history of authenticated API operations and admin sign-ins. STARTED precedes execution; HTTP succeeded/failed records the response, not a provider payment or a new change on an idempotent retry. Matching operation IDs join the entries. Detailed reasons and before/after changes remain in each account, delivery and other domain history. A STARTED entry without an outcome needs investigation. History begins with this release.',
     read: { path: '/api/admin/web/activity', shape: 'list', rowId: 'id',

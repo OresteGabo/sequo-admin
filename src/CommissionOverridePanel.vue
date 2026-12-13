@@ -70,6 +70,8 @@ function revise() {
   save(null); preview.value = null; reason.value = ''; notice.value = t("Local saved intent discarded after server refresh. Review the current terms before preparing another change.", "La demande enregistrée dans ce navigateur a été abandonnée après actualisation du serveur. Vérifiez les conditions en vigueur avant une nouvelle modification.")
 }
 onMounted(() => { if (pending.value) { merchantId.value = pending.value.merchantId; void refresh() } })
+
+defineExpose({ busy })
 </script>
 
 <template>

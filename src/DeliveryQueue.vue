@@ -1,0 +1,183 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import AdminIcon from './AdminIcon.vue'
+import { readAdminControl, type AdminControlRequest } from './adminControls'
+import { referenceSearchQuery, referenceText } from './adminReferences'
+import { formatAdminDateTime, t } from './adminLocale'
+
+const props = defineProps<{ request: AdminControlRequest; refreshKey?: number }>()
+const emit = defineEmits<{ openDelivery: [missionId: string] }>()
+
+type DeliveryRow = Record<string, unknown> & { id: string }
+
+const deliveries = ref<DeliveryRow[]>([])
+const loading = ref(false)
+const failed = ref(false)
+const search = ref('')
+const status = ref('')
+let requestVersion = 0
+
+const statusLabels: Readonly<Record<string, readonly [string, string]>> = {
+  CREATED: ['Created', 'Créée'],
+  OFFERED_TO_COURIER: ['Offered to rider', 'Proposée au livreur'],
+  ACCEPTED_BY_COURIER: ['Accepted by rider', 'Acceptée par le livreur'],
+  PICKED_UP_FROM_SELLER: ['Picked up from merchant', 'Récupérée chez le commerçant'],
+  DEPOSITED_AT_RELAY: ['Deposited at relay', 'Déposée au point relais'],
+  HANDED_TO_SEQUO: ['Handed to SEQUO', 'Remise à SEQUO'],
+  DELIVERED_TO_CUSTOMER: ['Delivered', 'Livrée'],
+  RELEASED_BY_RELAY: ['Released by relay', 'Remise par le point relais'],
+  PROBLEM_REPORTED: ['Problem reported', 'Incident signalé'],
+  CANCELLED: ['Cancelled', 'Annulée'],
+}
+
+function statusLabel(value: unknown): string {
+  if (typeof value !== 'string' || !value) return t('Unknown', 'Inconnu')
+  const labels = Object.hasOwn(statusLabels, value) ? statusLabels[value] : undefined
+  return labels ? t(...labels) : value.replaceAll('_', ' ').toLowerCase()
+}
+
+function deliveryReference(row: DeliveryRow): string {
+  return referenceText(row, 'id', t('Reference unavailable', 'Référence indisponible'))
+}
+
+function orderReference(row: DeliveryRow): string {
+  return referenceText(row, 'orderId', t('Reference unavailable', 'Référence indisponible'))
+}
+
+function riderReference(row: DeliveryRow): string {
+  if (row.courierId === null) return t('Unassigned', 'Non affectée')
+  const reference = referenceText(row, 'courierId', t('Reference unavailable', 'Référence indisponible'))
+  return reference === '—' ? t('Unknown', 'Inconnu') : reference
+}
+
+function updatedLabel(value: unknown): string {
+  return typeof value === 'string' && !Number.isNaN(Date.parse(value))
+    ? formatAdminDateTime(value)
+    : '—'
+}
+
+const statuses = computed(() => {
+  const values = new Set(deliveries.value.flatMap(row =>
+    typeof row.status === 'string' && row.status ? [row.status] : [],
+  ))
+  if (status.value) values.add(status.value)
+  return [...values].sort((a, b) => statusLabel(a).localeCompare(statusLabel(b)))
+})
+
+const visibleDeliveries = computed(() => {
+  const query = referenceSearchQuery(search.value)
+  return deliveries.value.filter((row) =>
+    (!status.value || row.status === status.value) &&
+    (!query || [deliveryReference(row), orderReference(row), riderReference(row), statusLabel(row)]
+      .some(value => value.toLowerCase().includes(query))),
+  )
+})
+
+function hasDeliveryId(row: Record<string, unknown>): row is DeliveryRow {
+  return typeof row.id === 'string' && Boolean(row.id.trim())
+}
+
+async function load() {
+  const version = ++requestVersion
+  loading.value = true
+  failed.value = false
+  try {
+    const result = await readAdminControl('delivery-overview', { limit: 100 }, props.request)
+    if (!result.rows.every(hasDeliveryId)) throw new Error('Delivery identities are unavailable.')
+    if (version === requestVersion) deliveries.value = result.rows
+  } catch {
+    if (version === requestVersion) failed.value = true
+  } finally {
+    if (version === requestVersion) loading.value = false
+  }
+}
+
+watch(() => props.request, () => {
+  deliveries.value = []
+  void load()
+}, { immediate: true })
+watch(() => props.refreshKey, () => {
+  if (!loading.value) void load()
+})
+onBeforeUnmount(() => { requestVersion++ })
+</script>
+
+<template>
+  <section class="panel delivery-queue">
+    <header class="panel-heading">
+      <div>
+        <h2>{{ t('Recent deliveries', 'Livraisons récentes') }}</h2>
+        <p>{{ t('Up to 100 deliveries, newest updates first.', 'Jusqu’à 100 livraisons, des plus récemment mises à jour aux plus anciennes.') }}</p>
+      </div>
+      <button class="secondary" type="button" :disabled="loading" @click="load">
+        <AdminIcon name="refresh" :size="16" />
+        {{ loading ? t('Refreshing…', 'Actualisation…') : t('Refresh deliveries', 'Actualiser les livraisons') }}
+      </button>
+    </header>
+
+    <div v-if="deliveries.length" class="delivery-queue-filters">
+      <input v-model="search" type="search" :aria-label="t('Search recent deliveries', 'Rechercher dans les livraisons récentes')"
+        :placeholder="t('Search recent deliveries', 'Rechercher dans les livraisons récentes')" />
+      <select v-model="status" :aria-label="t('Delivery status', 'Statut de la livraison')">
+        <option value="">{{ t('All statuses', 'Tous les statuts') }}</option>
+        <option v-for="value in statuses" :key="value" :value="value">{{ statusLabel(value) }}</option>
+      </select>
+    </div>
+
+    <p v-if="failed" class="error-text" role="alert">
+      {{
+        deliveries.length
+          ? t('Could not refresh deliveries. Showing the last loaded list.', 'Impossible d’actualiser les livraisons. La dernière liste chargée reste affichée.')
+          : t('Could not load deliveries. Refresh to try again.', 'Impossible de charger les livraisons. Actualisez pour réessayer.')
+      }}
+    </p>
+    <p v-else-if="loading && !deliveries.length" role="status">{{ t('Loading deliveries…', 'Chargement des livraisons…') }}</p>
+    <p v-else-if="!deliveries.length" role="status">{{ t('No recent deliveries.', 'Aucune livraison récente.') }}</p>
+    <p v-else-if="!visibleDeliveries.length" role="status">{{ t('No deliveries match your filters.', 'Aucune livraison ne correspond à vos filtres.') }}</p>
+
+    <div v-if="visibleDeliveries.length" class="resource-table-wrap">
+      <table class="resource-table" :aria-label="t('Recent deliveries', 'Livraisons récentes')">
+        <thead>
+          <tr>
+            <th scope="col">{{ t('Delivery reference', 'Référence de livraison') }}</th>
+            <th scope="col">{{ t('Order reference', 'Référence de commande') }}</th>
+            <th scope="col">{{ t('Rider', 'Livreur') }}</th>
+            <th scope="col">{{ t('Status', 'Statut') }}</th>
+            <th scope="col">{{ t('Last update', 'Dernière mise à jour') }}</th>
+            <th scope="col"><span class="sr-only">{{ t('Open', 'Ouvrir') }}</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="row in visibleDeliveries" :key="row.id">
+            <th scope="row">{{ deliveryReference(row) }}</th>
+            <td>{{ orderReference(row) }}</td>
+            <td>{{ riderReference(row) }}</td>
+            <td>{{ statusLabel(row.status) }}</td>
+            <td>{{ updatedLabel(row.updatedAt) }}</td>
+            <td>
+              <button class="text-button delivery-queue-open" type="button" @click="emit('openDelivery', row.id)">
+                {{ t('Open delivery', 'Ouvrir la livraison') }}
+                <AdminIcon name="chevron_right" :size="15" />
+              </button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.delivery-queue-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.delivery-queue-filters input {
+  width: min(100%, 300px);
+}
+.delivery-queue-open {
+  white-space: nowrap;
+}
+</style>

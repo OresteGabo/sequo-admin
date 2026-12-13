@@ -258,6 +258,8 @@ onMounted(() => { void run(async () => {
     await refreshSelectedManifest()
   }
 }) })
+
+defineExpose({ busy })
 </script>
 
 <template>

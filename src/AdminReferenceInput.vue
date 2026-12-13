@@ -10,6 +10,9 @@ const listId = useId();
 const options = ref<AdminReference[]>([]), loading = ref(false), loaded = ref(false), error = ref("");
 const input = ref(""), legacy = ref(false), resolving = ref(false), canonicalId = ref("");
 const selected = computed(() => options.value.find(option => option.id === props.modelValue));
+const referenceReady = computed(() => !resolving.value &&
+  (Boolean(canonicalId.value) || (!input.value.trim() && !props.modelValue)));
+defineExpose({ referenceReady });
 let skipEmpty = false;
 let active = true, generation = 0, timer: ReturnType<typeof setTimeout> | undefined;
 onBeforeUnmount(() => { active = false; generation++; clearTimeout(timer); });

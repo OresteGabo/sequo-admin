@@ -25,8 +25,9 @@ import ReturnOperationsPanel from "./ReturnOperationsPanel.vue";
 import FinanceLedgerPanel from "./FinanceLedgerPanel.vue";
 import PaymentInvestigationPanel from "./PaymentInvestigationPanel.vue";
 import CommissionOverridePanel from "./CommissionOverridePanel.vue";
-import AdminReferenceInput from "./AdminReferenceInput.vue";
 import AdminIcon from "./AdminIcon.vue";
+import DeliveryQueue from "./DeliveryQueue.vue";
+import AdminSummaryTables from "./AdminSummaryTables.vue";
 import OperationsControlPanel from "./OperationsControlPanel.vue";
 import LocalFixtureGuide from "./LocalFixtureGuide.vue";
 import AdminProductMediaPanel from "./AdminProductMediaPanel.vue";
@@ -62,6 +63,12 @@ type Section = {
   description: string;
   icon: string;
 };
+
+type WorkspaceLayer =
+  | { kind: "controls"; control?: string; values?: Record<string, unknown>; deliveryMission?: string }
+  | { kind: "grouped-deliveries" | "reports" | "finance" | "commission-override" };
+
+const layeredSections = new Set<SectionId>(["deliveries", "orders", "merchants", "users", "payments", "commissions", "returns"]);
 
 type RoleCode =
   | "CUSTOMER"
@@ -302,7 +309,11 @@ const adminOrders = ref<AdminOrderRow[]>([]);
 const sectionLoading = ref(false);
 const sectionError = ref("");
 const sectionGroups = ref<AdminReadGroup[]>([]);
-const assignmentMissionId = ref("");
+const workspaceLayer = ref<WorkspaceLayer | null>(null);
+const workspaceLayerKey = ref(0);
+const workspaceHeading = ref<HTMLElement>();
+const workspaceLayerHeading = ref<HTMLElement>();
+let workspaceReturnFocus: HTMLElement | null = null;
 const localFixtureTarget = ref<{
   category: SectionId;
   ids: Record<string, string>;
@@ -660,6 +671,8 @@ const selectedOrder = computed(
     null,
 );
 function selectSection(section: SectionId, updateLocation = true) {
+  workspaceLayer.value = null;
+  workspaceReturnFocus = null;
   if (localFixtureTarget.value?.category !== section)
     localFixtureTarget.value = null;
   activeSection.value = section;
@@ -684,8 +697,6 @@ function selectSection(section: SectionId, updateLocation = true) {
     case "orders":
       void loadOrders();
       break;
-    case "deliveries":
-    case "payments":
     case "commissions":
     case "relay":
     case "settings":
@@ -1333,20 +1344,6 @@ async function loadSection(section: AdminReadSection) {
   }
 }
 
-async function preparePolicyAssignment() {
-  const missionId = assignmentMissionId.value.trim();
-  if (!isAuthenticated.value || !missionId || missionId.length > 128) return;
-  await serviceControls.value?.openAction(
-    "delivery-missions",
-    "assign-policy",
-    { missionId },
-  );
-  serviceControls.value?.$el?.scrollIntoView({
-    behavior: "smooth",
-    block: "start",
-  });
-}
-
 async function apiRequest<T>(
   path: string,
   retryAfterRefresh = true,
@@ -1544,7 +1541,8 @@ function clearSession() {
   selectedMerchantId.value = "";
   selectedOrderId.value = "";
   sectionGroups.value = [];
-  assignmentMissionId.value = "";
+  workspaceLayer.value = null;
+  workspaceReturnFocus = null;
   for (const loading of [
     dashboardLoading,
     usersLoading,
@@ -1681,6 +1679,11 @@ const controlRefreshKey = ref(0);
 const serviceControls = ref<InstanceType<typeof OperationsControlPanel> | null>(
   null,
 );
+const groupedDeliveries = ref<InstanceType<typeof ConsolidationPanel>>();
+const commissionOverrides = ref<InstanceType<typeof CommissionOverridePanel>>();
+const workspaceWorking = computed(() => Boolean(
+  serviceControls.value?.working || groupedDeliveries.value?.busy || commissionOverrides.value?.busy,
+));
 const lastUpdatedAt = ref<Date | null>(null);
 const lastSyncLabel = computed(() => {
   if (!lastUpdatedAt.value) return w("Waiting for server records");
@@ -1736,11 +1739,8 @@ const todayLabel = computed(() =>
 );
 const isLegacyDataSection = computed(() =>
   [
-    "deliveries",
-    "payments",
     "commissions",
     "returns",
-    "relay",
     "settings",
   ].includes(activeSection.value),
 );
@@ -1876,19 +1876,88 @@ async function openService(
   controlId: string,
   values: Record<string, unknown>,
 ) {
-  selectSection(section);
+  if (activeSection.value !== section) selectSection(section);
   await nextTick();
   if (activeSection.value !== section) return;
   await openWorkspaceControl(controlId, values);
-  serviceControls.value?.$el?.scrollIntoView({ behavior: "smooth", block: "start" });
+  if (!layeredSections.has(section)) serviceControls.value?.$el?.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 async function openWorkspaceControl(controlId: string, values: Record<string, unknown>) {
+  if (layeredSections.has(activeSection.value)) {
+    if (activeSection.value === "deliveries" && controlId === "delivery-mission-detail" && typeof values.missionId === "string") {
+      openDelivery(values.missionId);
+    } else {
+      showWorkspaceLayer({ kind: "controls", control: controlId, values });
+    }
+    return;
+  }
   if (activeSection.value === "relay") {
     relayAdministration.value?.showOperations(controlId);
     await nextTick();
     if (activeSection.value !== "relay") return;
   }
   await serviceControls.value?.openControl(controlId, values);
+}
+
+const workspaceToolsLabel = computed(() => {
+  switch (activeSection.value) {
+    case "deliveries": return t("Dispatch tools", "Outils de répartition");
+    case "orders": return t("Order tools", "Outils de commande");
+    case "merchants": return t("Merchant tools", "Outils commerçants");
+    case "users": return t("Account tools", "Outils de gestion des comptes");
+    case "payments": return t("Payment tools", "Outils de paiement");
+    case "commissions": return t("Commission tools", "Outils de commission");
+    default: return t("Return tools", "Outils de retour");
+  }
+});
+
+const workspaceBackLabel = computed(() => {
+  if (activeSection.value === "deliveries") return t("Back to deliveries", "Retour aux livraisons");
+  return t(`Back to ${active.value.label.toLowerCase()}`, `Retour · ${w(active.value.label)}`);
+});
+
+const workspaceLayerTitle = computed(() => {
+  const layer = workspaceLayer.value;
+  if (layer?.kind === "grouped-deliveries") return t("Grouped deliveries", "Livraisons groupées");
+  if (layer?.kind === "finance") return t("Finance records", "Dossiers financiers");
+  if (layer?.kind === "commission-override") return t("Manage commission overrides", "Gérer les dérogations de commission");
+  if (layer?.kind === "reports") return activeSection.value === "deliveries"
+    ? t("Delivery reports", "Rapports de livraison") : t("Payment reports", "Rapports de paiement");
+  if (layer?.kind === "controls" && layer.deliveryMission) return t("Delivery details", "Détail de la livraison");
+  if (layer?.kind === "controls" && layer.control === "order-detail") return t("Order details", "Détail de la commande");
+  return workspaceToolsLabel.value;
+});
+
+function showWorkspaceLayer(layer: WorkspaceLayer) {
+  if (!isAuthenticated.value || workspaceWorking.value) return;
+  if (!workspaceLayer.value)
+    workspaceReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  workspaceLayer.value = layer;
+  workspaceLayerKey.value++;
+  if (layer.kind === "reports" && (activeSection.value === "deliveries" || activeSection.value === "payments"))
+    void loadSection(activeSection.value);
+  void nextTick(() => workspaceLayerHeading.value?.focus());
+}
+
+function openWorkspaceTools() {
+  showWorkspaceLayer({ kind: "controls" });
+}
+
+function openDelivery(missionId: string) {
+  if (!missionId) return;
+  showWorkspaceLayer({ kind: "controls", control: "delivery-mission-detail", values: { missionId }, deliveryMission: missionId });
+}
+
+function closeWorkspaceLayer() {
+  if (!workspaceLayer.value || workspaceWorking.value) return;
+  const trigger = workspaceReturnFocus;
+  workspaceLayer.value = null;
+  workspaceReturnFocus = null;
+  void nextTick(() => {
+    if (workspaceLayer.value) return;
+    if (trigger?.isConnected) trigger.focus();
+    else workspaceHeading.value?.focus();
+  });
 }
 async function openLocalFixtureScenario(
   category: SectionId,
@@ -1904,10 +1973,13 @@ async function openLocalFixtureScenario(
   localFixtureTarget.value = { category: section, ids };
   selectSection(section);
   await nextTick();
+  if (ids.manifestId) {
+    showWorkspaceLayer({ kind: "grouped-deliveries" });
+    return;
+  }
   if (
     (category === "returns" && ids.returnId) ||
-    (category === "payments" && ids.checkoutId) ||
-    ids.manifestId
+    (category === "payments" && ids.checkoutId)
   )
     return;
   const controls: Partial<Record<SectionId, string>> = {
@@ -1945,6 +2017,8 @@ function refreshWorkspace() {
       break;
     case "deliveries":
     case "payments":
+      if (workspaceLayer.value?.kind === "reports") void loadSection(activeSection.value);
+      break;
     case "commissions":
     case "relay":
     case "settings":
@@ -2066,8 +2140,12 @@ function onWorkspaceKeydown(event: KeyboardEvent) {
     commandOpen.value = !commandOpen.value;
   }
   if (event.key === "Escape") {
+    const navigationOpen = commandOpen.value || mobileNavOpen.value;
     commandOpen.value = false;
     mobileNavOpen.value = false;
+    if (!navigationOpen && !event.defaultPrevented &&
+        !(event.target instanceof Element && event.target.closest('[role="dialog"], dialog[open]')))
+      closeWorkspaceLayer();
   }
 }
 function onWorkspacePageShow(event: PageTransitionEvent) {
@@ -2466,17 +2544,32 @@ function onWorkspaceLocation() {
         </div>
       </header>
       <div class="workspace-content" :class="{ 'dispatch-overview': active.id === 'dashboard' }">
-        <div class="page-heading">
+        <div v-if="!workspaceLayer" class="page-heading">
           <div class="workspace-heading-copy">
             <span v-if="partnerEntry" class="workspace-sticker" :data-kind="partnerEntry.kind" aria-hidden="true">
               <AdminIcon :name="partnerEntry.icon" :size="26" />
             </span>
             <div>
-              <h1>{{ w(active.id === "dashboard" ? "Operations overview" : active.label) }}</h1>
+              <h1 ref="workspaceHeading" tabindex="-1">{{ w(active.id === "dashboard" ? "Operations overview" : active.label) }}</h1>
               <p>{{ w(active.description) }}</p>
             </div>
           </div>
           <div class="page-actions">
+            <button v-if="layeredSections.has(active.id)" type="button" class="secondary" @click="openWorkspaceTools">
+              {{ workspaceToolsLabel }}
+            </button>
+            <button v-if="active.id === 'deliveries'" type="button" class="secondary" @click="showWorkspaceLayer({ kind: 'grouped-deliveries' })">
+              {{ t('Grouped deliveries', 'Livraisons groupées') }}
+            </button>
+            <button v-if="active.id === 'deliveries' || active.id === 'payments'" type="button" class="secondary" @click="showWorkspaceLayer({ kind: 'reports' })">
+              {{ active.id === 'deliveries' ? t('Delivery reports', 'Rapports de livraison') : t('Payment reports', 'Rapports de paiement') }}
+            </button>
+            <button v-if="active.id === 'payments' || active.id === 'commissions'" type="button" class="secondary" @click="showWorkspaceLayer({ kind: 'finance' })">
+              {{ t('Finance records', 'Dossiers financiers') }}
+            </button>
+            <button v-if="active.id === 'commissions'" type="button" class="secondary" @click="showWorkspaceLayer({ kind: 'commission-override' })">
+              {{ t('Manage commission overrides', 'Gérer les dérogations de commission') }}
+            </button>
             <button
               v-if="partnerReviewerId && partnerEntry"
               type="button"
@@ -2733,8 +2826,22 @@ function onWorkspaceLocation() {
           </div>
         </template>
         <template v-else>
+          <div v-show="!workspaceLayer" class="workspace-primary">
           <!-- Existing guarded domain workflows and live record tables. -->
-          <article v-if="active.id === 'users'" class="panel">
+          <DeliveryQueue
+            v-if="active.id === 'deliveries'"
+            :key="currentUser?.id"
+            :request="apiRequest"
+            :refresh-key="controlRefreshKey"
+            @open-delivery="openDelivery"
+          />
+          <PaymentInvestigationPanel
+            v-else-if="active.id === 'payments'"
+            :key="currentUser?.id"
+            :request="apiRequest"
+            :initial-checkout-id="localFixtureTarget?.ids.checkoutId"
+          />
+          <article v-else-if="active.id === 'users'" class="panel">
             <div class="panel-heading">
               <div>
                 <p class="eyebrow">{{ w("Accounts") }}</p>
@@ -2881,6 +2988,8 @@ function onWorkspaceLocation() {
                   v-for="merchant in adminMerchants"
                   :key="merchant.id"
                   class="table-row merchant-row selectable-row"
+                  :class="{ 'row-selected': selectedMerchant?.id === merchant.id }"
+                  :aria-current="selectedMerchant?.id === merchant.id ? 'true' : undefined"
                   type="button"
                   @click="selectedMerchantId = merchant.id"
                 >
@@ -2963,11 +3072,12 @@ function onWorkspaceLocation() {
             <input
               v-model="orderSearch"
               type="search"
+              :aria-label="t('Search orders', 'Rechercher des commandes')"
               :placeholder="w('Search order, customer, route, payment, status')"
             />
             <div
               v-if="!ordersLoading && !ordersError && displayedOrders.length"
-              class="split-panel"
+              class="split-panel orders-split-panel"
             >
               <div class="table" role="table" :aria-label="w('Order list')">
                 <div class="table-row order-row table-head" role="row">
@@ -2980,6 +3090,8 @@ function onWorkspaceLocation() {
                   v-for="order in displayedOrders"
                   :key="order.id"
                   class="table-row order-row selectable-row"
+                  :class="{ 'row-selected': selectedOrder?.id === order.id }"
+                  :aria-current="selectedOrder?.id === order.id ? 'true' : undefined"
                   type="button"
                   @click="selectedOrderId = order.id"
                 >
@@ -3138,7 +3250,7 @@ function onWorkspaceLocation() {
               <div>
                 <p class="eyebrow">
                   {{
-                    w(["deliveries", "returns", "commissions"].includes(
+                    w(["returns", "commissions"].includes(
                       active.id,
                     )
                       ? "Operations"
@@ -3152,60 +3264,17 @@ function onWorkspaceLocation() {
                 class="secondary"
                 type="button"
                 :disabled="sectionLoading"
-                @click="selectSection(active.id)"
+                @click="refreshWorkspace"
               >
                 <AdminIcon name="refresh" :size="16" />
                 {{ w(sectionLoading ? "Refreshing..." : "Refresh") }}
               </button>
             </div>
-            <form
-              v-if="active.id === 'deliveries'"
-              class="filter-row"
-              @submit.prevent="preparePolicyAssignment"
-            >
-              <label
-                >{{ w("Mission reference") }}<AdminReferenceInput
-                  v-model="assignmentMissionId" :field="{ name: 'missionId', label: w('Mission reference'), type: 'string', location: 'body', required: true }" :request="apiRequest"
-                  required
-                  maxlength="128"
-                  autocomplete="off"
-              /></label>
-              <button
-                type="submit"
-                :disabled="sectionLoading || !assignmentMissionId.trim()"
-              >
-                {{ w("Assign available courier") }}
-              </button>
-            </form>
-            <ConsolidationPanel
-              :initial-manifest-id="localFixtureTarget?.ids.manifestId"
-              v-if="active.id === 'deliveries'"
-              :key="currentUser?.id"
-              :request="apiRequest"
-            />
             <ReturnOperationsPanel
               :initial-return-id="localFixtureTarget?.ids.returnId"
               v-if="active.id === 'returns' && currentUser"
               :key="currentUser.id"
               :actor-id="currentUser.id"
-              :request="apiRequest"
-            />
-            <PaymentInvestigationPanel
-              :initial-checkout-id="localFixtureTarget?.ids.checkoutId"
-              v-if="active.id === 'payments'"
-              :key="currentUser?.id"
-              :request="apiRequest"
-            />
-            <CommissionOverridePanel
-              v-if="active.id === 'commissions' && currentUser"
-              :key="currentUser.id"
-              :actor-id="currentUser.id"
-              :request="apiRequest"
-              @changed="loadSection('commissions')"
-            />
-            <FinanceLedgerPanel
-              v-if="['payments', 'commissions'].includes(active.id)"
-              :key="currentUser?.id"
               :request="apiRequest"
             />
             <p v-if="sectionLoading" role="status">
@@ -3214,45 +3283,7 @@ function onWorkspaceLocation() {
             <p v-else-if="sectionError" class="error-text" role="alert">
               {{ w(sectionError) }}
             </p>
-            <template v-else>
-              <section
-                v-for="group in sectionGroups"
-                :key="group.title"
-                class="settings-grid"
-                :class="{ 'parameter-inventory': active.id === 'settings' }"
-              >
-                <h3>{{ workspaceGroupLabel(group.title) }}</h3>
-                <p v-if="group.summary">{{ group.summary }}</p>
-                <p v-if="!group.rows.length" role="status">
-                  {{ w("No records to display.") }}
-                </p>
-                <div
-                  v-else
-                  class="table"
-                  role="table"
-                  :aria-label="workspaceGroupLabel(group.title)"
-                >
-                  <div class="table-row table-head" role="row">
-                    <span
-                      v-for="column in group.columns"
-                      :key="column"
-                      role="columnheader"
-                      >{{ workspaceGroupLabel(column) }}</span
-                    >
-                  </div>
-                  <div
-                    v-for="row in group.rows"
-                    :key="row.id"
-                    class="table-row"
-                    role="row"
-                  >
-                    <span role="cell">{{ row.cells[0] }}</span>
-                    <span role="cell">{{ row.cells[1] }}</span>
-                    <span role="cell">{{ row.cells[2] }}</span>
-                  </div>
-                </div>
-              </section>
-            </template>
+            <AdminSummaryTables v-else :groups="sectionGroups" :parameter-inventory="active.id === 'settings'" />
           </article>
 
           <PartnerOnboardingPanel
@@ -3275,7 +3306,7 @@ function onWorkspaceLocation() {
             @changed="onControlChanged"
           />
           <OperationsControlPanel
-            v-if="active.id !== 'relay'"
+            v-if="active.id !== 'relay' && !layeredSections.has(active.id)"
             ref="serviceControls"
             :key="`${currentUser?.id}:${activeSection}`"
             :category="activeSection"
@@ -3285,6 +3316,50 @@ function onWorkspaceLocation() {
             :refresh-key="controlRefreshKey"
             @changed="onControlChanged"
           />
+          </div>
+
+          <section v-if="workspaceLayer" class="workspace-layer" aria-labelledby="workspace-layer-title">
+            <header class="workspace-layer-header">
+              <button type="button" class="secondary" :disabled="workspaceWorking" @click="closeWorkspaceLayer">
+                <AdminIcon class="workspace-back-icon" name="chevron_right" :size="16" />{{ workspaceBackLabel }}
+              </button>
+              <h1 id="workspace-layer-title" ref="workspaceLayerHeading" tabindex="-1">{{ workspaceLayerTitle }}</h1>
+            </header>
+            <OperationsControlPanel
+              v-if="workspaceLayer.kind === 'controls'"
+              ref="serviceControls"
+              :key="workspaceLayerKey"
+              :category="activeSection"
+              :request="apiRequest"
+              :actor-id="currentUser?.id || ''"
+              :roles="currentUser?.roles || []"
+              :refresh-key="controlRefreshKey"
+              :initial-control="workspaceLayer.control"
+              :initial-values="workspaceLayer.values"
+              :delivery-mission="workspaceLayer.deliveryMission"
+              tool-layer
+              @changed="onControlChanged"
+            />
+            <ConsolidationPanel
+              v-else-if="workspaceLayer.kind === 'grouped-deliveries'"
+              ref="groupedDeliveries"
+              :initial-manifest-id="localFixtureTarget?.ids.manifestId"
+              :request="apiRequest"
+            />
+            <FinanceLedgerPanel v-else-if="workspaceLayer.kind === 'finance'" :request="apiRequest" />
+            <CommissionOverridePanel
+              v-else-if="workspaceLayer.kind === 'commission-override' && currentUser"
+              ref="commissionOverrides"
+              :actor-id="currentUser.id"
+              :request="apiRequest"
+              @changed="loadSection('commissions')"
+            />
+            <article v-else-if="workspaceLayer.kind === 'reports'" class="panel">
+              <p v-if="sectionLoading" role="status">{{ t('Loading reports…', 'Chargement des rapports…') }}</p>
+              <p v-else-if="sectionError" class="error-text" role="alert">{{ w(sectionError) }}</p>
+              <AdminSummaryTables v-else :groups="sectionGroups" />
+            </article>
+          </section>
         </template>
       </div>
     </section>
