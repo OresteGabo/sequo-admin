@@ -3,7 +3,8 @@ export type PartnerKind = 'VENDOR' | 'RIDER' | 'HUB'
 export type PartnerDraft = { displayName: string; email: string; phoneNumber: string; businessName: string; city: string; neighborhood: string; landmark: string; latitude: string; longitude: string; vehicleType: string }
 export type PartnerDetails = { displayName: string; email: string | null; phoneNumber: string | null; businessName: string | null; city: string; neighborhood: string; landmark: string | null; latitude: number | null; longitude: number | null; vehicleType: string | null }
 export type PartnerPreview = { details: PartnerDetails; existingAccount: { id: string; publicReference: string; displayName: string | null; email: string | null; phoneNumber: string | null; roles: string[]; updatedAt: string } | null }
-export type PartnerOperation = { id: string; action: string; kind: PartnerKind; actorUserId: string | null; actorReference: string | null; applicationId: string | null; userId: string | null; userReference: string | null; entityId: string | null; entityReference: string | null; reason: string; details: PartnerDetails; createdAt: string }
+export type PartnerRejectionEmailStatus = 'QUEUED' | 'SENT' | 'FAILED' | 'NO_EMAIL' | 'NOT_QUEUED'
+export type PartnerOperation = { id: string; action: string; kind: PartnerKind; actorUserId: string | null; actorReference: string | null; applicationId: string | null; userId: string | null; userReference: string | null; entityId: string | null; entityReference: string | null; reason: string; details: PartnerDetails; createdAt: string; rejectionEmailStatus?: PartnerRejectionEmailStatus | null }
 export type PartnerApplication = { id: string; kind: PartnerKind; state: 'PENDING' | 'APPROVED' | 'REJECTED'; details: PartnerDetails; submittedAt: string; updatedAt: string; reviewReason: string | null; operation: PartnerOperation | null; history: PartnerOperation[] }
 export type PartnerIntent = { actorId: string; kind: PartnerKind; action: 'REGISTER' | 'APPROVE' | 'REJECT'; applicationId: string | null; body: { details?: PartnerDetails; expectedUserUpdatedAt?: string | null; expectedApplicationUpdatedAt?: string; workforceType?: string; reason: string; idempotencyKey: string } }
 export const blankPartnerDraft = (): PartnerDraft => ({ displayName:'', email:'', phoneNumber:'', businessName:'', city:'', neighborhood:'', landmark:'', latitude:'', longitude:'', vehicleType:'' })
@@ -33,6 +34,22 @@ export function restorePartnerIntent(raw: string, actorId: string, kind: Partner
 export async function sendPartnerIntent(request: AdminControlRequest, intent: PartnerIntent): Promise<PartnerOperation> {
   const path = intent.action === 'REGISTER' ? `/api/admin/web/onboarding/${intent.kind}` : `/api/admin/web/partner-applications/${encodeURIComponent(intent.applicationId!)}/${intent.action.toLowerCase()}`
   const result = await request<PartnerOperation>(path, true, 'POST', intent.body)
+  return verifyPartnerOperation(result, intent)
+}
+export function verifyPartnerOperation(result: PartnerOperation, intent: PartnerIntent): PartnerOperation {
   if (result.actorUserId !== intent.actorId || result.kind !== intent.kind || result.action !== intent.action || result.applicationId !== intent.applicationId || !result.id || (intent.action !== 'REJECT' && (!result.entityId || !result.userId || !result.entityReference || !result.userReference))) throw Error('The server did not confirm the reviewed partner operation. Retry the saved intent.')
   return result
+}
+
+export function partnerRejectionEmailMessage(operation: PartnerOperation): string | null {
+  if (operation.action !== 'REJECT') return null
+  const recipient = operation.details?.email?.trim()
+  switch (operation.rejectionEmailStatus) {
+    case 'QUEUED': return recipient ? `Email queued for ${recipient}.` : 'Rejection email queued.'
+    case 'SENT': return recipient ? `The email provider accepted the message for ${recipient}.` : 'The email provider accepted the message.'
+    case 'FAILED': return 'The rejection email could not be sent.'
+    case 'NO_EMAIL': return 'Email unavailable. The application has no email address.'
+    case 'NOT_QUEUED': return 'No rejection email was queued.'
+    default: return null
+  }
 }

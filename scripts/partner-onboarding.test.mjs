@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { blankPartnerDraft, partnerDetails, preparePartnerIntent, restorePartnerIntent, sendPartnerIntent } from '../src/partnerOnboarding.ts'
+import { blankPartnerDraft, partnerDetails, partnerRejectionEmailMessage, preparePartnerIntent, restorePartnerIntent, sendPartnerIntent, verifyPartnerOperation } from '../src/partnerOnboarding.ts'
 const actor='reviewer',key='saved-partner-action',applicationId='ac04e3ad-81aa-45c0-85ed-792737042e40'
 const draft=()=>({...blankPartnerDraft(),displayName:'Partner',phoneNumber:'+22890123457',city:'Lomé',neighborhood:'Tokoin',vehicleType:'Moto'})
 const details=()=>partnerDetails('RIDER',draft())
@@ -35,4 +35,21 @@ test('submissions preserve retry identity and reject an unconfirmed actor or mis
  assert.equal(sent.path,'/api/admin/web/onboarding/RIDER');assert.equal(sent.method,'POST');assert.equal(sent.body.idempotencyKey,key)
  await assert.rejects(sendPartnerIntent(async()=>({...expected,actorUserId:'another'}),intent))
  await assert.rejects(sendPartnerIntent(async()=>({...expected,entityId:null}),intent))
+})
+
+test('saved rejection readback confirms the same action and application', () => {
+ const intent = {actorId:actor,kind:'RIDER',action:'REJECT',applicationId,body:{reason:'Service area unavailable.',idempotencyKey:key}}
+ const result = {id:'operation',actorUserId:actor,kind:'RIDER',action:'REJECT',applicationId}
+ assert.equal(verifyPartnerOperation(result,intent),result)
+ assert.throws(() => verifyPartnerOperation({...result,action:'APPROVE'},intent))
+ assert.throws(() => verifyPartnerOperation({...result,applicationId:'another-application'},intent))
+})
+
+test('rejection email messaging follows server status and never assumes delivery', () => {
+ const operation = {action:'REJECT',details:{email:'demo@example.test'}}
+ assert.equal(partnerRejectionEmailMessage(operation),null)
+ assert.equal(partnerRejectionEmailMessage({...operation,rejectionEmailStatus:'QUEUED'}),'Email queued for demo@example.test.')
+ assert.equal(partnerRejectionEmailMessage({...operation,rejectionEmailStatus:'SENT'}),'The email provider accepted the message for demo@example.test.')
+ assert.match(partnerRejectionEmailMessage({...operation,details:{email:null},rejectionEmailStatus:'NO_EMAIL'}),/Email unavailable/)
+ assert.match(partnerRejectionEmailMessage({...operation,rejectionEmailStatus:'NOT_QUEUED'}),/No rejection email was queued/)
 })

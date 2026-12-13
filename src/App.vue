@@ -29,7 +29,7 @@ import AdminProductMediaPanel from "./AdminProductMediaPanel.vue";
 import OwnerAppleLinkDialog from "./OwnerAppleLinkDialog.vue";
 import { adminTierLabel, canManagePersonnel, isOwner } from "./adminPermissions";
 import PartnerOnboardingPanel from "./PartnerOnboardingPanel.vue";
-import type { PartnerOperation } from "./partnerOnboarding";
+import type { PartnerKind, PartnerOperation } from "./partnerOnboarding";
 import RelayAdministrationPanel from "./RelayAdministrationPanel.vue";
 
 type SectionId =
@@ -1609,6 +1609,49 @@ const commandOpen = ref(false);
 const commandQuery = ref("");
 const commandSearchInput = ref<HTMLInputElement | null>(null);
 const autoRefresh = ref(true);
+const partnerOnboarding = ref<InstanceType<typeof PartnerOnboardingPanel> | null>(null);
+const partnerSections: Partial<Record<SectionId, { kind: PartnerKind; label: string; icon: string }>> = {
+  merchants: { kind: "VENDOR", label: "Add merchant", icon: "storefront" },
+  riders: { kind: "RIDER", label: "Add rider", icon: "riders" },
+  relay: { kind: "HUB", label: "Add hub", icon: "inventory_2" },
+};
+const partnerKinds: readonly PartnerKind[] = ["VENDOR", "RIDER", "HUB"];
+const partnerEntry = computed(() => partnerSections[activeSection.value]);
+const partnerReviewerId = computed(() => {
+  const user = currentUser.value;
+  return user?.active && canManagePersonnel(user.roles) ? user.id : null;
+});
+const pendingApplications = ref<Partial<Record<PartnerKind, number>>>({});
+let pendingApplicationsRequest = 0;
+
+function pendingApplicationCount(kind?: PartnerKind): number {
+  const count = kind ? pendingApplications.value[kind] : undefined;
+  return count !== undefined && Number.isSafeInteger(count) && count > 0 ? count : 0;
+}
+
+function pendingApplicationDescription(kind: PartnerKind, count: number): string {
+  return `${formatCount(count)} pending ${kind === "HUB" ? "hub" : kind === "RIDER" ? "rider" : "merchant"} ${count === 1 ? "application" : "applications"}`;
+}
+
+async function loadPendingApplications() {
+  const reviewerId = partnerReviewerId.value;
+  if (!reviewerId) return;
+  const request = ++pendingApplicationsRequest;
+  try {
+    const counts = await apiRequest<Record<PartnerKind, number>>("/api/admin/web/partner-applications/pending-counts");
+    if (request === pendingApplicationsRequest && reviewerId === partnerReviewerId.value) {
+      pendingApplications.value = counts;
+    }
+  } catch {
+    // Keep the last server-confirmed count until the next refresh.
+  }
+}
+
+watch(partnerReviewerId, (reviewerId) => {
+  pendingApplicationsRequest++;
+  pendingApplications.value = {};
+  if (reviewerId) void loadPendingApplications();
+});
 const controlRefreshKey = ref(0);
 const serviceControls = ref<InstanceType<typeof OperationsControlPanel> | null>(
   null,
@@ -1797,11 +1840,17 @@ async function openService(
 ) {
   selectSection(section);
   await nextTick();
+  if (activeSection.value !== section) return;
+  await openWorkspaceControl(controlId, values);
+  serviceControls.value?.$el?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+async function openWorkspaceControl(controlId: string, values: Record<string, unknown>) {
+  if (activeSection.value === "relay") {
+    relayAdministration.value?.showOperations(controlId);
+    await nextTick();
+    if (activeSection.value !== "relay") return;
+  }
   await serviceControls.value?.openControl(controlId, values);
-  serviceControls.value?.$el?.scrollIntoView({
-    behavior: "smooth",
-    block: "start",
-  });
 }
 async function openLocalFixtureScenario(
   category: SectionId,
@@ -1833,7 +1882,7 @@ async function openLocalFixtureScenario(
     deliveries: "delivery-mission-detail",
   };
   const control = controls[section];
-  if (control) await serviceControls.value?.openControl(control, ids);
+  if (control) await openWorkspaceControl(control, ids);
 }
 function openOrder(order: AdminOrderRow) {
   selectedOrderId.value = order.id;
@@ -1841,6 +1890,7 @@ function openOrder(order: AdminOrderRow) {
 }
 function refreshWorkspace() {
   if (!isAuthenticated.value) return;
+  void loadPendingApplications();
   controlRefreshKey.value++;
   switch (activeSection.value) {
     case "dashboard":
@@ -1865,10 +1915,16 @@ function refreshWorkspace() {
   }
 }
 const relayAdministration = ref<InstanceType<typeof RelayAdministrationPanel> | null>(null);
+
+function openPartnerOnboarding() {
+  partnerOnboarding.value?.open();
+  void loadPendingApplications();
+}
+
 async function openPartnerSettings(operation: PartnerOperation) {
   if (!operation.entityId) return;
   if (operation.kind === 'HUB') await relayAdministration.value?.openSite(operation.entityId);
-  else await serviceControls.value?.openControl(operation.kind === 'VENDOR' ? 'merchant-store-settings' : 'courier-detail', { [operation.kind === 'VENDOR' ? 'merchantId' : 'courierId']: operation.entityId });
+  else await openWorkspaceControl(operation.kind === 'VENDOR' ? 'merchant-store-settings' : 'courier-detail', { [operation.kind === 'VENDOR' ? 'merchantId' : 'courierId']: operation.entityId });
 }
 function onControlChanged() {
   refreshWorkspace();
@@ -2273,6 +2329,7 @@ function onWorkspaceLocation() {
             class="nav-button"
             :class="{ active: activeSection === section.id }"
             :aria-current="activeSection === section.id ? 'page' : undefined"
+            :aria-describedby="pendingApplicationCount(partnerSections[section.id]?.kind) ? `partner-pending-${partnerSections[section.id]?.kind}` : undefined"
             type="button"
             @click="selectSection(section.id)"
           >
@@ -2287,6 +2344,11 @@ function onWorkspaceLocation() {
               class="nav-count"
               >{{ priorityActions[2]?.value }}</span
             >
+            <span
+              v-if="pendingApplicationCount(partnerSections[section.id]?.kind)"
+              class="partner-count"
+              aria-hidden="true"
+            >{{ formatCount(pendingApplicationCount(partnerSections[section.id]?.kind)) }}</span>
           </button>
         </div>
       </nav>
@@ -2319,6 +2381,12 @@ function onWorkspaceLocation() {
         />
       </div>
     </aside>
+    <span
+      v-for="kind in partnerKinds"
+      :id="`partner-pending-${kind}`"
+      :key="kind"
+      hidden
+    >{{ pendingApplicationDescription(kind, pendingApplicationCount(kind)) }}</span>
     <section class="workspace">
       <header class="topbar">
         <div class="topbar-breadcrumb">
@@ -2359,17 +2427,31 @@ function onWorkspaceLocation() {
           >
         </div>
       </header>
-      <div class="workspace-content">
+      <div class="workspace-content" :class="{ 'dispatch-overview': active.id === 'dashboard' }">
         <div class="page-heading">
-          <div>
-            <h1>
-              {{
-                active.id === "dashboard" ? "Operations overview" : active.label
-              }}
-            </h1>
-            <p>{{ active.description }}</p>
+          <div class="workspace-heading-copy">
+            <span v-if="partnerEntry" class="workspace-sticker" :data-kind="partnerEntry.kind" aria-hidden="true">
+              <AdminIcon :name="partnerEntry.icon" :size="26" />
+            </span>
+            <div>
+              <h1>{{ active.id === "dashboard" ? "Operations overview" : active.label }}</h1>
+              <p>{{ active.description }}</p>
+            </div>
           </div>
           <div class="page-actions">
+            <button
+              v-if="partnerReviewerId && partnerEntry"
+              type="button"
+              class="add-partner"
+              :class="{ secondary: partnerEntry.kind === 'HUB' }"
+              :aria-describedby="pendingApplicationCount(partnerEntry.kind) ? `partner-pending-${partnerEntry.kind}` : undefined"
+              @click="openPartnerOnboarding"
+            >
+              <span class="partner-plus" aria-hidden="true">+</span> {{ partnerEntry.label }}
+              <span v-if="pendingApplicationCount(partnerEntry.kind)" class="partner-count" aria-hidden="true">
+                {{ formatCount(pendingApplicationCount(partnerEntry.kind)) }}
+              </span>
+            </button>
             <button
               class="live-badge"
               :class="{ paused: !autoRefresh }"
@@ -2939,12 +3021,107 @@ function onWorkspaceLocation() {
             </div>
           </article>
 
+          <RelayAdministrationPanel
+            v-else-if="active.id === 'relay' && currentUser"
+            ref="relayAdministration"
+            :key="currentUser.id"
+            :managed-onboarding="Boolean(partnerReviewerId)"
+            :request="apiRequest"
+            :actor-id="currentUser.id"
+            :roles="currentUser.roles"
+            @changed="onControlChanged"
+            @open-control="openWorkspaceControl"
+          >
+            <template #parcels>
+              <article class="panel relay-parcel-panel">
+                <section class="detail-card">
+                  <h3>Relay operations</h3>
+                  <p v-if="localDevelopmentPage && developmentAccess">
+                    The local relay tool uses your verified development session.
+                    Pickup and return test values are in the practice guide.
+                  </p>
+                  <p v-else>
+                    Use the relay web module for pickup, overdue decisions and
+                    physical seller returns. Sign in there with an authorized relay
+                    or SEQUO account; the server checks access for each action.
+                  </p>
+                  <a
+                    :href="relayOperationsUrl"
+                    :target="
+                      localDevelopmentPage && developmentAccess
+                        ? undefined
+                        : '_blank'
+                    "
+                    rel="noopener noreferrer"
+                    >Open relay operations</a
+                  >
+                </section>
+                <p v-if="sectionLoading" role="status">
+                  Loading {{ active.label.toLowerCase() }}…
+                </p>
+                <p v-else-if="sectionError" class="error-text" role="alert">
+                  {{ sectionError }}
+                </p>
+                <template v-else>
+                  <section
+                    v-for="group in sectionGroups"
+                    :key="group.title"
+                    class="settings-grid"
+                  >
+                    <h3>{{ group.title }}</h3>
+                    <p>Records across all relay points.</p>
+                    <p v-if="group.summary">{{ group.summary }}</p>
+                    <p v-if="!group.rows.length" role="status">
+                      No records to display.
+                    </p>
+                    <div
+                      v-else
+                      class="table"
+                      role="table"
+                      :aria-label="group.title"
+                    >
+                      <div class="table-row table-head" role="row">
+                        <span
+                          v-for="column in group.columns"
+                          :key="column"
+                          role="columnheader"
+                          >{{ column }}</span
+                        >
+                      </div>
+                      <div
+                        v-for="row in group.rows"
+                        :key="row.id"
+                        class="table-row"
+                        role="row"
+                      >
+                        <span role="cell">{{ row.cells[0] }}</span>
+                        <span role="cell">{{ row.cells[1] }}</span>
+                        <span role="cell">{{ row.cells[2] }}</span>
+                      </div>
+                    </div>
+                  </section>
+                </template>
+              </article>
+            </template>
+            <template #operations>
+              <OperationsControlPanel
+                ref="serviceControls"
+                category="relay"
+                :request="apiRequest"
+                :actor-id="currentUser.id"
+                :roles="currentUser.roles"
+                :refresh-key="controlRefreshKey"
+                @changed="onControlChanged"
+              />
+            </template>
+          </RelayAdministrationPanel>
+
           <article v-else-if="isLegacyDataSection" class="panel">
             <div class="panel-heading">
               <div>
                 <p class="eyebrow">
                   {{
-                    ["deliveries", "returns", "commissions", "relay"].includes(
+                    ["deliveries", "returns", "commissions"].includes(
                       active.id,
                     )
                       ? "Operations"
@@ -3009,28 +3186,6 @@ function onWorkspaceLocation() {
               :request="apiRequest"
               @changed="loadSection('commissions')"
             />
-            <section v-if="active.id === 'relay'" class="detail-card">
-              <h3>Relay operations</h3>
-              <p v-if="localDevelopmentPage && developmentAccess">
-                The local relay tool uses your verified development session.
-                Pickup and return test values are in the practice guide.
-              </p>
-              <p v-else>
-                Use the relay web module for pickup, overdue decisions and
-                physical seller returns. Sign in there with an authorized relay
-                or SEQUO account; the server checks access for each action.
-              </p>
-              <a
-                :href="relayOperationsUrl"
-                :target="
-                  localDevelopmentPage && developmentAccess
-                    ? undefined
-                    : '_blank'
-                "
-                rel="noopener noreferrer"
-                >Open relay operations</a
-              >
-            </section>
             <FinanceLedgerPanel
               v-if="['payments', 'commissions'].includes(active.id)"
               :key="currentUser?.id"
@@ -3084,11 +3239,15 @@ function onWorkspaceLocation() {
           </article>
 
           <PartnerOnboardingPanel
-            v-if="currentUser && canManagePersonnel(currentUser.roles) && ['merchants','riders','relay'].includes(active.id)"
-            :key="`${currentUser.id}:${active.id}`"
-            :kind="active.id === 'merchants' ? 'VENDOR' : active.id === 'riders' ? 'RIDER' : 'HUB'"
-            :request="apiRequest" :actor-id="currentUser.id"
-            @changed="onControlChanged" @manage="openPartnerSettings"
+            v-if="partnerReviewerId && partnerEntry"
+            ref="partnerOnboarding"
+            :key="`${partnerReviewerId}:${partnerEntry.kind}`"
+            :kind="partnerEntry.kind"
+            :pending-count="pendingApplicationCount(partnerEntry.kind)"
+            :request="apiRequest"
+            :actor-id="partnerReviewerId"
+            @changed="onControlChanged"
+            @manage="openPartnerSettings"
           />
           <AdminProductMediaPanel
             v-if="currentUser && active.id === 'catalog'"
@@ -3098,17 +3257,8 @@ function onWorkspaceLocation() {
             :initial-product-id="localFixtureTarget?.ids.productId"
             @changed="onControlChanged"
           />
-          <RelayAdministrationPanel
-            ref="relayAdministration"
-            :managed-onboarding="currentUser ? canManagePersonnel(currentUser.roles) : false"
-            v-if="currentUser && active.id === 'relay'"
-            :key="currentUser.id"
-            :request="apiRequest"
-            :actor-id="currentUser.id"
-            :roles="currentUser.roles"
-            @changed="onControlChanged"
-          />
           <OperationsControlPanel
+            v-if="active.id !== 'relay'"
             ref="serviceControls"
             :key="`${currentUser?.id}:${activeSection}`"
             :category="activeSection"
