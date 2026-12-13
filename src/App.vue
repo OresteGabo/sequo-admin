@@ -120,6 +120,7 @@ type AdminLoginRequestStatus =
 type AdminLoginStartResponse = {
   requestId: string;
   code: string;
+  exchangeToken?: string;
   expiresAt: string;
   pollingIntervalSeconds: number;
 };
@@ -250,6 +251,8 @@ const authNotice = ref("");
 const authLoading = ref(false);
 const loginRequestId = ref("");
 const loginCode = ref("");
+let loginExchangeToken: string | undefined;
+let phoneLoginAttempt = 0;
 const loginStatus = ref<AdminLoginRequestStatus | "">("");
 const loginExpiresAt = ref("");
 const loginPollingIntervalSeconds = ref(2);
@@ -690,6 +693,7 @@ onMounted(() => {
   onWorkspaceLocation();
   window.addEventListener("keydown", onWorkspaceKeydown);
   window.addEventListener("popstate", onWorkspaceLocation);
+  window.addEventListener("pagehide", resetPhoneLogin);
   window.addEventListener("pageshow", onWorkspacePageShow);
   workspacePollTimer = window.setInterval(() => {
     if (
@@ -714,9 +718,9 @@ onUnmounted(() => {
   if (workspacePollTimer) window.clearInterval(workspacePollTimer);
   window.removeEventListener("keydown", onWorkspaceKeydown);
   window.removeEventListener("popstate", onWorkspaceLocation);
+  window.removeEventListener("pagehide", resetPhoneLogin);
   window.removeEventListener("pageshow", onWorkspacePageShow);
-  stopLoginPolling();
-  stopCountdown();
+  resetPhoneLogin();
   stopEmailCodeTimer();
 });
 
@@ -740,6 +744,7 @@ async function verifySession() {
       authError.value = "This account is not allowed to use SEQUO Admin.";
       return;
     }
+    resetPhoneLogin();
     currentUser.value = user;
     persistTokens();
     selectSection(activeSection.value);
@@ -755,27 +760,23 @@ async function verifySession() {
 
 async function requestPhoneLogin() {
   if (!canRequestPhoneLogin.value) return;
-  stopLoginPolling();
-  stopCountdown();
+  resetPhoneLogin();
   resetEmailFallback();
+  const attempt = phoneLoginAttempt;
   authLoading.value = true;
-  authError.value = "";
-  authNotice.value = "";
-  loginRequestId.value = "";
-  loginCode.value = "";
-  loginStatus.value = "";
-  loginExpiresAt.value = "";
   try {
     const response = await fetch(
       `${apiBaseUrl}/api/admin-auth/login-requests`,
       {
         method: "POST",
+        cache: "no-store",
         headers: {
           Accept: "application/json",
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
           email: email.value.trim(),
+          compactKeypad: true,
           deviceLabel: browserDeviceLabel(),
           browserInfo: navigator.userAgent.slice(0, 180),
         }),
@@ -783,8 +784,12 @@ async function requestPhoneLogin() {
     );
     if (!response.ok) throw new Error("request_failed");
     const body = (await response.json()) as AdminLoginStartResponse;
+    if (attempt !== phoneLoginAttempt) return;
     loginRequestId.value = body.requestId;
     loginCode.value = body.code;
+    loginExchangeToken = typeof body.exchangeToken === "string" && body.exchangeToken.length
+      ? body.exchangeToken
+      : undefined;
     loginExpiresAt.value = body.expiresAt;
     loginPollingIntervalSeconds.value = Math.max(
       2,
@@ -795,8 +800,10 @@ async function requestPhoneLogin() {
     startCountdown();
     startLoginPolling();
   } catch {
-    authError.value =
-      "We could not create a phone login request. Try again in a moment.";
+    if (attempt === phoneLoginAttempt) {
+      authError.value =
+        "We could not create a phone login request. Try again in a moment.";
+    }
   } finally {
     authLoading.value = false;
   }
@@ -1034,6 +1041,7 @@ function stopLoginPolling() {
 
 async function pollPhoneLoginStatus() {
   if (!loginRequestId.value || exchangeInProgress.value) return;
+  const attempt = phoneLoginAttempt;
   try {
     const response = await fetch(
       `${apiBaseUrl}/api/admin-auth/login-requests/${loginRequestId.value}`,
@@ -1043,6 +1051,7 @@ async function pollPhoneLoginStatus() {
     );
     if (!response.ok) throw new Error("request_failed");
     const body = (await response.json()) as AdminLoginStatusResponse;
+    if (attempt !== phoneLoginAttempt || exchangeInProgress.value) return;
     loginStatus.value = body.status;
     loginExpiresAt.value = body.expiresAt;
     if (body.status === "APPROVED") {
@@ -1055,8 +1064,7 @@ async function pollPhoneLoginStatus() {
       body.status === "EXPIRED" ||
       body.status === "CONSUMED"
     ) {
-      stopLoginPolling();
-      stopCountdown();
+      stopPhoneLoginAttempt();
       authNotice.value = "";
       authError.value =
         body.status === "REJECTED"
@@ -1064,7 +1072,9 @@ async function pollPhoneLoginStatus() {
           : "This login request is no longer active. Request a new code.";
     }
   } catch {
-    authError.value = "We could not check the phone approval yet.";
+    if (attempt === phoneLoginAttempt && !exchangeInProgress.value) {
+      authError.value = "We could not check the phone approval yet.";
+    }
   }
 }
 
@@ -1082,8 +1092,7 @@ function startCountdown() {
       authNotice.value = "";
       authError.value =
         "This login request is no longer active. Request a new code.";
-      stopLoginPolling();
-      stopCountdown();
+      stopPhoneLoginAttempt();
     }
   }, 1000);
 }
@@ -1095,9 +1104,16 @@ function stopCountdown() {
   }
 }
 
-function resetPhoneLogin() {
+function stopPhoneLoginAttempt() {
+  phoneLoginAttempt++;
+  loginExchangeToken = undefined;
+  exchangeInProgress.value = false;
   stopLoginPolling();
   stopCountdown();
+}
+
+function resetPhoneLogin() {
+  stopPhoneLoginAttempt();
   authError.value = "";
   authNotice.value = "";
   loginRequestId.value = "";
@@ -1109,6 +1125,9 @@ function resetPhoneLogin() {
 async function exchangeApprovedPhoneLogin() {
   if (!loginRequestId.value || !loginCode.value || exchangeInProgress.value)
     return;
+  const attempt = phoneLoginAttempt;
+  const exchangeToken = loginExchangeToken;
+  loginExchangeToken = undefined;
   exchangeInProgress.value = true;
   authError.value = "";
   authNotice.value = "Approval received. Opening the workspace.";
@@ -1117,12 +1136,14 @@ async function exchangeApprovedPhoneLogin() {
       `${apiBaseUrl}/api/admin-auth/login-requests/${loginRequestId.value}/exchange`,
       {
         method: "POST",
+        cache: "no-store",
         headers: {
           Accept: "application/json",
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
           code: loginCode.value,
+          exchangeToken,
           deviceId,
           ...adminDeviceMetadata(),
         }),
@@ -1130,6 +1151,7 @@ async function exchangeApprovedPhoneLogin() {
     );
     if (!response.ok) throw new Error("request_failed");
     const body = (await response.json()) as AdminLoginExchangeResponse;
+    if (attempt !== phoneLoginAttempt) return;
     accessToken.value = body.accessToken;
     refreshToken.value = body.refreshToken;
     persistTokens();
@@ -1137,10 +1159,12 @@ async function exchangeApprovedPhoneLogin() {
     authNotice.value = "";
     await verifySession();
   } catch {
-    authError.value =
-      "Approval was received, but the workspace could not open. Request a new code.";
+    if (attempt === phoneLoginAttempt) {
+      authError.value =
+        "Approval was received, but the workspace could not open. Request a new code.";
+    }
   } finally {
-    exchangeInProgress.value = false;
+    if (attempt === phoneLoginAttempt) stopPhoneLoginAttempt();
   }
 }
 
@@ -1528,18 +1552,11 @@ function clearSession() {
   ]) {
     error.value = "";
   }
-  stopLoginPolling();
-  stopCountdown();
+  resetPhoneLogin();
   resetEmailFallback();
   accessToken.value = "";
   refreshToken.value = "";
   currentUser.value = null;
-  authError.value = "";
-  authNotice.value = "";
-  loginRequestId.value = "";
-  loginCode.value = "";
-  loginStatus.value = "";
-  loginExpiresAt.value = "";
   sessionStorage.removeItem("sequo_admin_access_token");
   sessionStorage.removeItem("sequo_admin_refresh_token");
   Object.keys(sessionStorage)
