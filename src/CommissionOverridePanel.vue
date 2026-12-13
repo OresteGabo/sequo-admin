@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { displayAdminError } from './adminErrors'
 import { formatAdminDateTime, t } from "./adminLocale";
 import { referenceText, referenceField } from "./adminReferences";
 import AdminReferenceInput from './AdminReferenceInput.vue'
@@ -43,14 +44,14 @@ async function refresh() {
     showRead(read)
     if (pending.value && commissionIntentRecorded(read, pending.value)) { save(null); reason.value = ''; emit('changed'); notice.value = t("The server audit confirms your saved change. Current effective terms are shown below.", "L’historique du serveur confirme la modification enregistrée. Les conditions actuelles sont affichées ci-dessous.") }
     else notice.value = pending.value ? t("Server state refreshed. The saved intent remains unconfirmed; review history before retrying or revising.", "Données serveur actualisées. La demande enregistrée reste à confirmer. Consultez l’historique avant de la relancer ou de la modifier.") : t("Current effective terms read from the server.", "Les conditions actuelles ont été lues sur le serveur.")
-  } catch (caught) { if (!disposed) error.value = caught instanceof Error ? caught.message : t("Commission terms could not be read.", "Impossible de lire les conditions de commission.") }
+  } catch (caught) { if (!disposed) error.value = displayAdminError(caught, t("Commission terms could not be read.", "Impossible de lire les conditions de commission.")) }
   finally { if (!disposed) busy.value = false }
 }
 function prepare(action: 'SET' | 'RESET') {
   if (busy.value || stale.value || pending.value || !current.value) return
   error.value = ''; notice.value = ''
   try { preview.value = createCommissionIntent(current.value, props.actorId, action, percent.value, reason.value, crypto.randomUUID()) }
-  catch (caught) { error.value = caught instanceof Error ? caught.message : t("Review the proposed change.", "Vérifiez la modification proposée.") }
+  catch (caught) { error.value = displayAdminError(caught, t("Review the proposed change.", "Vérifiez la modification proposée.")) }
 }
 async function submit() {
   if (busy.value) return
@@ -62,7 +63,7 @@ async function submit() {
     if (disposed) return
     showRead(read); save(null); reason.value = ''; emit('changed'); notice.value = t("Change confirmed by server audit and readback. Current effective terms are shown below.", "L’historique et la vérification serveur confirment la modification. Les conditions actuelles sont affichées ci-dessous.")
   } catch (caught) {
-    if (!disposed) error.value = `${pending.value?.acknowledged ? t("Write response received, but readback is unconfirmed. ", "Le serveur a répondu à l’enregistrement. La vérification reste à confirmer. ") : ''}${caught instanceof Error ? caught.message : t("The change was not confirmed.", "La modification reste à confirmer.")} ${t("Refresh before revising; retries keep the same saved request.", "Actualisez avant de modifier. Les relances conservent la même demande.")}`
+    if (!disposed) error.value = `${pending.value?.acknowledged ? t("Write response received, but readback is unconfirmed. ", "Le serveur a répondu à l’enregistrement. La vérification reste à confirmer. ") : ''}${displayAdminError(caught, t("The change was not confirmed.", "La modification reste à confirmer."))} ${t("Refresh before revising; retries keep the same saved request.", "Actualisez avant de modifier. Les relances conservent la même demande.")}`
   } finally { if (!disposed) busy.value = false }
 }
 function revise() {

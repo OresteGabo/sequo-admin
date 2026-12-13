@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { displayAdminError } from './adminErrors'
 import { formatAdminDateTime, t } from "./adminLocale";
 import { referenceText } from "./adminReferences";
 import { computed, onUnmounted, ref, watch } from 'vue'
@@ -37,7 +38,7 @@ function persist(value: StoreIntent | null) {
   try { if (value) sessionStorage.setItem(key, JSON.stringify(value)); else sessionStorage.removeItem(key) }
   catch { storageFailed.value = true }
 }
-const safeError = (caught: unknown) => caught instanceof Error ? caught.message : t('Store settings could not be confirmed. Refresh before editing.', 'Les paramètres de la boutique restent à confirmer. Actualisez avant de les modifier.')
+const safeError = (caught: unknown) => displayAdminError(caught, t('Store settings could not be confirmed. Refresh before editing.', 'Les paramètres de la boutique restent à confirmer. Actualisez avant de les modifier.'))
 function show(value: MerchantStoreState) { current.value = value; draft.value = storeDraft(value) }
 async function refresh() {
   if (busy.value || !props.merchantId.trim()) return

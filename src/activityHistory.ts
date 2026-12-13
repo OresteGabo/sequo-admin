@@ -1,0 +1,111 @@
+type Language = 'en' | 'fr'
+type Labels = readonly [english: string, french: string]
+
+const signInActions: Readonly<Record<string, Labels>> = {
+  LOGIN_REQUEST_CREATED: ['Admin sign-in requested', 'Connexion admin demandée'],
+  LOGIN_REQUEST_APPROVAL_CODE_REJECTED: ['Phone approval code rejected', 'Code de confirmation sur téléphone refusé'],
+  LOGIN_REQUEST_APPROVED: ['Admin sign-in approved', 'Connexion admin approuvée'],
+  LOGIN_REQUEST_REJECTED: ['Admin sign-in denied', 'Connexion admin refusée'],
+  LOGIN_REQUEST_EXPIRED: ['Admin sign-in request expired', 'Demande de connexion admin expirée'],
+  LOGIN_REQUEST_EXCHANGED: ['Admin signed in', 'Connexion admin réussie'],
+  APPLE_OWNER_LINK_STARTED: ['Owner Apple linking started', 'Association du compte Apple du propriétaire commencée'],
+  APPLE_OWNER_LINK_COMPLETED: ['Owner Apple account linked', 'Compte Apple du propriétaire associé'],
+  EMAIL_OTP_REQUESTED: ['Admin email code requested', 'Code de connexion admin demandé par e-mail'],
+  EMAIL_OTP_DELIVERY_FAILED: ['Admin email code could not be sent', 'Échec de l’envoi du code de connexion admin par e-mail'],
+  EMAIL_OTP_VERIFIED: ['Admin email code verified', 'Code de connexion admin par e-mail vérifié'],
+  SOCIAL_LOGIN_SUCCEEDED: ['Admin signed in', 'Connexion admin réussie'],
+  SOCIAL_LOGIN_FAILED: ['Admin sign-in failed', 'Échec de la connexion admin'],
+  LOCAL_DEVELOPMENT_SESSION_CREATED: ['Development session created', 'Session de développement créée'],
+}
+
+const operationActions: Readonly<Record<string, Labels>> = {
+  'PUT /api/admin/web/users/{}/access': ['Change account access', 'Modifier l’accès au compte'],
+  'PUT /api/admin/web/users/{}/roles/{}': ['Grant account role', 'Attribuer un rôle au compte'],
+  'DELETE /api/admin/web/users/{}/roles/{}': ['Remove account role', 'Retirer un rôle au compte'],
+  'POST /api/admin/web/account-deletion-requests/{}/review': ['Review account deletion request', 'Examiner une demande de suppression de compte'],
+  'POST /api/admin/web/directory/accounts': ['Create personnel account', 'Créer un compte de personnel'],
+  'PUT /api/admin/web/merchant-memberships/{}/{}/{}': ['Change merchant membership', 'Modifier l’accès à un commerçant'],
+  'POST /api/admin/web/partner-applications/{}/approve': ['Approve partner application', 'Approuver une candidature partenaire'],
+  'POST /api/admin/web/partner-applications/{}/reject': ['Reject partner application', 'Refuser une candidature partenaire'],
+  'PUT /api/admin/web/couriers/{}/workforce': ['Change rider work arrangement', 'Modifier le statut professionnel du livreur'],
+  'POST /api/delivery/missions/couriers/pause': ['Pause rider dispatch', 'Suspendre les affectations du livreur'],
+  'POST /api/delivery/missions/couriers/unpause': ['Resume rider dispatch', 'Reprendre les affectations du livreur'],
+  'POST /api/delivery/missions/{}/assign': ['Assign rider', 'Affecter un livreur'],
+  'POST /api/delivery/missions/{}/reassign': ['Reassign rider', 'Réaffecter un livreur'],
+  'POST /api/delivery/missions/{}/assign-policy': ['Assign rider automatically', 'Affecter automatiquement un livreur'],
+  'POST /api/delivery/missions/{}/offer': ['Offer a delivery to a rider', 'Proposer une livraison à un livreur'],
+  'POST /api/delivery/missions/{}/cancel': ['Cancel delivery', 'Annuler une livraison'],
+  'POST /api/delivery/missions/{}/force-problem': ['Report delivery problem', 'Signaler un problème de livraison'],
+  'POST /api/delivery/missions/{}/resolve-problem': ['Resolve delivery problem', 'Résoudre un problème de livraison'],
+  'POST /api/delivery/missions/{}/relay-reroute': ['Reroute delivery to a relay point', 'Rediriger une livraison vers un point relais'],
+  'PUT /api/admin/web/relay-sites/{}/operator': ['Assign relay operator', 'Affecter un opérateur au point relais'],
+  'DELETE /api/admin/web/relay-sites/{}/operator': ['Remove relay operator assignment', 'Retirer l’affectation de l’opérateur du point relais'],
+  'POST /api/admin/web/relay-sites/{}/slots': ['Add relay storage slot', 'Ajouter un emplacement de stockage au point relais'],
+  'PUT /api/admin/web/relay-sites/{}/slots/{}/availability': ['Change relay slot availability', 'Modifier la disponibilité d’un emplacement de stockage'],
+  'POST /api/merchant/sub-orders/cancellation-operations/{}/resolution': ['Review order cancellation', 'Examiner une annulation de commande'],
+  'POST /api/catalog/products/{}/archive': ['Archive catalog product', 'Archiver un produit du catalogue'],
+  'POST /api/admin/web/catalog/products/{}/media/publication': ['Change product publication', 'Modifier la publication d’un produit'],
+  'PUT /api/admin/web/delivery-pricing/manage': ['Change delivery pricing', 'Modifier la tarification des livraisons'],
+}
+
+const operationAreas: readonly (readonly [namespaces: readonly string[], label: Labels])[] = [
+  [['users', 'directory', 'account-deletion-requests'], ['Account activity', 'Activité des comptes']],
+  [['merchants', 'merchant-memberships', 'merchant'], ['Merchant activity', 'Activité des commerçants']],
+  [['couriers', 'rider'], ['Rider activity', 'Activité des livreurs']],
+  [['onboarding', 'partner-applications'], ['Partner application activity', 'Activité des candidatures partenaires']],
+  [['relay-sites', 'relay'], ['Relay point activity', 'Activité des points relais']],
+  [['delivery', 'delivery-pricing', 'consolidations'], ['Delivery activity', 'Activité des livraisons']],
+  [['orders'], ['Order activity', 'Activité des commandes']],
+  [['catalog'], ['Catalog activity', 'Activité du catalogue']],
+  [['returns'], ['Return activity', 'Activité des retours']],
+  [['payments', 'settlements', 'refunds', 'commissions'], ['Payment activity', 'Activité des paiements']],
+  [['bargaining-threads', 'negotiations'], ['Negotiation activity', 'Activité des négociations']],
+  [['cooperatives'], ['Cooperative activity', 'Activité des coopératives']],
+  [['benefits', 'subscriptions'], ['Benefits activity', 'Activité des avantages']],
+  [['notifications'], ['Notification activity', 'Activité des notifications']],
+  [['admin-auth', 'auth'], ['Sign-in activity', 'Activité de connexion']],
+]
+
+const results: Readonly<Record<string, Labels>> = {
+  STARTED: ['Started', 'Démarrée'],
+  HTTP_SUCCEEDED: ['Request accepted', 'Demande acceptée'],
+  HTTP_FAILED: ['Request failed', 'Échec de la demande'],
+  AUTH_EVENT: ['Sign-in event', 'Événement de connexion'],
+}
+
+function localize(labels: Labels, language: Language): string {
+  return labels[language === 'fr' ? 1 : 0]
+}
+
+function lookup(labels: Readonly<Record<string, Labels>>, key: string): Labels | undefined {
+  return Object.hasOwn(labels, key) ? labels[key] : undefined
+}
+
+export function activityActionLabel(action: unknown, language: Language): string {
+  if (typeof action === 'string') {
+    if (action.startsWith('ADMIN_AUTH ')) {
+      return localize(lookup(signInActions, action.slice('ADMIN_AUTH '.length)) ?? ['Admin sign-in activity', 'Activité de connexion admin'], language)
+    }
+
+    // The audit stores the controller route template. Its variable names can differ from the client names.
+    const [, method, route] = action.match(/^(POST|PUT|PATCH|DELETE) \/api\/(\S+)$/) ?? []
+    if (route) {
+      const normalizedRoute = route.replace(/\/$/, '').replace(/\{[^/{}]+\}/g, '{}')
+      const specific = lookup(operationActions, `${method} /api/${normalizedRoute}`)
+      if (specific) return localize(specific, language)
+      const namespace = route.replace(/^admin\/(?:web\/)?/, '').split('/', 1)[0] ?? ''
+      const area = operationAreas.find(([namespaces]) => namespaces.includes(namespace))
+      if (area) return localize(area[1], language)
+    }
+  }
+  return localize(['Recorded activity', 'Activité enregistrée'], language)
+}
+
+export function activityResultLabel(phase: unknown, language: Language): string {
+  const label = typeof phase === 'string' ? lookup(results, phase) : undefined
+  return localize(label ?? ['No result recorded', 'Aucun résultat enregistré'], language)
+}
+
+export function isOperationalActivity(row: Record<string, unknown>): boolean {
+  return row.action !== 'POST /api/references/resolve'
+}

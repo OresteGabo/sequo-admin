@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { AdminDisplayError, displayAdminError } from './adminErrors'
 import { formatAdminDateTime, t } from './adminLocale'
 import { referenceText } from "./adminReferences";
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
@@ -24,7 +25,7 @@ function stopCamera() { stream?.getTracks().forEach(track => track.stop()); stre
 function clearCapture() { if (capture.value) URL.revokeObjectURL(capture.value.url); if (genericFile.value) URL.revokeObjectURL(genericFile.value.url); capture.value = null; genericFile.value = null; genericApproved.value = false }
 function reset() { generation++; stopCamera(); clearCapture(); state.value = null; pending.value = null; reason.value = ''; error.value = ''; message.value = ''; busy.value = false }
 onBeforeUnmount(reset)
-function fail(value: unknown) { error.value = value instanceof Error ? value.message : t('Product media could not be read. Try again.', 'Impossible de consulter les images du produit. Réessayez.') }
+function fail(value: unknown) { error.value = displayAdminError(value, t('Product media could not be read. Try again.', 'Impossible de consulter les images du produit. Réessayez.')) }
 async function readback(id: string, version: number) {
   const result = await props.request<unknown>(mediaPath(id))
   if (version !== generation) return false
@@ -91,7 +92,7 @@ async function act(action: 'generic' | 'generic-file' | 'camera' | 'ACTIVE' | 'I
     const key = crypto.randomUUID()
     let intent: { path: string; body: unknown }
     if (action === 'camera') {
-      if (!capture.value) throw new Error(t('Capture an actual camera photograph first.', 'Prenez d’abord une photo avec l’appareil photo.'))
+      if (!capture.value) throw new AdminDisplayError(t('Capture an actual camera photograph first.', 'Prenez d’abord une photo avec l’appareil photo.'))
       // Shared validation keeps reason, revision and retry identity identical to other media writes.
       const base = mediaIntent(current, reason.value, key, 'INACTIVE').body
       const body = new FormData()
@@ -99,7 +100,7 @@ async function act(action: 'generic' | 'generic-file' | 'camera' | 'ACTIVE' | 'I
       body.set('file', capture.value.file); body.set('capturedAt', capture.value.capturedAt); body.set('deviceId', capture.value.deviceId)
       intent = { path: mediaPath(current.product.id) + '/photos/camera', body }
     } else if (action === 'generic-file') {
-      if (!genericFile.value) throw new Error(t('Choose the standard product image to approve first.', 'Choisissez d’abord l’image du produit standard à approuver.'))
+      if (!genericFile.value) throw new AdminDisplayError(t('Choose the standard product image to approve first.', 'Choisissez d’abord l’image du produit standard à approuver.'))
       intent = genericUploadIntent(current, reason.value, key, genericFile.value.file, genericApproved.value)
     } else intent = mediaIntent(current, reason.value, key, action)
     const operation = action === 'camera'

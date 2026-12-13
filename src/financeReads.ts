@@ -1,3 +1,4 @@
+import { AdminDisplayError } from './adminErrors.ts'
 export type FinanceSourceType = 'DeliveryMission' | 'OrderItem'
 export type FinanceRequest = <T>(path: string) => Promise<T>
 export type FinanceLedgerEntry = {
@@ -18,7 +19,7 @@ export type FinanceSourceRead = {
 
 export async function readFinanceSource(sourceType: FinanceSourceType, sourceId: string, request: FinanceRequest): Promise<FinanceSourceRead> {
   const id = sourceId.trim()
-  if (!id || id.length > 128) throw new Error('Enter a persisted source ID of at most 128 characters.')
+  if (!id || id.length > 128) throw new AdminDisplayError('Enter a persisted source ID of at most 128 characters.')
   const [ledger, snapshot] = await Promise.allSettled([
     request<FinanceLedgerEntry[]>(`/api/settlements/ledger?sourceType=${sourceType}&sourceId=${encodeURIComponent(id)}`),
     sourceType === 'OrderItem' ? request<MerchantFinanceSnapshot>(`/api/merchant/sub-orders/${encodeURIComponent(id)}`) : Promise.resolve(null),

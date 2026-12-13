@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { displayAdminError } from './adminErrors'
 import { formatAdminDateTime, t } from "./adminLocale";
 import { referenceText, referenceField } from "./adminReferences";
 import AdminReferenceInput from './AdminReferenceInput.vue'
@@ -33,7 +34,7 @@ async function refresh() {
     const read = await readFinanceSource(kind, id, props.request)
     if (!disposed) result.value = read
   } catch (caught) {
-    if (!disposed) error.value = caught instanceof Error ? caught.message : t('Finance records could not be read. Refresh to try again.', 'Impossible de consulter les pièces comptables. Actualisez pour réessayer.')
+    if (!disposed) error.value = displayAdminError(caught, t('Finance records could not be read. Refresh to try again.', 'Impossible de consulter les pièces comptables. Actualisez pour réessayer.'))
   } finally { if (!disposed) busy.value = false }
 }
 </script>

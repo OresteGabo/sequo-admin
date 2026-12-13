@@ -62,7 +62,7 @@ From `sequo-admin`:
 node --test tests/*.test.mjs
 node --test relayAdministration.test.cjs
 python3 scripts/local-workspace.test.py
-VITE_SEQUO_API_BASE_URL='' npm run build
+VITE_SEQUO_RELEASE_ENVIRONMENT=LOCAL_FIXTURE VITE_SEQUO_API_BASE_URL='' npm run build
 # With installed Chrome and puppeteer-core; see ADMIN_REDESIGN_VERIFICATION.md:
 for check in scripts/*-browser-check.cjs; do node "$check" || exit 1; done
 # While npm run dev:local is running:

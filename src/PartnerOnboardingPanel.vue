@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { AdminDisplayError, displayAdminError } from './adminErrors'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import type { AdminControlRequest } from './adminControls'
 import { adminLanguage, formatAdminDateTime, t } from './adminLocale'
@@ -64,8 +65,8 @@ let generation = 0
 let queueRequest = 0
 
 function message(error: unknown) {
-  if (!(error instanceof Error)) return t('The partner action could not be confirmed.', 'L’action concernant le partenaire n’a pas pu être confirmée.')
-  return t(error.message, Object.hasOwn(validationMessages, error.message) ? validationMessages[error.message]! : error.message)
+  const safe = displayAdminError(error, t('The partner action could not be confirmed.', 'L’action concernant le partenaire n’a pas pu être confirmée.'))
+  return t(safe, Object.hasOwn(validationMessages, safe) ? validationMessages[safe]! : safe)
 }
 function vehicleLabel(vehicle: string | null | undefined) {
   return vehicle && Object.hasOwn(vehicleLabels, vehicle) ? t(vehicle, vehicleLabels[vehicle]!) : vehicle
@@ -178,7 +179,7 @@ async function review() {
   busy.value = true
   try {
     const details = partnerDetails(props.kind, draft)
-    if (!reason.value.trim()) throw Error(t('Add the reason for this registration or approval.', 'Indiquez le motif de cette inscription ou approbation.'))
+    if (!reason.value.trim()) throw new AdminDisplayError(t('Add the reason for this registration or approval.', 'Indiquez le motif de cette inscription ou approbation.'))
     const data = await props.request<PartnerPreview>('/api/admin/web/onboarding/preview', true, 'POST', { kind: props.kind, details })
     if (current !== generation) return
     preview.value = data
@@ -298,7 +299,7 @@ async function editUnrecorded() {
       const currentApplications = await props.request<PartnerApplication[]>(`/api/admin/web/partner-applications?kind=${props.kind}&state=PENDING`)
       if (current !== generation) return
       const application = currentApplications.find(row => row.id === intent.applicationId)
-      if (!application) throw Error(t('The saved application is no longer pending in this queue. Check its server history before retrying.', 'La candidature enregistrée n’est plus en attente. Consultez son historique sur le serveur avant de réessayer.'))
+      if (!application) throw new AdminDisplayError(t('The saved application is no longer pending in this queue. Check its server history before retrying.', 'La candidature enregistrée n’est plus en attente. Consultez son historique sur le serveur avant de réessayer.'))
       selected.value = application
       mode.value = 'APPLICATIONS'
       step.value = intent.action === 'REJECT' ? 'DECLINE' : 'APPROVE'

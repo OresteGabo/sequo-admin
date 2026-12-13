@@ -256,7 +256,7 @@ Recommended additions when building:
 
 Use an environment variable for the API origin:
 
-- `VITE_SEQUO_API_BASE_URL=https://api.sequoservices.com`
+- `VITE_SEQUO_API_BASE_URL=https://api.sequoservice.com`
 - local development can point to the Spring Boot server, for example `http://localhost:8080`
 
 Always send:

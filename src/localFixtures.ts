@@ -1,3 +1,4 @@
+import { AdminDisplayError } from './adminErrors.ts'
 import { isValidReference } from "./humanReference.ts"
 import type { AdminControlRequest, AdminControlGroup } from './adminControls'
 export type FixtureAccount = { publicReference?: string; id: string; name: string; email: string; roles: string[]; purpose: string }
@@ -15,7 +16,7 @@ function instant(value: unknown): value is string {
   const calendar = new Date(0); calendar.setUTCFullYear(parts[0]!, parts[1]! - 1, parts[2]!)
   return calendar.getUTCFullYear() === parts[0] && calendar.getUTCMonth() + 1 === parts[1] && calendar.getUTCDate() === parts[2] && parts[3]! < 24 && parts[4]! < 60 && parts[5]! < 60
 }
-function invalid(): never { throw new Error('The local fixture guide could not be verified. Refresh after starting the updated isolated workspace.') }
+function invalid(): never { throw new AdminDisplayError('The local fixture guide could not be verified. Refresh after starting the updated isolated workspace.') }
 function map(value: unknown, credentials: boolean): Record<string, string> {
   if (!object(value) || Object.keys(value).length > (credentials ? 20 : 30)) return invalid()
   const result: Record<string, string> = {}

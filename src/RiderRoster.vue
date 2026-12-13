@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { displayAdminError } from './adminErrors'
 import { computed, onBeforeUnmount, reactive, ref, useId, watch } from 'vue'
 import AdminIcon from './AdminIcon.vue'
 import type { AdminControlRequest } from './adminControls'
@@ -27,7 +28,7 @@ const selectedHeadingId = useId()
 const roster = ref<RiderRosterRow[]>([])
 const selectedId = ref('')
 const loading = ref(false)
-const failed = ref(false)
+const failed = ref('')
 const loaded = ref(false)
 const emptyFilters: RiderRosterFilters = { search: '', dispatchStatus: '', vehicle: '', workforce: '' }
 const filters = reactive({ ...emptyFilters })
@@ -152,15 +153,17 @@ function selectSummary(dispatchStatus: DispatchStatus | '' = '') {
 async function load() {
   const version = ++requestVersion
   loading.value = true
-  failed.value = false
+  failed.value = ''
   try {
     const data = await readRiderRoster(props.request)
     if (version === requestVersion) {
       roster.value = data
       loaded.value = true
     }
-  } catch {
-    if (version === requestVersion) failed.value = true
+  } catch (failure) {
+    if (version === requestVersion) {
+      failed.value = displayAdminError(failure, t('Could not load the rider roster.', 'Impossible de charger la liste des livreurs.'))
+    }
   } finally {
     if (version === requestVersion) loading.value = false
   }
@@ -235,9 +238,8 @@ onBeforeUnmount(() => { requestVersion++ })
         </header>
         <div v-if="failed" class="roster-load-error">
           <p class="error-text" role="alert">
-            {{ loaded
-              ? t('Could not refresh the roster. Showing the last loaded data.', 'Impossible d’actualiser la liste. Les dernières données chargées sont affichées.')
-              : t('Could not load the rider roster.', 'Impossible de charger la liste des livreurs.') }}
+            {{ failed }}
+            <template v-if="roster.length">{{ t('Showing the last loaded roster.', 'La dernière liste chargée reste affichée.') }}</template>
           </p>
           <button type="button" class="secondary" :disabled="loading" @click="load">
             <AdminIcon name="refresh" :size="16" />{{ t('Retry', 'Réessayer') }}
@@ -247,7 +249,7 @@ onBeforeUnmount(() => { requestVersion++ })
           </button>
         </div>
         <p v-else-if="loading && !loaded" role="status">{{ t('Loading riders…', 'Chargement des livreurs…') }}</p>
-        <p v-if="loaded && !roster.length" role="status">{{ t('No riders are registered.', 'Aucun livreur n’est inscrit.') }}</p>
+        <p v-else-if="loaded && !roster.length" role="status">{{ t('No riders are registered.', 'Aucun livreur n’est inscrit.') }}</p>
         <p v-else-if="loaded && !visibleRiders.length" role="status">{{ t('No riders match these filters.', 'Aucun livreur ne correspond à ces filtres.') }}</p>
 
         <div v-if="visibleRiders.length" class="resource-table-wrap roster-table-wrap" role="region" :aria-labelledby="rosterHeadingId" tabindex="0">

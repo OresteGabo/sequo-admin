@@ -43,7 +43,7 @@ Admin:
 
 ```sh
 npm run type-check
-VITE_SEQUO_API_BASE_URL='' npm run build
+VITE_SEQUO_RELEASE_ENVIRONMENT=LOCAL_FIXTURE VITE_SEQUO_API_BASE_URL='' npm run build
 node --test tests/*.test.mjs
 python3 scripts/local-workspace.test.py
 ```

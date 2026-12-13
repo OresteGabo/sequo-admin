@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { AdminDisplayError, displayAdminError } from './adminErrors'
 import { adminLanguage, formatAdminDateTime, t } from "./adminLocale";
 import { referenceText, referenceField } from "./adminReferences";
 import { hasAdminRole } from './adminPermissions'
@@ -24,6 +25,7 @@ const props = defineProps<{ request: Request; actorId: string; roles: readonly s
 const storageKey = `sequo_return_pending:${props.actorId}`
 const statuses = ['Requested', 'AwaitingRelayDropoff', 'DroppedAtRelay', 'CollectedBySequo', 'ReceivedBySequo', 'RefundPending', 'Rejected']
 const filter = ref<string>(props.initialQueue ?? 'ALL')
+const loadedFilter = ref<string | null>(null)
 const rows = ref<ReturnRecord[]>([])
 const selected = ref<ReturnRecord | null>(null)
 const lookupId = ref('')
@@ -38,6 +40,7 @@ const busy = ref(false)
 const stale = ref(true)
 const error = ref('')
 const notice = ref('')
+const failedReturnId = ref('')
 const mayRevise = ref(false)
 const pending = ref<Intent | null>(restoreIntent())
 const canOperate = computed(() => hasAdminRole(props.roles, 'ADMIN'))
@@ -47,9 +50,11 @@ const actionOpen = ref(false)
 const caseHeading = ref<HTMLElement | null>(null)
 const queueHeading = ref<HTMLElement | null>(null)
 watch(nextAction, () => { actionOpen.value = false })
+let refreshQueueAfterLoad = false
 watch(() => props.initialQueue, value => {
   filter.value = value ?? 'ALL'
-  if (!busy.value) refresh()
+  if (busy.value) refreshQueueAfterLoad = true
+  else refresh()
 })
 let disposed = false
 onUnmounted(() => { disposed = true })
@@ -106,7 +111,7 @@ function applied(record: ReturnRecord, action: ReturnAction, body: Intent['body'
   if (action === 'inspection') return Boolean(record.inspectionDecision)
   return refundInstructionConfirmed(record, body.amountCfa)
 }
-async function run(operation: () => Promise<void>) {
+async function run(operation: () => Promise<void>, reading = false) {
   if (busy.value) return
   busy.value = true; error.value = ''; notice.value = ''; mayRevise.value = false
   try { await operation() }
@@ -114,20 +119,34 @@ async function run(operation: () => Promise<void>) {
     if (!disposed) {
       stale.value = true
       const readbackWarning = pending.value?.acknowledged ? t('The action was saved, but readback failed. ', 'L’action a été enregistrée. La vérification auprès du serveur a échoué. ') : ''
-      const detail = caught instanceof Error && caught.message !== 'request_failed' ? caught.message : t('Action was not confirmed.', 'L’action reste à confirmer.')
-      error.value = `${readbackWarning}${detail} ${t('Refresh the server state or retry the saved action.', 'Actualisez les données du serveur ou relancez l’action enregistrée.')}`
+      const detail = displayAdminError(caught, reading
+        ? t('Return records could not be loaded.', 'Impossible de charger les données des retours.')
+        : t('Action was not confirmed.', 'L’action reste à confirmer.'))
+      const next = pending.value
+        ? t('Refresh the server state or retry the saved action.', 'Actualisez les données du serveur ou relancez l’action enregistrée.')
+        : ''
+      error.value = `${readbackWarning}${detail} ${next}`.trim()
     }
-  } finally { if (!disposed) busy.value = false }
+  } finally {
+    if (!disposed) {
+      busy.value = false
+      if (refreshQueueAfterLoad) {
+        refreshQueueAfterLoad = false
+        if (loadedFilter.value !== filter.value) refresh()
+      }
+    }
+  }
 }
 async function readback(id = selected.value?.id ?? pending.value?.returnId) {
   const queue = filter.value
   const status = queue === 'inspection' ? 'ReceivedBySequo' : queue
+  failedReturnId.value = id && id !== selected.value?.id ? id : ''
   const [records, detail] = await Promise.all([
     props.request<ReturnRecord[]>(`/api/returns${status === 'ALL' ? '' : `?status=${encoded(status)}`}`),
     id ? props.request<ReturnRecord>(`/api/returns/${encoded(id)}`) : Promise.resolve(null),
   ])
   if (disposed) return
-  if (detail && detail.id !== id) throw new Error(t('The server returned a different return.', 'Le serveur a renvoyé un autre retour.'))
+  if (detail && detail.id !== id) throw new AdminDisplayError(t('The server returned a different return.', 'Le serveur a renvoyé un autre retour.'))
   const changedCase = detail?.id !== selected.value?.id
   if (changedCase) {
     collectionNote.value = ''; conditionAssessment.value = ''; responsibility.value = ''
@@ -135,6 +154,8 @@ async function readback(id = selected.value?.id ?? pending.value?.returnId) {
     refundAmount.value = ''; actionOpen.value = false
   }
   rows.value = queue === 'inspection' ? records.filter(awaitsReturnInspection) : records
+  loadedFilter.value = queue
+  failedReturnId.value = ''
   selected.value = detail; stale.value = false
   if (detail) {
     lookupId.value = detail.id
@@ -146,8 +167,8 @@ async function readback(id = selected.value?.id ?? pending.value?.returnId) {
   }
   if (changedCase && detail) void nextTick(() => caseHeading.value?.focus())
 }
-function refresh() { void run(async () => { await readback(); notice.value = t('Server state refreshed.', 'Données du serveur actualisées.') }) }
-function open(id: string) { void run(() => readback(id)) }
+function refresh() { void run(async () => { await readback(); notice.value = t('Server state refreshed.', 'Données du serveur actualisées.') }, true) }
+function open(id: string) { void run(() => readback(id), true) }
 function closeCase() {
   if (busy.value || pending.value) return
   selected.value = null
@@ -182,7 +203,7 @@ async function mutate(action: ReturnAction, body?: Record<string, string | numbe
     if (!pending.value) notice.value = t('Return updated.', 'Retour mis à jour.')
   })
 }
-function requireId(record: ReturnRecord | null): string { if (!record) throw new Error(t('Select a return first.', 'Sélectionnez d’abord un retour.')); return record.id }
+function requireId(record: ReturnRecord | null): string { if (!record) throw new AdminDisplayError(t('Select a return first.', 'Sélectionnez d’abord un retour.')); return record.id }
 function collect() { void mutate('collection', { metadata: collectionNote.value.trim() }) }
 function receive() { void mutate('receipt', { conditionAssessment: conditionAssessment.value.trim(), responsibility: responsibility.value }) }
 function inspect() { void mutate('inspection', { decision: inspectionDecision.value, conditionAssessment: inspectionAssessment.value.trim(), responsibility: inspectionResponsibility.value }) }
@@ -191,13 +212,22 @@ function revise() {
   if (!mayRevise.value || stale.value || busy.value) return
   saveIntent(null); mayRevise.value = false; notice.value = t('Review the refreshed return before submitting a revised action.', 'Vérifiez les données actualisées du retour avant de soumettre l’action modifiée.')
 }
-onMounted(() => { void run(() => readback(pending.value?.returnId ?? props.initialReturnId)) })
+onMounted(() => { void run(() => readback(pending.value?.returnId ?? props.initialReturnId), true) })
 </script>
 
 <template>
   <section class="return-operations" :aria-label="t('Return operations', 'Gestion des retours')">
     <p v-if="busy" role="status">{{ t('Loading return operation…', 'Chargement du retour…') }}</p>
-    <p v-if="error" class="error-text" role="alert">{{ error }}</p>
+    <div v-if="error">
+      <p class="error-text" role="alert">
+        {{ error }}
+        <template v-if="selected">{{ t('Showing the last loaded case.', 'Le dernier dossier chargé reste affiché.') }}</template>
+        <template v-else-if="loadedFilter === filter && rows.length">{{ t('Showing the last loaded queue.', 'La dernière file chargée reste affichée.') }}</template>
+      </p>
+      <button v-if="failedReturnId && !pending" type="button" class="secondary" :disabled="busy" @click="open(failedReturnId)">
+        {{ t('Retry loading the case', 'Réessayer d’ouvrir le dossier') }}
+      </button>
+    </div>
     <p v-if="notice" role="status">{{ notice }}</p>
     <aside v-if="pending" class="return-card">
       <strong>{{ t(`Unconfirmed ${pending.action} action for`, `Action ${frenchActions[pending.action]} à confirmer pour`) }} {{ selected ? referenceText(selected) : t('Saved return', 'Retour enregistré') }}</strong>
@@ -228,8 +258,8 @@ onMounted(() => { void run(() => readback(pending.value?.returnId ?? props.initi
           </form>
         </details>
       </div>
-      <p v-if="!busy && !rows.length && !error">{{ t('No returns in this queue.', 'Aucun retour dans cette file.') }}</p>
-      <div v-if="rows.length" class="table" role="table" :aria-label="t('Return queue', 'File des retours')">
+      <p v-if="loadedFilter === filter && !busy && !rows.length && !error" role="status">{{ t('No returns in this queue.', 'Aucun retour dans cette file.') }}</p>
+      <div v-if="loadedFilter === filter && rows.length" class="table" role="table" :aria-label="t('Return queue', 'File des retours')">
         <div class="table-row table-head" role="row">
           <span role="columnheader">{{ t('Return / order', 'Retour / commande') }}</span>
           <span role="columnheader">{{ t('Stage', 'Étape') }}</span>

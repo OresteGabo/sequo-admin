@@ -22,7 +22,7 @@ const open = ref(false)
 const draft = reactive<AdminControlValues>({})
 const draftQuery = ref('')
 const invalidDates = ref(false)
-const filterKeys = ['actorUserId', 'targetReference', 'operationId', 'since', 'until'] as const
+const filterKeys = ['actorUserId', 'operationId', 'since', 'until'] as const
 const hasSearch = computed(() => Boolean(props.query || filterKeys.some(key => props.filters[key])))
 
 async function toggle() {
@@ -113,10 +113,6 @@ function clearSearch() {
           <label v-if="actorField">
             {{ t('Actor reference', 'Référence de l’intervenant') }}
             <AdminReferenceInput ref="actorInput" v-model="draft.actorUserId" :field="actorField" :request="request" />
-          </label>
-          <label>
-            {{ t('Target reference', 'Référence de la cible') }}
-            <input v-model="draft.targetReference" type="text" placeholder="userId=…" />
           </label>
           <label>
             {{ t('Operation ID', 'Identifiant d’opération') }}

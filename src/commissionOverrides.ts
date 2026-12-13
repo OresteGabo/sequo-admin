@@ -1,3 +1,4 @@
+import { AdminDisplayError } from './adminErrors.ts'
 export type CommissionRequest = <T>(path: string, retryAfterRefresh?: boolean, method?: 'GET' | 'POST' | 'PUT' | 'DELETE', body?: unknown) => Promise<T>
 export type CommissionHistory = {
   id: string; action: 'SET' | 'RESET'; actorUserId: string | null; beforeRateBps: number; afterRateBps: number
@@ -19,9 +20,9 @@ export const commissionPath = (merchantId: string) => `/api/commissions/merchant
 export function validMerchantId(id: string): boolean { return /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(id) }
 export async function readCommission(merchantId: string, request: CommissionRequest): Promise<CommissionRead> {
   const id = merchantId.trim()
-  if (!validMerchantId(id)) throw new Error('Enter a valid merchant ID of at most 128 characters.')
+  if (!validMerchantId(id)) throw new AdminDisplayError('Enter a valid merchant ID of at most 128 characters.')
   const read = await request<CommissionRead>(commissionPath(id))
-  if (read.merchantId !== id || !Number.isSafeInteger(read.commissionRateBps)) throw new Error('The response does not match this merchant. Refresh before changing terms.')
+  if (read.merchantId !== id || !Number.isSafeInteger(read.commissionRateBps)) throw new AdminDisplayError('The response does not match this merchant. Refresh before changing terms.')
   return read
 }
 export function commissionWritesSupported(read: CommissionRead): boolean {
@@ -30,19 +31,19 @@ export function commissionWritesSupported(read: CommissionRead): boolean {
     typeof read.revision === 'string' && read.revision.length > 0 && Array.isArray(read.history)
 }
 export function commissionPercentToBps(value: string): number {
-  if (!/^(0|[1-9]\d*)(\.\d{1,2})?$/.test(value.trim())) throw new Error('Enter a percentage with at most two decimal places.')
+  if (!/^(0|[1-9]\d*)(\.\d{1,2})?$/.test(value.trim())) throw new AdminDisplayError('Enter a percentage with at most two decimal places.')
   const [whole, fraction = ''] = value.trim().split('.')
   const bps = Number(whole) * 100 + Number(fraction.padEnd(2, '0'))
-  if (!Number.isSafeInteger(bps)) throw new Error('Enter a valid commission percentage.')
+  if (!Number.isSafeInteger(bps)) throw new AdminDisplayError('Enter a valid commission percentage.')
   return bps
 }
 export function createCommissionIntent(read: CommissionRead, actorId: string, action: 'SET' | 'RESET', percent: string, reason: string, key: string): CommissionIntent {
-  if (!commissionWritesSupported(read)) throw new Error('Server policy, revision and history are required before changing commission terms.')
+  if (!commissionWritesSupported(read)) throw new AdminDisplayError('Server policy, revision and history are required before changing commission terms.')
   const note = reason.trim()
-  if (!note || note.length > 255) throw new Error('Enter a reason of at most 255 characters.')
+  if (!note || note.length > 255) throw new AdminDisplayError('Enter a reason of at most 255 characters.')
   const rate = action === 'SET' ? commissionPercentToBps(percent) : read.defaultRateBps!
-  if (rate < read.minRateBps! || rate > read.maxRateBps!) throw new Error('The requested rate is outside the server policy range.')
-  if (!actorId || !key) throw new Error('An authenticated operator and stable retry key are required.')
+  if (rate < read.minRateBps! || rate > read.maxRateBps!) throw new AdminDisplayError('The requested rate is outside the server policy range.')
+  if (!actorId || !key) throw new AdminDisplayError('An authenticated operator and stable retry key are required.')
   return { actorId, merchantId: read.merchantId, action, beforeRateBps: read.commissionRateBps, afterRateBps: rate,
     body: Object.freeze({ ...(action === 'SET' ? { commissionRateBps: rate } : {}), reason: note, expectedRevision: read.revision!, idempotencyKey: key }), acknowledged: false }
 }
@@ -56,6 +57,6 @@ export async function writeCommissionIntent(intent: CommissionIntent, request: C
   await request(commissionPath(intent.merchantId), true, intent.action === 'SET' ? 'PUT' : 'DELETE', intent.body)
   acknowledged()
   const read = await readCommission(intent.merchantId, request)
-  if (!commissionIntentRecorded(read, intent)) throw new Error('The server audit has not confirmed this saved change. Refresh or retry the same intent.')
+  if (!commissionIntentRecorded(read, intent)) throw new AdminDisplayError('The server audit has not confirmed this saved change. Refresh or retry the same intent.')
   return read
 }

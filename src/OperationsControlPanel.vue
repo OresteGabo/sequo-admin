@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import { AdminDisplayError, displayAdminError } from './adminErrors'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, useId, watch } from "vue";
 import { accountAccessShortcut, canChangeAccountAccess, canManageAccount, grantableRoles, hasAdminRole, isOwner } from "./adminPermissions";
 import AdminActionReasonField from "./AdminActionReasonField.vue";
 import { adminReasonSuggestions } from "./adminActionReasons";
 import ActivityHistorySearch from "./ActivityHistorySearch.vue";
+import { activityActionLabel, activityResultLabel, isOperationalActivity } from "./activityHistory";
 import AdminIcon from "./AdminIcon.vue";
 import { adminLanguage, formatAdminDateTime, t } from "./adminLocale";
 import { translateAdminControlCopy } from "./adminControlCopy";
@@ -19,6 +21,7 @@ import {
   readAdminControl,
   runAdminControlAction,
   buildAdminControlRequest,
+  type AdminControlColumn,
   type AdminControlDescriptor,
   type AdminControlField,
   type AdminControlAction,
@@ -206,6 +209,14 @@ const relatedControls = computed(() => {
 });
 const visibleRecords = computed(() => {
   const query = referenceSearchQuery(search.value);
+  if (isActivityHistory.value) {
+    const activity = records.value.filter(isOperationalActivity);
+    return query
+      ? activity.filter((row) => selected.value?.read?.columns.some(
+        (column) => activityCell(row, column).toLowerCase().includes(query),
+      ))
+      : activity;
+  }
   return query
     ? records.value.filter((row) =>
         JSON.stringify(row).toLowerCase().includes(query),
@@ -252,6 +263,23 @@ function text(value: unknown): string {
 }
 function controlCopy(value: string): string {
   return translateAdminControlCopy(value, adminLanguage.value);
+}
+function activityCell(row: Record<string, unknown>, column: AdminControlColumn): string {
+  if (column.key === 'action') return activityActionLabel(row.action, adminLanguage.value);
+  if (column.key === 'phase') return activityResultLabel(row.phase, adminLanguage.value);
+  if (column.key === 'actorUserId') {
+    const reference = referenceText(row, 'actorUserId', '');
+    if (reference && reference !== '—') return reference;
+    const roles = typeof row.actorRoles === 'string'
+      ? row.actorRoles.split(',').map(role => role.trim().replace(/^ROLE_/, ''))
+      : [];
+    if (roles.includes('SUPER_ADMIN')) return t('Owner', 'Propriétaire');
+    if (roles.includes('STAFF_MANAGER')) return t('Staff manager', 'Responsable du personnel');
+    if (roles.includes('ADMIN')) return t('Operations', 'Opérations');
+    if (roles.includes('SUPPORT_AGENT')) return t('Support', 'Assistance');
+    return t('Actor unavailable', 'Intervenant indisponible');
+  }
+  return format(row[column.key], column.format);
 }
 function enumLabel(value: string): string {
   return controlCopy(human(value));
@@ -381,11 +409,11 @@ function matchesScope(values: AdminControlValues) {
   return Object.entries(props.recordValues ?? {}).every(([field, value]) => values[field] === value);
 }
 function verifyActionTarget(values: AdminControlValues) {
-  if (!matchesScope(values)) throw new Error(t("The reviewed action targets a different record.", "L’action examinée concerne un autre dossier."));
+  if (!matchesScope(values)) throw new AdminDisplayError(t("The reviewed action targets a different record.", "L’action examinée concerne un autre dossier."));
   if (selected.value?.id !== 'user-access-management' || !selectedRecord.value) return;
   const expectedUserId = readAt(selectedRecord.value, 'user.id');
   if (values.userId !== expectedUserId || readValues.userId !== expectedUserId) {
-    throw new Error(t("Reload this account before continuing.", "Actualisez ce compte avant de poursuivre."));
+    throw new AdminDisplayError(t("Reload this account before continuing.", "Actualisez ce compte avant de poursuivre."));
   }
 }
 function verifiedUserLabel(record: Record<string, unknown>, id: unknown) {
@@ -456,9 +484,7 @@ async function refresh() {
     buildAdminControlRequest(service.id, null, readValues);
   } catch (failure) {
     error.value =
-      failure instanceof Error
-        ? failure.message
-        : t("Choose a record to continue.", "Sélectionnez un dossier pour continuer.");
+      displayAdminError(failure, t("Choose a record to continue.", "Sélectionnez un dossier pour continuer."));
     return;
   }
   loading.value = true;
@@ -497,9 +523,7 @@ async function refresh() {
     loadedProductId.value = "";
     loadedMerchantId.value = "";
     error.value =
-      failure instanceof Error
-        ? failure.message
-        : t("Could not load these records. Try again.", "Impossible de charger ces dossiers. Réessayez.");
+      displayAdminError(failure, t("Could not load these records. Try again.", "Impossible de charger ces dossiers. Réessayez."));
   } finally {
     if (requestGeneration === generation) loading.value = false;
   }
@@ -517,7 +541,7 @@ function prepareAction() {
     const values = structuredClone({ ...readValues, ...actionValues, ...props.recordValues });
     verifyActionTarget(values);
     if (action.value.id === 'resolve-cancellation' && !availableMerchantCancellationDecisions(selectedRecord.value).includes(String(values.decision))) {
-      throw new Error(t("Choose a decision offered by the current cancellation case.", "Choisissez une décision proposée dans ce dossier d’annulation."));
+      throw new AdminDisplayError(t("Choose a decision offered by the current cancellation case.", "Choisissez une décision proposée dans ce dossier d’annulation."));
     }
     buildAdminControlRequest(selected.value.id, action.value.id, values);
     reviewedValues.value = values;
@@ -529,9 +553,7 @@ function prepareAction() {
         ["expectedUpdatedAt", "expectedRevision"].includes(field.name) && !actionValues[field.name],
       )
         ? t("Select the current record above before reviewing this action.", "Sélectionnez le dossier actuel ci-dessus avant d’examiner l’action.")
-        : failure instanceof Error
-          ? failure.message
-          : t("Check the highlighted details.", "Vérifiez les informations signalées.");
+        : displayAdminError(failure, t("Check the highlighted details.", "Vérifiez les informations signalées."));
   }
 }
 function storageKey(controlId = selected.value?.id, record = recordScope.value) {
@@ -644,7 +666,7 @@ async function confirmAction() {
   } catch (failure) {
     if (requestGeneration !== generation) return;
     uncertain.value = true;
-    error.value = `${failure instanceof Error ? failure.message : t("The request was not confirmed.", "La demande n’a pas été confirmée.")} ${t("Refresh and inspect the record before trying again.", "Actualisez et examinez le dossier avant de réessayer.")}`;
+    error.value = `${displayAdminError(failure, t("The request was not confirmed.", "La demande n’a pas été confirmée."))} ${t("Refresh and inspect the record before trying again.", "Actualisez et examinez le dossier avant de réessayer.")}`;
   } finally {
     if (requestGeneration === generation) busy.value = false;
   }
@@ -988,8 +1010,9 @@ defineExpose({ refresh, openControl, working });
           class="empty-state compact-empty"
         >
           <AdminIcon name="inventory_2" :size="28" />
-          <h3>{{ t('No records to show', 'Aucun dossier à afficher') }}</h3>
-          <p>
+          <h3 v-if="isActivityHistory">{{ t('No matching activity on this page', 'Aucune activité correspondante sur cette page') }}</h3>
+          <h3 v-else>{{ t('No records to show', 'Aucun dossier à afficher') }}</h3>
+          <p v-if="!isActivityHistory">
             {{
               readFields.some((field) => field.required)
                 ? t('Choose the required filters, then load records.', 'Choisissez les filtres requis puis chargez les dossiers.')
@@ -1013,7 +1036,7 @@ defineExpose({ refresh, openControl, working });
                 <th v-for="column in selected.read.columns" :key="column.key">
                   {{ controlCopy(column.label) }}
                 </th>
-                <th><span class="sr-only">{{ t('Open record', 'Ouvrir le dossier') }}</span></th>
+                <th v-if="!isActivityHistory"><span class="sr-only">{{ t('Open record', 'Ouvrir le dossier') }}</span></th>
               </tr>
             </thead>
             <tbody>
@@ -1024,9 +1047,9 @@ defineExpose({ refresh, openControl, working });
                 :aria-current="selectedRecord === row ? 'true' : undefined"
               >
                 <td v-for="column in selected.read.columns" :key="column.key">
-                  {{ format(referenceDisplayValue(row, column.key), column.format) }}
+                  {{ isActivityHistory ? activityCell(row, column) : format(referenceDisplayValue(row, column.key), column.format) }}
                 </td>
-                <td>
+                <td v-if="!isActivityHistory">
                   <button
                     type="button"
                     class="text-button"
@@ -1300,7 +1323,7 @@ defineExpose({ refresh, openControl, working });
             </button>
           </form>
         </div>
-        <details v-if="selectedRecord" class="record-details">
+        <details v-if="selectedRecord && !isActivityHistory" class="record-details">
           <summary>{{ t('Selected record details', 'Détails du dossier sélectionné') }}</summary>
           <dl>
             <div v-for="([key, value]) in humanRecordEntries(selectedRecord)" :key="key">

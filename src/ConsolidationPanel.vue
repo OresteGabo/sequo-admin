@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { AdminDisplayError, displayAdminError } from './adminErrors'
 import { referenceText, referenceField } from "./adminReferences";
 import AdminReferenceInput from './AdminReferenceInput.vue'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
@@ -122,7 +123,7 @@ async function run(operation: () => Promise<void>) {
     if (!disposed) {
       stale.value = true
       const readbackError = pending.value?.acknowledged ? t('The action was saved, but readback failed. ', 'L’action a été enregistrée. La vérification a échoué. ') : ''
-      const detail = caught instanceof Error && caught.message !== 'request_failed' ? caught.message : t('Action was not confirmed.', 'L’action reste à confirmer.')
+      const detail = displayAdminError(caught, t('Action was not confirmed.', 'L’action reste à confirmer.'))
       error.value = `${readbackError}${detail} ${t('Refresh or retry the saved action; new writes remain blocked.', 'Actualisez les données ou réessayez l’action enregistrée. Toute nouvelle modification reste bloquée.')}`
     }
   } finally { if (!disposed) busy.value = false }
@@ -221,8 +222,8 @@ async function seal() {
   const body = Object.freeze({ event: 'SequoCreatesFinalPackage', finalPackageId: packageId })
   const orderReference = referenceText(manifest, 'orderId')
   await start(t(`Seal the final package for order ${orderReference}?\nVerify all merchant packages are physically in SEQUO custody.`, `Sceller le colis final de la commande ${orderReference} ?\nVérifiez que SEQUO détient physiquement tous les colis des commerçants.`), async () => {
-    const result = await props.request<{ accepted: boolean; reason: string }>(`/api/consolidations/${encoded(id)}/transitions`, true, 'POST', body)
-    if (!result.accepted) throw new Error(result.reason)
+    const result = await props.request<{ accepted: boolean }>(`/api/consolidations/${encoded(id)}/transitions`, true, 'POST', body)
+    if (!result.accepted) throw new AdminDisplayError(t('The package could not be sealed. Refresh and verify that all merchant packages were received.', 'Impossible de sceller le colis. Actualisez et vérifiez la réception de tous les colis commerçants.'))
   }, () => group(id)?.finalPackageId === packageId && ['Consolidated', 'Dispatched'].includes(group(id)?.status ?? ''))
 }
 async function dispatch() {

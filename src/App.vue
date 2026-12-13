@@ -1,5 +1,9 @@
 <script setup lang="ts">
 import AdminLanguageSwitch from "./AdminLanguageSwitch.vue";
+import AdminProfileMenu from "./AdminProfileMenu.vue";
+import AdminErrorBoundary from "./AdminErrorBoundary.vue";
+import { AdminNetworkError, AdminRequestError, appendRequestId, browserIsOnline, displayAdminError, isTemporaryAdminFailure, readAdminJson, responseRequestId, withAdminDeadline } from "./adminErrors";
+import { pollDelay } from "./adminPolling";
 import { adminLanguage, t } from "./adminLocale";
 import { workspaceText as w } from "./workspaceFrench";
 import { inspectForbiddenSession } from "./forbiddenSession";
@@ -293,7 +297,11 @@ let phoneLoginAttempt = 0;
 const loginStatus = ref<AdminLoginRequestStatus | "">("");
 const loginExpiresAt = ref("");
 const loginPollingIntervalSeconds = ref(2);
-const loginPollTimer = ref<ReturnType<typeof window.setInterval> | null>(null);
+let loginPollTimer: number | null = null;
+let loginPollRequest: AbortController | null = null;
+let loginPollFailures = 0;
+let loginPollRetryAt = 0;
+const phonePollError = ref("");
 const loginCountdownTimer = ref<ReturnType<typeof window.setInterval> | null>(
   null,
 );
@@ -347,8 +355,14 @@ const localFixtureTarget = ref<{
   ids: Record<string, string>;
 } | null>(null);
 let sectionRequest = 0;
+let loadedSection: AdminReadSection | null = null;
 let sessionVersion = 0;
-let refreshInFlight: Promise<boolean> | null = null;
+const browserOnline = ref(browserIsOnline());
+const workspaceReads = new Set<AbortController>();
+let workspaceWrites = 0;
+let workspaceMounted = false;
+let sessionCheckInFlight = false;
+let refreshInFlight: Promise<AuthTokens | null> | null = null;
 const deviceIdStorageKey = "sequo_admin_device_id";
 let deviceId = getOrCreateDeviceId();
 let googleScriptPromise: Promise<void> | null = null;
@@ -371,6 +385,7 @@ const hasPendingPhoneLogin = computed(() =>
 const canRequestPhoneLogin = computed(
   () =>
     Boolean(email.value.trim()) &&
+    browserOnline.value &&
     !authLoading.value &&
     !exchangeInProgress.value,
 );
@@ -389,6 +404,7 @@ const emailCodeRetryLabel = computed(() =>
 const canRequestEmailCode = computed(
   () =>
     Boolean(email.value.trim()) &&
+    browserOnline.value &&
     emailFallbackOpen.value &&
     !authLoading.value &&
     !emailCodeLoading.value &&
@@ -398,6 +414,7 @@ const canRequestEmailCode = computed(
 const canVerifyEmailCode = computed(
   () =>
     Boolean(email.value.trim()) &&
+    browserOnline.value &&
     Boolean(emailCode.value.trim()) &&
     emailCodeRequested.value &&
     !authLoading.value &&
@@ -603,7 +620,6 @@ function formatKnownSum(...values: (number | undefined)[]): string {
 const dashboardCards = computed<DashboardCard[]>(() => {
   const snapshot = dashboardSnapshot.value;
   const overview = dashboardOverview.value;
-  if (!overview || !snapshot) return [];
   return [
     {
       label: "Total orders",
@@ -704,6 +720,7 @@ function selectSection(section: SectionId, updateLocation = true) {
   if (!isAuthenticated.value) return;
   sectionRequest++;
   sectionGroups.value = [];
+  loadedSection = null;
   sectionError.value = "";
   sectionLoading.value = false;
   switch (section) {
@@ -742,20 +759,16 @@ async function openDashboardQueue(queue: DashboardQueue) {
 }
 
 onMounted(() => {
+  workspaceMounted = true;
   void loadDevelopmentAccess();
   onWorkspaceLocation();
   window.addEventListener("keydown", onWorkspaceKeydown);
   window.addEventListener("popstate", onWorkspaceLocation);
-  window.addEventListener("pagehide", resetPhoneLogin);
+  window.addEventListener("pagehide", onWorkspacePageHide);
   window.addEventListener("pageshow", onWorkspacePageShow);
-  workspacePollTimer = window.setInterval(() => {
-    if (
-      isAuthenticated.value &&
-      !activeLoading.value &&
-      document.visibilityState === "visible"
-    )
-      refreshWorkspace();
-  }, 30_000);
+  window.addEventListener("online", onConnectionChange);
+  window.addEventListener("offline", onConnectionChange);
+  document.addEventListener("visibilitychange", onVisibilityChange);
   accessToken.value = sessionStorage.getItem("sequo_admin_access_token") ?? "";
   refreshToken.value =
     sessionStorage.getItem("sequo_admin_refresh_token") ?? "";
@@ -767,26 +780,36 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
-  if (workspacePollTimer) window.clearInterval(workspacePollTimer);
+  workspaceMounted = false;
+  sessionVersion++;
+  sectionRequest++;
+  stopWorkspacePolling();
+  stopWorkspaceReads();
   window.removeEventListener("keydown", onWorkspaceKeydown);
   window.removeEventListener("popstate", onWorkspaceLocation);
-  window.removeEventListener("pagehide", resetPhoneLogin);
+  window.removeEventListener("pagehide", onWorkspacePageHide);
   window.removeEventListener("pageshow", onWorkspacePageShow);
+  window.removeEventListener("online", onConnectionChange);
+  window.removeEventListener("offline", onConnectionChange);
+  document.removeEventListener("visibilitychange", onVisibilityChange);
   resetPhoneLogin();
   stopEmailCodeTimer();
 });
 
 async function verifySession() {
+  if (sessionCheckInFlight) return;
   if (!accessToken.value.trim()) {
     authError.value = "Request a phone login before continuing.";
     return;
   }
   const version = sessionVersion;
+  sessionCheckInFlight = true;
   currentUser.value = null;
   authLoading.value = true;
   authError.value = "";
   try {
     const user = await apiRequest<CurrentUser>("/api/auth/me");
+    if (version !== sessionVersion) return;
     if (
       !user.active ||
       !Array.isArray(user.roles) ||
@@ -797,17 +820,25 @@ async function verifySession() {
       return;
     }
     resetPhoneLogin();
+    resetWorkspaceBackoff();
     currentUser.value = user;
     persistTokens();
     selectSection(activeSection.value);
-  } catch {
+    scheduleWorkspacePoll();
+  } catch (failure) {
     if (version === sessionVersion) {
-      clearSession();
-      authError.value = "We could not verify this admin session.";
+      authError.value = displayAdminError(failure, w("We could not verify this admin session."));
     }
   } finally {
+    sessionCheckInFlight = false;
     authLoading.value = false;
   }
+}
+
+function readPublicAdmin<T>(path: string, init?: RequestInit, controller?: AbortController) {
+  return withAdminDeadline(async (signal) => readAdminJson<T>(
+    await fetch(`${apiBaseUrl}${path}`, { ...init, signal }),
+  ), controller);
 }
 
 async function requestPhoneLogin() {
@@ -817,8 +848,8 @@ async function requestPhoneLogin() {
   const attempt = phoneLoginAttempt;
   authLoading.value = true;
   try {
-    const response = await fetch(
-      `${apiBaseUrl}/api/admin-auth/login-requests`,
+    const body = await readPublicAdmin<AdminLoginStartResponse>(
+      "/api/admin-auth/login-requests",
       {
         method: "POST",
         cache: "no-store",
@@ -834,27 +865,22 @@ async function requestPhoneLogin() {
         }),
       },
     );
-    if (!response.ok) throw new Error("request_failed");
-    const body = (await response.json()) as AdminLoginStartResponse;
     if (attempt !== phoneLoginAttempt) return;
+    if (!body.requestId || !body.code || !Number.isFinite(Date.parse(body.expiresAt))) throw new Error("invalid_login_request");
     loginRequestId.value = body.requestId;
     loginCode.value = body.code;
     loginExchangeToken = typeof body.exchangeToken === "string" && body.exchangeToken.length
       ? body.exchangeToken
       : undefined;
     loginExpiresAt.value = body.expiresAt;
-    loginPollingIntervalSeconds.value = Math.max(
-      2,
-      body.pollingIntervalSeconds || 2,
-    );
+    loginPollingIntervalSeconds.value = Math.min(30, Math.max(2, body.pollingIntervalSeconds || 2));
     loginStatus.value = "PENDING";
     authNotice.value = "Open SEQUO on your phone and approve this code.";
     startCountdown();
     startLoginPolling();
-  } catch {
+  } catch (failure) {
     if (attempt === phoneLoginAttempt) {
-      authError.value =
-        "We could not create a phone login request. Try again in a moment.";
+      authError.value = displayAdminError(failure, w("We could not create a phone login request. Try again in a moment."));
     }
   } finally {
     authLoading.value = false;
@@ -889,7 +915,7 @@ async function requestEmailCode() {
   authNotice.value = "";
   emailCode.value = "";
   try {
-    const response = await fetch(`${apiBaseUrl}/api/admin-auth/email-codes`, {
+    const body = await readPublicAdmin<AdminEmailCodeRequestResponse>("/api/admin-auth/email-codes", {
       method: "POST",
       headers: {
         Accept: "application/json",
@@ -897,12 +923,6 @@ async function requestEmailCode() {
       },
       body: JSON.stringify({ email: email.value.trim() }),
     });
-    if (response.status === 503) {
-      authError.value = "Email sign-in is temporarily unavailable. Please contact SEQUO support.";
-      return;
-    }
-    if (!response.ok) throw new Error("request_failed");
-    const body = (await response.json()) as AdminEmailCodeRequestResponse;
     emailCodeRequested.value = true;
     emailCodeRequestedAtMs.value = Date.now();
     emailCodeExpiresInSeconds.value = Math.max(
@@ -917,8 +937,10 @@ async function requestEmailCode() {
     authNotice.value =
       "If this account can use SEQUO Admin, a login code will arrive by email.";
     startEmailCodeTimer();
-  } catch {
-    authError.value = "We could not send an email code. Try again in a moment.";
+  } catch (failure) {
+    authError.value = failure instanceof AdminRequestError && failure.status === 503
+      ? appendRequestId(w("Email sign-in is temporarily unavailable. Please contact SEQUO support."), failure)
+      : displayAdminError(failure, w("We could not send an email code. Try again in a moment."));
   } finally {
     emailCodeLoading.value = false;
   }
@@ -930,8 +952,8 @@ async function verifyEmailCode() {
   authError.value = "";
   authNotice.value = "";
   try {
-    const response = await fetch(
-      `${apiBaseUrl}/api/admin-auth/email-codes/verify`,
+    const body = await readPublicAdmin<AdminLoginExchangeResponse>(
+      "/api/admin-auth/email-codes/verify",
       {
         method: "POST",
         headers: {
@@ -946,23 +968,16 @@ async function verifyEmailCode() {
         }),
       },
     );
-    if (response.status === 409) {
-      const error = (await response.json().catch(() => null)) as { code?: string } | null;
-      if (error?.code === "device_session_conflict") {
-        authError.value = "Open SEQUO Admin in a new tab, then request a new email code.";
-        return;
-      }
-    }
-    if (!response.ok) throw new Error("request_failed");
-    const body = (await response.json()) as AdminLoginExchangeResponse;
     accessToken.value = body.accessToken;
     refreshToken.value = body.refreshToken;
     persistTokens();
     resetEmailFallback();
     await verifySession();
-  } catch {
-    authError.value =
-      "We could not verify this email code. Check the code or request a new one.";
+  } catch (failure) {
+    const message = failure instanceof AdminRequestError && failure.code === "device_session_conflict"
+      ? "Open SEQUO Admin in a new tab, then request a new email code."
+      : "We could not verify this email code. Check the code or request a new one.";
+    authError.value = failure instanceof AdminNetworkError ? displayAdminError(failure, w(message)) : appendRequestId(w(message), failure);
   } finally {
     emailCodeLoading.value = false;
   }
@@ -1008,7 +1023,7 @@ async function completeSocialLogin(
   authError.value = "";
   authNotice.value = "";
   try {
-    const response = await fetch(`${apiBaseUrl}/api/auth/social/${provider}`, {
+    const tokens = await readPublicAdmin<AuthTokens>(`/api/auth/social/${provider}`, {
       method: "POST",
       headers: {
         Accept: "application/json",
@@ -1023,16 +1038,13 @@ async function completeSocialLogin(
         },
       }),
     });
-    if (!response.ok) throw new Error("social_login_failed");
-    const tokens = (await response.json()) as AuthTokens;
     accessToken.value = tokens.accessToken;
     refreshToken.value = tokens.refreshToken;
     persistTokens();
     await verifySession();
-  } catch {
+  } catch (failure) {
     clearSession();
-    authError.value =
-      "Social login could not open SEQUO Admin. Use phone approval instead.";
+    authError.value = displayAdminError(failure, w("Social login could not open SEQUO Admin. Use phone approval instead."));
   } finally {
     socialLoginLoading.value = "";
   }
@@ -1085,32 +1097,43 @@ function stopEmailCodeTimer() {
 
 function startLoginPolling() {
   stopLoginPolling();
-  void pollPhoneLoginStatus();
-  loginPollTimer.value = window.setInterval(() => {
+  schedulePhonePoll();
+}
+
+function schedulePhonePoll(delayMs = 0) {
+  if (!workspaceMounted || !browserOnline.value || document.visibilityState !== "visible" ||
+    !hasPendingPhoneLogin.value || Date.parse(loginExpiresAt.value) <= Date.now() || loginPollRequest || loginPollTimer !== null) return;
+  loginPollTimer = window.setTimeout(() => {
+    loginPollTimer = null;
     void pollPhoneLoginStatus();
-  }, loginPollingIntervalSeconds.value * 1000);
+  }, Math.max(delayMs, loginPollRetryAt - Date.now()));
 }
 
 function stopLoginPolling() {
-  if (loginPollTimer.value) {
-    window.clearInterval(loginPollTimer.value);
-    loginPollTimer.value = null;
-  }
+  if (loginPollTimer !== null) window.clearTimeout(loginPollTimer);
+  loginPollTimer = null;
+  loginPollRequest?.abort();
+  loginPollRequest = null;
 }
 
 async function pollPhoneLoginStatus() {
-  if (!loginRequestId.value || exchangeInProgress.value) return;
+  if (!hasPendingPhoneLogin.value || Date.parse(loginExpiresAt.value) <= Date.now() || exchangeInProgress.value || loginPollRequest) return;
   const attempt = phoneLoginAttempt;
+  const controller = new AbortController();
+  loginPollRequest = controller;
+  const intervalMs = loginPollingIntervalSeconds.value * 1000;
   try {
-    const response = await fetch(
-      `${apiBaseUrl}/api/admin-auth/login-requests/${loginRequestId.value}`,
+    const body = await readPublicAdmin<AdminLoginStatusResponse>(
+      `/api/admin-auth/login-requests/${encodeURIComponent(loginRequestId.value)}`,
       {
         headers: { Accept: "application/json" },
       },
+      controller,
     );
-    if (!response.ok) throw new Error("request_failed");
-    const body = (await response.json()) as AdminLoginStatusResponse;
     if (attempt !== phoneLoginAttempt || exchangeInProgress.value) return;
+    phonePollError.value = "";
+    loginPollFailures = 0;
+    loginPollRetryAt = 0;
     loginStatus.value = body.status;
     loginExpiresAt.value = body.expiresAt;
     if (body.status === "APPROVED") {
@@ -1130,9 +1153,24 @@ async function pollPhoneLoginStatus() {
           ? "This login request was rejected on the phone."
           : "This login request is no longer active. Request a new code.";
     }
-  } catch {
-    if (attempt === phoneLoginAttempt && !exchangeInProgress.value) {
-      authError.value = "We could not check the phone approval yet.";
+  } catch (failure) {
+    if (attempt === phoneLoginAttempt && !exchangeInProgress.value && loginPollRequest === controller) {
+      phonePollError.value = displayAdminError(failure, w("We could not check the phone approval yet."));
+      if (failure instanceof AdminRequestError && [401, 403, 404, 410].includes(failure.status ?? 0)) {
+        loginStatus.value = "EXPIRED";
+        stopPhoneLoginAttempt();
+        authNotice.value = "";
+        authError.value = "This login request is no longer active. Request a new code.";
+        return;
+      }
+      loginPollFailures = Math.min(loginPollFailures + 1, 8);
+      loginPollRetryAt = Date.now() + pollDelay(intervalMs, 30_000, loginPollFailures,
+        failure instanceof AdminRequestError ? failure.retryAfterMs : undefined);
+    }
+  } finally {
+    if (loginPollRequest === controller) {
+      loginPollRequest = null;
+      if (attempt === phoneLoginAttempt) schedulePhonePoll(intervalMs);
     }
   }
 }
@@ -1169,6 +1207,9 @@ function stopPhoneLoginAttempt() {
   exchangeInProgress.value = false;
   stopLoginPolling();
   stopCountdown();
+  loginPollFailures = 0;
+  loginPollRetryAt = 0;
+  phonePollError.value = "";
 }
 
 function resetPhoneLogin() {
@@ -1191,8 +1232,8 @@ async function exchangeApprovedPhoneLogin() {
   authError.value = "";
   authNotice.value = "Approval received. Opening the workspace.";
   try {
-    const response = await fetch(
-      `${apiBaseUrl}/api/admin-auth/login-requests/${loginRequestId.value}/exchange`,
+    const body = await readPublicAdmin<AdminLoginExchangeResponse>(
+      `/api/admin-auth/login-requests/${encodeURIComponent(loginRequestId.value)}/exchange`,
       {
         method: "POST",
         cache: "no-store",
@@ -1208,8 +1249,6 @@ async function exchangeApprovedPhoneLogin() {
         }),
       },
     );
-    if (!response.ok) throw new Error("request_failed");
-    const body = (await response.json()) as AdminLoginExchangeResponse;
     if (attempt !== phoneLoginAttempt) return;
     accessToken.value = body.accessToken;
     refreshToken.value = body.refreshToken;
@@ -1217,22 +1256,24 @@ async function exchangeApprovedPhoneLogin() {
     loginStatus.value = "CONSUMED";
     authNotice.value = "";
     await verifySession();
-  } catch {
+  } catch (failure) {
     if (attempt === phoneLoginAttempt) {
-      authError.value =
-        "Approval was received, but the workspace could not open. Request a new code.";
+      authError.value = displayAdminError(failure, w("Approval was received, but the workspace could not open. Request a new code."));
     }
   } finally {
     if (attempt === phoneLoginAttempt) stopPhoneLoginAttempt();
   }
 }
 
+function isCancelledRead(failure: unknown) {
+  return failure instanceof DOMException && failure.name === "AbortError";
+}
+
 async function loadRead<T>(
   loading: Ref<boolean>,
   error: Ref<string>,
   read: () => Promise<T>,
-  apply: (data: T) => void,
-  reset: () => void,
+  apply: (data: T) => void | boolean,
   failure: string,
 ) {
   if (!isAuthenticated.value || loading.value) return;
@@ -1242,13 +1283,11 @@ async function loadRead<T>(
   try {
     const data = await read();
     if (version === sessionVersion) {
-      apply(data);
-      lastUpdatedAt.value = new Date();
+      if (apply(data) !== false) lastUpdatedAt.value = new Date();
     }
-  } catch {
-    if (version === sessionVersion) {
-      reset();
-      error.value = failure;
+  } catch (cause) {
+    if (version === sessionVersion && !isCancelledRead(cause)) {
+      error.value = displayAdminError(cause, w(failure));
     }
   } finally {
     if (version === sessionVersion) loading.value = false;
@@ -1263,9 +1302,6 @@ function loadOrders() {
     (rows) => {
       if (!Array.isArray(rows)) throw new Error("invalid_orders_response");
       adminOrders.value = rows;
-    },
-    () => {
-      adminOrders.value = [];
     },
     "Could not load orders. Refresh to try again.",
   );
@@ -1290,10 +1326,9 @@ async function loadDirectory<T>(
       apply(data);
       lastUpdatedAt.value = new Date();
     }
-  } catch {
-    if (isCurrent()) {
-      apply({ items: [], page: filters.page, limit: 50, hasNext: false });
-      error.value = `Could not load ${directory}. Refresh to try again.`;
+  } catch (failure) {
+    if (isCurrent() && !isCancelledRead(failure)) {
+      error.value = displayAdminError(failure, w(`Could not load ${directory}. Refresh to try again.`));
     }
   } finally {
     if (isCurrent()) loading.value = false;
@@ -1348,17 +1383,20 @@ function loadDashboard() {
     dashboardLoading,
     dashboardError,
     () =>
-      Promise.all([
+      Promise.allSettled([
         apiRequest<AdminOverview>("/api/admin/web/overview"),
         apiRequest<AdminOperationsSnapshot>("/api/admin/monitoring/operations"),
       ]),
     ([overview, snapshot]) => {
-      dashboardOverview.value = overview;
-      dashboardSnapshot.value = snapshot;
-    },
-    () => {
-      dashboardOverview.value = null;
-      dashboardSnapshot.value = null;
+      if (overview.status === "fulfilled") dashboardOverview.value = overview.value;
+      if (snapshot.status === "fulfilled") dashboardSnapshot.value = snapshot.value;
+      const failures = [];
+      if (overview.status === "rejected" && !isCancelledRead(overview.reason)) failures.push(displayAdminError(overview.reason,
+        t("Order totals are unavailable. Try refreshing.", "Les totaux des commandes sont indisponibles. Essayez d’actualiser.")));
+      if (snapshot.status === "rejected" && !isCancelledRead(snapshot.reason)) failures.push(displayAdminError(snapshot.reason,
+        t("The operations summary is unavailable. Try refreshing.", "Le récapitulatif opérationnel est indisponible. Essayez d’actualiser.")));
+      dashboardError.value = [...new Set(failures)].join(" ");
+      return overview.status === "fulfilled" || snapshot.status === "fulfilled";
     },
     "Could not load dashboard data. Refresh to try again.",
   );
@@ -1370,23 +1408,24 @@ function loadPreparationQueue() {
     dashboardError,
     () => apiRequest<AdminOperationsSnapshot>("/api/admin/monitoring/operations"),
     (snapshot) => { dashboardSnapshot.value = snapshot; },
-    () => { dashboardSnapshot.value = null; },
     "Could not load the preparation queue. Refresh to try again.",
   );
 }
 
 async function loadSection(section: AdminReadSection) {
   const request = ++sectionRequest;
-  if (section !== "settings") sectionGroups.value = [];
+  if (loadedSection !== section) sectionGroups.value = [];
   sectionError.value = "";
   sectionLoading.value = true;
   try {
     const groups = await readAdminSection(section, apiRequest);
-    if (request === sectionRequest) sectionGroups.value = groups;
-  } catch {
     if (request === sectionRequest) {
-      sectionGroups.value = [];
-      sectionError.value = "Could not load this section. Refresh to try again.";
+      loadedSection = section;
+      sectionGroups.value = groups;
+    }
+  } catch (failure) {
+    if (request === sectionRequest && !isCancelledRead(failure)) {
+      sectionError.value = displayAdminError(failure, w("Could not load this section. Refresh to try again."));
     }
   } finally {
     if (request === sectionRequest) sectionLoading.value = false;
@@ -1401,105 +1440,141 @@ async function apiRequest<T>(
 ): Promise<T> {
   const version = sessionVersion;
   const token = accessToken.value;
+  if (!token.trim()) throw new AdminRequestError(401, "unauthenticated");
   const multipart = body instanceof FormData;
-  if (!token.trim()) throw new Error("missing_session");
-  const response = await fetch(`${apiBaseUrl}${path}`, {
-    method,
-    cache: "no-store",
-    headers: {
-      Accept: "application/json",
-      Authorization: `Bearer ${token}`,
-      ...(body === undefined || multipart ? {} : { "Content-Type": "application/json" }),
-    },
-    ...(body === undefined ? {} : { body: multipart ? body as FormData : JSON.stringify(body) }),
-  });
-  if (version !== sessionVersion) throw new Error("session_changed");
-  if (response.status === 401 && retryAfterRefresh && refreshToken.value) {
-    const refreshed = token !== accessToken.value || (await refreshSession());
-    if (version !== sessionVersion) throw new Error("session_changed");
-    if (refreshed) return apiRequest<T>(path, false, method, body);
-    clearSession();
-    authError.value = "Your session ended. Please sign in again.";
-    throw new Error("session_ended");
-  }
-  if (response.status === 401) {
-    clearSession();
-    authError.value = "Your session ended. Please sign in again.";
-  } else if (response.status === 403) {
-    const diagnostic = await inspectForbiddenSession(async () => {
-      const check = await fetch(`${apiBaseUrl}/api/auth/me`, {
+  const controller = new AbortController();
+  const read = method === "GET";
+  if (read) workspaceReads.add(controller);
+  else workspaceWrites++;
+  try {
+    const result = await withAdminDeadline(async (signal) => {
+      const response = await fetch(`${apiBaseUrl}${path}`, {
+        method,
+        signal,
         cache: "no-store",
-        headers: { Accept: "application/json", Authorization: `Bearer ${accessToken.value}` },
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${token}`,
+          ...(body === undefined || multipart ? {} : { "Content-Type": "application/json" }),
+        },
+        ...(body === undefined ? {} : { body: multipart ? body as FormData : JSON.stringify(body) }),
       });
-      return { status: check.status, user: check.ok ? await check.json() : undefined };
-    }, async () => token !== accessToken.value || await refreshSession(), retryAfterRefresh && Boolean(refreshToken.value));
-    if (version !== sessionVersion) throw new Error("session_changed");
-    if (diagnostic === "retry") return apiRequest<T>(path, false, method, body);
-    if (diagnostic === "unavailable") throw new Error("The permission check could not finish. Please retry when the service is available.");
-    if (diagnostic === "ended" || diagnostic === "not_admin") {
-      clearSession();
-      authError.value = diagnostic === "ended" ? "Your session ended. Please sign in again." : "This account is not allowed to use SEQUO Admin.";
+      if (version !== sessionVersion) throw new Error("session_changed");
+      if (response.status === 401 && retryAfterRefresh && refreshToken.value) {
+        const refreshed = token !== accessToken.value || (await refreshSession());
+        signal.throwIfAborted();
+        if (version !== sessionVersion) throw new Error("session_changed");
+        if (refreshed) return apiRequest<T>(path, false, method, body);
+      }
+      if (response.status === 401) {
+        clearSession();
+        authError.value = appendRequestId(w("Your session ended. Please sign in again."),
+          new AdminRequestError(401, "session_ended", responseRequestId(response)));
+      } else if (response.status === 403) {
+        const diagnostic = await inspectForbiddenSession(async () => {
+          const check = await fetch(`${apiBaseUrl}/api/auth/me`, {
+            signal,
+            cache: "no-store",
+            headers: { Accept: "application/json", Authorization: `Bearer ${accessToken.value}` },
+          });
+          return { status: check.status, user: check.ok ? await check.json() : undefined };
+        }, async () => token !== accessToken.value || await refreshSession(), retryAfterRefresh && Boolean(refreshToken.value));
+        signal.throwIfAborted();
+        if (version !== sessionVersion) throw new Error("session_changed");
+        if (diagnostic === "retry") return apiRequest<T>(path, false, method, body);
+        if (diagnostic === "unavailable") throw new AdminRequestError(undefined, undefined, responseRequestId(response));
+        if (diagnostic === "ended" || diagnostic === "not_admin") {
+          clearSession();
+          authError.value = appendRequestId(w(diagnostic === "ended"
+            ? "Your session ended. Please sign in again."
+            : "This account is not allowed to use SEQUO Admin."),
+          new AdminRequestError(403, "forbidden", responseRequestId(response)));
+        }
+      }
+      const data = response.status === 204 ? (undefined as T) : await readAdminJson<T>(response);
+      signal.throwIfAborted();
+      if (version !== sessionVersion) throw new Error("session_changed");
+      return data;
+    }, controller);
+    if (read && version === sessionVersion) {
+      workspaceReadSucceeded = true;
+      if (Date.now() >= workspaceRetryAt && !workspaceReadFailed) workspaceConnectionError.value = "";
     }
+    return result;
+  } catch (failure) {
+      if (read && version === sessionVersion && browserOnline.value && isTemporaryAdminFailure(failure)) recordWorkspaceFailure(failure);
+    throw failure;
+  } finally {
+    if (read) workspaceReads.delete(controller);
+    else workspaceWrites--;
   }
-  if (!response.ok) {
-    const error = (await response.json().catch(() => null)) as {
-      code?: string;
-      message?: string;
-      reason?: string;
-    } | null;
-    const requestError = new Error(error?.message || error?.reason || "request_failed");
-    if (typeof error?.code === "string") Object.assign(requestError, { code: error.code });
-    throw requestError;
-  }
-  const data =
-    response.status === 204 ? (undefined as T) : ((await response.json()) as T);
-  if (version !== sessionVersion) throw new Error("session_changed");
-  return data;
 }
 
-function refreshSession(): Promise<boolean> {
-  if (refreshInFlight) return refreshInFlight;
+async function refreshSession(): Promise<boolean> {
   const version = sessionVersion;
+  if (refreshInFlight) {
+    const refreshed = await refreshInFlight;
+    return version === sessionVersion && refreshed !== null;
+  }
   const token = refreshToken.value;
   refreshInFlight = (async () => {
     try {
-      const response = await fetch(`${apiBaseUrl}/api/auth/refresh`, {
-        method: "POST",
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ refreshToken: token, deviceId }),
+      const tokens = await withAdminDeadline(async (signal) => {
+        const response = await fetch(`${apiBaseUrl}/api/auth/refresh`, {
+          method: "POST",
+          signal,
+          headers: {
+            Accept: "application/json",
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ refreshToken: token, deviceId }),
+        });
+        if ([400, 401, 403].includes(response.status)) return null;
+        const data = await readAdminJson<AuthTokens>(response);
+        if (typeof data?.accessToken !== "string" || !data.accessToken ||
+            typeof data.refreshToken !== "string" || !data.refreshToken) throw new AdminRequestError();
+        return data;
       });
-      if (!response.ok) return false;
-      const tokens = (await response.json()) as AuthTokens;
-      if (version !== sessionVersion) return false;
-      accessToken.value = tokens.accessToken;
-      refreshToken.value = tokens.refreshToken;
-      persistTokens();
-      return true;
-    } catch {
-      return false;
+      if (tokens && version === sessionVersion) {
+        accessToken.value = tokens.accessToken;
+        refreshToken.value = tokens.refreshToken;
+        persistTokens();
+      }
+      return tokens;
     } finally {
       if (version === sessionVersion) refreshInFlight = null;
     }
   })();
-  return refreshInFlight;
+  const refreshed = await refreshInFlight;
+  return version === sessionVersion && refreshed !== null;
 }
 
 async function signOut() {
-  const tokenToRevoke = refreshToken.value;
+  const savedToken = refreshToken.value;
+  const pendingRefresh = refreshInFlight;
   clearSession();
-  authNotice.value = "You have signed out.";
+  const version = sessionVersion;
+  const signedOut = "You have signed out.";
+  authNotice.value = signedOut;
+  const tokenToRevoke = (await pendingRefresh?.catch(() => null))?.refreshToken ?? savedToken;
   if (tokenToRevoke) {
-    await fetch(`${apiBaseUrl}/api/auth/logout`, {
+    const response = await withAdminDeadline((signal) => fetch(`${apiBaseUrl}/api/auth/logout`, {
       method: "POST",
+      signal,
+      keepalive: true,
       headers: {
         Accept: "application/json",
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ refreshToken: tokenToRevoke }),
-    }).catch(() => undefined);
+    })).catch(() => undefined);
+    if (!response?.ok && version === sessionVersion && authNotice.value === signedOut && !accessToken.value) {
+      authNotice.value = "";
+      authError.value = t(
+        "You signed out of this tab. The server could not confirm that the session ended.",
+        "Vous êtes déconnecté de cet onglet. Le serveur n’a pas pu confirmer la fin de la session.",
+      );
+    }
   }
 }
 
@@ -1569,12 +1644,16 @@ function persistTokens() {
 
 function clearSession() {
   sessionVersion++;
+  stopWorkspacePolling();
+  stopWorkspaceReads();
+  resetWorkspaceBackoff();
   dashboardQueue.value = null;
   localFixtureTarget.value = null;
   commandOpen.value = false;
   mobileNavOpen.value = false;
   lastUpdatedAt.value = null;
   sectionRequest++;
+  loadedSection = null;
   refreshInFlight = null;
   dashboardOverview.value = null;
   dashboardSnapshot.value = null;
@@ -1744,7 +1823,14 @@ const lastSyncLabel = computed(() => {
   });
   return t(`Last synced ${time}`, `Dernière actualisation à ${time}`);
 });
-let workspacePollTimer: ReturnType<typeof window.setInterval> | null = null;
+const WorkspaceRefreshMs = 30_000;
+let workspacePollTimer: number | null = null;
+let workspaceFailures = 0;
+let workspaceRetryAt = 0;
+let workspaceRetryAfterAt = 0;
+let workspaceReadFailed = false;
+let workspaceReadSucceeded = false;
+const workspaceConnectionError = ref("");
 const navigationGroups = computed(() =>
   [
     {
@@ -2110,8 +2196,118 @@ function openOrder(order: AdminOrderRow) {
   selectedOrderId.value = order.id;
   void openService("orders", "order-detail", { orderId: order.id });
 }
+function stopWorkspacePolling() {
+  if (workspacePollTimer !== null) window.clearTimeout(workspacePollTimer);
+  workspacePollTimer = null;
+}
+
+function stopWorkspaceReads(reason?: AdminNetworkError) {
+  for (const controller of workspaceReads) controller.abort(reason);
+}
+
+function resetWorkspaceBackoff() {
+  workspaceFailures = 0;
+  workspaceRetryAt = 0;
+  workspaceRetryAfterAt = 0;
+  workspaceReadFailed = false;
+  workspaceReadSucceeded = false;
+  workspaceConnectionError.value = "";
+}
+
+function recordWorkspaceFailure(failure: unknown) {
+  const retryAfter = failure instanceof AdminRequestError ? failure.retryAfterMs ?? 0 : 0;
+  if (retryAfter) workspaceRetryAfterAt = Math.max(workspaceRetryAfterAt, Date.now() + retryAfter);
+  if (!workspaceReadFailed) {
+    workspaceFailures = Math.min(workspaceFailures + 1, 8);
+    workspaceReadFailed = true;
+    workspaceRetryAt = Date.now() + pollDelay(WorkspaceRefreshMs, 240_000, workspaceFailures, retryAfter);
+  } else if (retryAfter) {
+    workspaceRetryAt = Math.max(workspaceRetryAt, Date.now() + retryAfter);
+  }
+  workspaceConnectionError.value = displayAdminError(failure, t(
+    "SEQUO is temporarily unavailable. Automatic refresh will retry.",
+    "SEQUO est temporairement indisponible. L’actualisation automatique reprendra.",
+  ));
+  scheduleWorkspacePoll();
+}
+
+function scheduleWorkspacePoll(delayMs = WorkspaceRefreshMs) {
+  stopWorkspacePolling();
+  if (!workspaceMounted || !isAuthenticated.value || !browserOnline.value || document.visibilityState !== "visible") return;
+  workspacePollTimer = window.setTimeout(() => {
+    workspacePollTimer = null;
+    if (!isAuthenticated.value || !browserOnline.value || document.visibilityState !== "visible") return;
+    if (activeLoading.value || workspaceWorking.value || workspaceReads.size || workspaceWrites || refreshInFlight) {
+      scheduleWorkspacePoll();
+      return;
+    }
+    if (workspaceReadSucceeded && !workspaceReadFailed) resetWorkspaceBackoff();
+    workspaceReadFailed = false;
+    workspaceReadSucceeded = false;
+    refreshWorkspace();
+    scheduleWorkspacePoll();
+  }, Math.max(delayMs, workspaceRetryAt - Date.now()));
+}
+
+function onConnectionChange() {
+  browserOnline.value = browserIsOnline();
+  if (!browserOnline.value) {
+    stopWorkspacePolling();
+    stopWorkspaceReads(new AdminNetworkError("offline"));
+    stopLoginPolling();
+    return;
+  }
+  if (document.visibilityState !== "visible") return;
+  // The connection is back. Keep any server Retry-After window in effect.
+  workspaceFailures = 0;
+  workspaceRetryAt = workspaceRetryAfterAt;
+  workspaceReadFailed = false;
+  workspaceReadSucceeded = false;
+  scheduleWorkspacePoll(0);
+  schedulePhonePoll();
+  if (!isAuthenticated.value && accessToken.value && !authLoading.value) void verifySession();
+}
+
+function onVisibilityChange() {
+  if (document.visibilityState !== "visible") {
+    stopWorkspacePolling();
+    stopLoginPolling();
+    stopCountdown();
+    stopEmailCodeTimer();
+    return;
+  }
+  currentTimeMs.value = Date.now();
+  if (hasPendingPhoneLogin.value) {
+    if (Date.parse(loginExpiresAt.value) <= currentTimeMs.value) {
+      loginStatus.value = "EXPIRED";
+      stopPhoneLoginAttempt();
+      authNotice.value = "";
+      authError.value = "This login request is no longer active. Request a new code.";
+    } else {
+      startCountdown();
+      schedulePhonePoll();
+    }
+  }
+  if (emailCodeRequested.value) {
+    if (emailCodeExpiresAtMs.value > currentTimeMs.value) startEmailCodeTimer();
+    else {
+      authNotice.value = "";
+      authError.value = "This email code expired. Request a new one.";
+    }
+  }
+  scheduleWorkspacePoll(0);
+  if (browserOnline.value && !isAuthenticated.value && accessToken.value && !authLoading.value) void verifySession();
+}
+
+function onWorkspacePageHide() {
+  stopWorkspacePolling();
+  stopWorkspaceReads();
+  resetPhoneLogin();
+  stopEmailCodeTimer();
+}
+
 function refreshWorkspace() {
-  if (!isAuthenticated.value) return;
+  if (!isAuthenticated.value || !browserOnline.value) return;
   void loadPendingApplications();
   controlRefreshKey.value++;
   switch (activeSection.value) {
@@ -2189,13 +2385,10 @@ function exportVisibleRows() {
 async function loadDevelopmentAccess() {
   if (!localDevelopmentPage) return;
   try {
-    const response = await fetch(
-      `${apiBaseUrl}/api/admin-auth/development-access`,
+    const data = await readPublicAdmin<{ enabled?: boolean; mode?: string }>(
+      "/api/admin-auth/development-access",
       { cache: "no-store", headers: { Accept: "application/json" } },
     );
-    const data = response.ok
-      ? ((await response.json()) as { enabled?: boolean; mode?: string })
-      : null;
     developmentAccess.value =
       data?.enabled === true && data.mode === "LOCAL_DEVELOPMENT";
   } catch {
@@ -2214,8 +2407,8 @@ async function enterDevelopmentWorkspace() {
   authError.value = "";
   authNotice.value = "";
   try {
-    const response = await fetch(
-      `${apiBaseUrl}/api/admin-auth/development-session`,
+    const tokens = await readPublicAdmin<AdminLoginExchangeResponse>(
+      "/api/admin-auth/development-session",
       {
         method: "POST",
         cache: "no-store",
@@ -2227,11 +2420,6 @@ async function enterDevelopmentWorkspace() {
       },
     );
     if (version !== sessionVersion) return;
-    if (!response.ok)
-      throw new Error(
-        "The local development workspace is not ready. Start the local workspace and try again.",
-      );
-    const tokens = (await response.json()) as AdminLoginExchangeResponse;
     if (!tokens.accessToken || !tokens.refreshToken)
       throw new Error("The server did not confirm a development session.");
     accessToken.value = tokens.accessToken;
@@ -2239,10 +2427,7 @@ async function enterDevelopmentWorkspace() {
     await verifySession();
   } catch (failure) {
     if (version === sessionVersion)
-      authError.value =
-        failure instanceof Error
-          ? failure.message
-          : "Could not open the local workspace.";
+      authError.value = appendRequestId(w("Could not open the local workspace. Start it and try again."), failure);
   } finally {
     developmentLoading.value = false;
   }
@@ -2440,6 +2625,17 @@ function onWorkspaceLocation() {
           {{ w(authNotice) }}
         </p>
         <p v-if="authError" class="error-text" role="alert">{{ w(authError) }}</p>
+        <p v-if="!browserOnline && !authError" class="notice-text" role="status">
+          {{ t("You’re offline. Reconnect to continue signing in.", "Vous êtes hors ligne. Reconnectez-vous pour poursuivre la connexion.") }}
+        </p>
+        <p v-else-if="phonePollError && !authError" class="notice-text" role="status">{{ phonePollError }}</p>
+        <button
+          v-if="accessToken && !currentUser && !authLoading && authError"
+          type="button"
+          class="text-button"
+          :disabled="!browserOnline"
+          @click="verifySession"
+        >{{ w("Try again") }}</button>
         <div class="auth-alternatives">
           <button
             v-if="!emailFallbackOpen"
@@ -2539,14 +2735,6 @@ function onWorkspaceLocation() {
         >
           <AdminIcon name="close" />
         </button>
-      </div>
-      <div class="workspace-switch">
-        <img class="workspace-mark" src="/brand/sequo-app-icon.svg" alt="" /><span
-          ><strong>{{ w("SEQUO Operations") }}</strong
-          ><small>{{
-            w(developmentAccess ? "Development workspace" : "Management workspace")
-          }}</small></span
-        >
       </div>
       <nav class="nav-list" :aria-label="w('Admin sections')">
         <div
@@ -2652,12 +2840,11 @@ function onWorkspaceLocation() {
             :aria-label="w('Open notifications')"
             @click="selectSection('notifications')"
           >
-            <AdminIcon name="notifications" /></button
-            ><AdminLanguageSwitch /><span
-            class="topbar-avatar"
-            :title="currentUser?.displayName || w('Administrator')"
-            >{{ userInitials }}</span
-          >
+            <AdminIcon name="notifications" />
+          </button>
+          <AdminLanguageSwitch />
+          <AdminProfileMenu v-if="currentUser" :key="currentUser.id" :account="currentUser"
+            :initials="userInitials" @sign-out="signOut" />
         </div>
       </header>
       <div class="workspace-content" :class="{ 'dispatch-overview': active.id === 'dashboard' }">
@@ -2736,7 +2923,7 @@ function onWorkspaceLocation() {
               type="button"
               class="secondary icon-button"
               :aria-label="w('Refresh workspace')"
-              :disabled="activeLoading"
+              :disabled="activeLoading || !browserOnline"
               @click="refreshWorkspace"
             >
               <AdminIcon
@@ -2748,6 +2935,11 @@ function onWorkspaceLocation() {
           </div>
         </div>
 
+        <p v-if="!browserOnline" class="notice-text" role="status">
+          {{ t("You’re offline. Automatic refresh will resume when you reconnect.", "Vous êtes hors ligne. L’actualisation automatique reprendra à la reconnexion.") }}
+        </p>
+        <p v-else-if="workspaceConnectionError" class="notice-text" role="status">{{ workspaceConnectionError }}</p>
+        <AdminErrorBoundary :reset-key="activeSection" @retry="refreshWorkspace">
         <template v-if="active.id === 'dashboard'"
           ><div class="overview-toolbar">
             <div class="date-label">
@@ -2757,6 +2949,7 @@ function onWorkspaceLocation() {
           </div>
           <p v-if="dashboardError" class="error-text" role="alert">
             {{ w(dashboardError) }}
+            <span v-if="dashboardOverview || dashboardSnapshot">{{ t("Showing the last loaded data where available.", "Affichage des dernières données chargées lorsqu’elles sont disponibles.") }}</span>
           </p>
           <section class="metrics-grid" :aria-label="w('Admin dashboard cards')">
             <article
@@ -2801,7 +2994,7 @@ function onWorkspaceLocation() {
               >
                 <span class="loader" />{{ w("Loading order activity…") }}
               </div>
-              <div v-else-if="ordersError" class="empty-state chart-empty">
+              <div v-else-if="ordersError && !adminOrders.length" class="empty-state chart-empty" role="alert">
                 <AdminIcon name="warning" :size="24" />
                 <p>{{ w(ordersError) }}</p>
                 <button class="text-button" type="button" @click="loadOrders">
@@ -2892,7 +3085,7 @@ function onWorkspaceLocation() {
             >
               <span class="loader" />{{ w("Loading orders…") }}
             </div>
-            <p v-else-if="ordersError" class="error-text">{{ w(ordersError) }}</p>
+            <p v-else-if="ordersError && !recentOrders.length" class="error-text" role="alert">{{ w(ordersError) }}</p>
             <div v-else-if="!recentOrders.length" class="empty-state">
               <span class="empty-icon"
                 ><AdminIcon name="receipt_long" :size="27"
@@ -2901,6 +3094,9 @@ function onWorkspaceLocation() {
               <p>{{ w("New orders will appear here as your operation gets moving.") }}</p>
             </div>
             <div v-else class="resource-table-wrap">
+              <p v-if="ordersError" class="error-text" role="alert">
+                {{ w(ordersError) }} {{ t("Showing the last loaded orders.", "Affichage des dernières commandes chargées.") }}
+              </p>
               <table class="resource-table">
                 <thead>
                   <tr>
@@ -2999,8 +3195,11 @@ function onWorkspaceLocation() {
                 {{ w(usersLoading ? "Refreshing..." : "Refresh") }}
               </button>
             </div>
-            <p v-if="usersError" class="error-text">{{ w(usersError) }}</p>
-            <p v-else-if="usersLoading" role="status">{{ w("Loading users…") }}</p>
+            <p v-if="usersError" class="error-text" role="alert">
+              {{ w(usersError) }}
+              <span v-if="adminUsers.length">{{ t("Showing the last loaded records.", "Affichage des derniers dossiers chargés.") }}</span>
+            </p>
+            <p v-else-if="usersLoading && !adminUsers.length" role="status">{{ w("Loading users…") }}</p>
             <p v-else-if="!adminUsers.length" role="status">
               {{ w("No users match this search.") }}
             </p>
@@ -3022,7 +3221,7 @@ function onWorkspaceLocation() {
               </select>
             </div>
             <div
-              v-if="!usersLoading && !usersError && adminUsers.length"
+              v-if="adminUsers.length"
               class="split-panel users-split-panel"
             >
               <div class="resource-table-wrap users-table">
@@ -3078,8 +3277,11 @@ function onWorkspaceLocation() {
                 {{ w(merchantsLoading ? "Refreshing..." : "Refresh") }}
               </button>
             </div>
-            <p v-if="merchantsError" class="error-text">{{ w(merchantsError) }}</p>
-            <p v-else-if="merchantsLoading" role="status">{{ w("Loading merchants…") }}</p>
+            <p v-if="merchantsError" class="error-text" role="alert">
+              {{ w(merchantsError) }}
+              <span v-if="adminMerchants.length">{{ t("Showing the last loaded records.", "Affichage des derniers dossiers chargés.") }}</span>
+            </p>
+            <p v-else-if="merchantsLoading && !adminMerchants.length" role="status">{{ w("Loading merchants…") }}</p>
             <p v-else-if="!adminMerchants.length" role="status">
               {{ w("No merchants match this search.") }}
             </p>
@@ -3096,11 +3298,7 @@ function onWorkspaceLocation() {
               <button type="button" class="secondary" :disabled="merchantsLoading || !moreMerchants" @click="loadMerchants(merchantPage + 1)">{{ w("Next") }}</button>
             </nav>
             <div
-              v-if="
-                !merchantsLoading &&
-                !merchantsError &&
-                adminMerchants.length
-              "
+              v-if="adminMerchants.length"
               class="split-panel"
             >
               <div class="table" role="table" :aria-label="w('Merchant list')">
@@ -3187,12 +3385,15 @@ function onWorkspaceLocation() {
                 {{ t("All orders", "Toutes les commandes") }}
               </button>
             </header>
+            <div v-if="dashboardError">
+              <p class="error-text" role="alert">{{ dashboardError }}</p>
+              <button type="button" class="text-button" :disabled="!browserOnline" @click="loadPreparationQueue">{{ w("Try again") }}</button>
+            </div>
             <p v-if="dashboardLoading && !dashboardSnapshot" role="status">{{ t("Loading the preparation queue…", "Chargement de la file de préparation…") }}</p>
-            <p v-else-if="dashboardError" class="error-text" role="alert">{{ t("Could not load the preparation queue. Refresh to try again.", "Impossible de charger la file de préparation. Actualisez pour réessayer.") }}</p>
-            <p v-else-if="!dashboardSnapshot?.merchantFulfillment?.oldestSellerItems?.length" role="status">
+            <p v-else-if="dashboardSnapshot && !dashboardSnapshot.merchantFulfillment?.oldestSellerItems?.length" role="status">
               {{ t("No merchant orders are waiting for preparation.", "Aucune commande commerçant n’est en attente de préparation.") }}
             </p>
-            <div v-else class="resource-table-wrap">
+            <div v-if="dashboardSnapshot?.merchantFulfillment?.oldestSellerItems?.length" class="resource-table-wrap">
               <table class="resource-table" :aria-label="t('Merchant preparation queue', 'File de préparation des commerçants')">
                 <thead>
                   <tr>
@@ -3232,8 +3433,11 @@ function onWorkspaceLocation() {
                 {{ w(ordersLoading ? "Refreshing..." : "Refresh") }}
               </button>
             </div>
-            <p v-if="ordersError" class="error-text">{{ w(ordersError) }}</p>
-            <p v-else-if="ordersLoading" role="status">{{ w("Loading orders…") }}</p>
+            <p v-if="ordersError" class="error-text" role="alert">
+              {{ w(ordersError) }}
+              <span v-if="displayedOrders.length">{{ t("Showing the last loaded records.", "Affichage des derniers dossiers chargés.") }}</span>
+            </p>
+            <p v-else-if="ordersLoading && !displayedOrders.length" role="status">{{ w("Loading orders…") }}</p>
             <p v-else-if="!displayedOrders.length" role="status">
               {{ w("No orders to display.") }}
             </p>
@@ -3244,7 +3448,7 @@ function onWorkspaceLocation() {
               :placeholder="w('Search order, customer, route, payment, status')"
             />
             <div
-              v-if="!ordersLoading && !ordersError && displayedOrders.length"
+              v-if="displayedOrders.length"
               class="split-panel orders-split-panel"
             >
               <div class="table" role="table" :aria-label="w('Order list')">
@@ -3426,13 +3630,14 @@ function onWorkspaceLocation() {
                 {{ w(sectionLoading ? "Refreshing..." : "Refresh") }}
               </button>
             </div>
-            <p v-if="sectionLoading" role="status">
+            <p v-if="sectionLoading && !sectionGroups.length" role="status">
               {{ w("Loading") }} {{ w(active.label).toLowerCase() }}…
             </p>
-            <p v-else-if="sectionError" class="error-text" role="alert">
+            <p v-if="sectionError" class="error-text" role="alert">
               {{ w(sectionError) }}
+              <span v-if="sectionGroups.length">{{ t("Showing the last loaded records.", "Affichage des derniers dossiers chargés.") }}</span>
             </p>
-            <AdminSummaryTables v-else :groups="sectionGroups" />
+            <AdminSummaryTables v-if="sectionGroups.length || (!sectionLoading && !sectionError)" :groups="sectionGroups" />
           </article>
 
           <PartnerOnboardingPanel
@@ -3503,6 +3708,7 @@ function onWorkspaceLocation() {
               </button>
               <h1 id="workspace-layer-title" ref="workspaceLayerHeading" tabindex="-1">{{ workspaceLayerTitle }}</h1>
             </header>
+            <AdminErrorBoundary :reset-key="workspaceLayerKey" @retry="refreshWorkspace">
             <OperationsControlPanel
               v-if="workspaceLayer.kind === 'controls'"
               ref="serviceControls"
@@ -3620,8 +3826,10 @@ function onWorkspaceLocation() {
               <p v-else-if="sectionError" class="error-text" role="alert">{{ w(sectionError) }}</p>
               <AdminSummaryTables v-else :groups="active.id === 'payments' ? paymentReportGroups(sectionGroups, 'payment-events') : sectionGroups" />
             </article>
+            </AdminErrorBoundary>
           </section>
         </template>
+        </AdminErrorBoundary>
       </div>
     </section>
     <div

@@ -8,19 +8,40 @@ const puppeteer = require('puppeteer-core')
 const dist = fs.realpathSync(process.env.ADMIN_FIXTURE_DIST || path.join(process.cwd(), 'dist'))
 const activityPath = '/api/admin/web/activity'
 const olderActor = { kind: 'USER', id: 'older-fixture-owner', publicReference: 'A12-345-6BJ' }
+const resolverAction = 'POST /api/references/resolve'
+const unknownAction = 'PATCH /api/future-module/{recordId}'
 const rows = Array.from({ length: 54 }, (_, index) => ({
   id: `entry-${index + 1}`,
   operationId: `activity-operation-${index + 1}`,
-  phase: 'HTTP_SUCCEEDED',
+  phase: index === 18 ? 'AUTH_EVENT' : index === 20 ? 'HTTP_FAILED' : 'HTTP_SUCCEEDED',
   actorUserId: index === 53 ? olderActor.id : 'fixture-owner',
   actorRoles: 'SUPER_ADMIN',
-  action: index === 53 ? 'Older relay event' : `Fixture event ${index + 1}`,
+  actorReference: index === 53 ? olderActor.publicReference : null,
+  action: index === 53 ? 'PUT /api/admin/web/relay-sites/{id}/operator'
+    : index === 18 ? 'ADMIN_AUTH LOGIN_REQUEST_EXCHANGED'
+    : index === 20 ? unknownAction
+    : 'PUT /api/admin/web/users/{userId}/access',
   targetReference: index === 53 ? 'relayPointId=fixture-old-relay' : `orderId=fixture-order-${index + 1}`,
-  httpStatus: 200,
+  httpStatus: index === 20 ? 502 : 200,
   createdAt: index === 53 ? '2026-03-05T13:00:00Z' : new Date(Date.UTC(2026, 2, 6, 13, 53 - index)).toISOString(),
 }))
+rows.unshift({
+  id: 'hidden-lookup',
+  operationId: 'resolver-operation',
+  phase: 'HTTP_SUCCEEDED',
+  actorUserId: 'fixture-owner',
+  actorRoles: 'SUPER_ADMIN',
+  action: resolverAction,
+  targetReference: 'diagnosticTag=hidden-lookup',
+  httpStatus: 204,
+  createdAt: '2026-03-06T14:00:00Z',
+})
+const accountEvent = 'Change account access'
+const relayEvent = 'Assign relay operator'
+const signInEvent = 'Admin signed in'
 const formats = { '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png' }
 const requests = []
+let simulateOlderApi = false
 
 const server = http.createServer(async (request, response) => {
   const { pathname, searchParams } = new URL(request.url, 'http://127.0.0.1')
@@ -47,11 +68,15 @@ const server = http.createServer(async (request, response) => {
     requests.push({ method: request.method, params })
     const start = Number(params.page ?? 0) * Number(params.limit ?? 50)
     const matching = rows.filter(row => (
+      (simulateOlderApi || params.operationalOnly !== 'true' || row.action !== resolverAction) &&
       ['actorUserId', 'targetReference', 'operationId'].every(key => !params[key] || row[key] === params[key]) &&
       (!params.since || Date.parse(row.createdAt) >= Date.parse(params.since)) &&
       (!params.until || Date.parse(row.createdAt) < Date.parse(params.until))
     ))
     return json(matching.slice(start, start + Number(params.limit ?? 50)))
+  }
+  if (pathname === '/api/admin/monitoring/operations') {
+    return json({ generatedAt: '2026-03-06T14:00:00Z', deliveryCapacity: { available: 2 } })
   }
   if (pathname.startsWith('/api/')) return json({ message: 'Fixture route unavailable' }, 404)
 
@@ -77,6 +102,7 @@ async function run() {
     const page = await browser.newPage()
     const errors = []
     page.on('pageerror', error => errors.push(error.message))
+    page.setDefaultTimeout(10_000)
     await page.setViewport({ width: 1440, height: 1000 })
     await page.emulateTimezone('UTC')
     await page.setRequestInterception(true)
@@ -116,8 +142,17 @@ async function run() {
       }, label, value)
     }
 
-    await waitForRow('Fixture event 50')
+    await waitForRow(signInEvent)
     assert.equal(await rowCount(), 50)
+    await waitForRow(accountEvent)
+    assert.deepEqual(await page.$$eval('.control-workspace thead th', headers => headers.map(cell => cell.textContent.trim())),
+      ['When', 'Activity', 'Performed by', 'Result'])
+    const body = await page.$eval('.control-workspace tbody', table => table.textContent)
+    assert.doesNotMatch(body, /HTTP|POST \/api|PATCH \/api|future-module|fixture-order|activity-operation|\b502\b/)
+    assert.match(body, /Request failed/)
+    assert.equal(await page.$('.control-workspace tbody button'), null)
+    assert.equal(await page.$('.control-workspace .record-details'), null)
+    assert.equal(requests.at(-1).params.operationalOnly, 'true')
     assert.equal(await page.$('.control-workspace .control-filter-grid'), null)
     assert.equal(await page.$('.control-workspace .search-field input'), null)
     assert.equal(await page.$eval(searchTrigger, button => button.getAttribute('aria-expanded')), 'false')
@@ -132,15 +167,16 @@ async function run() {
     await page.waitForSelector(searchPanel, { hidden: true })
 
     await button('Next').click()
-    await waitForRow('Older relay event')
+    await waitForRow(relayEvent)
     assert.equal(await rowCount(), 4)
+    await waitForRow(olderActor.publicReference)
     assert.equal(requests.at(-1).params.page, '1')
     await button('Previous').click()
-    await waitForRow('Fixture event 50')
+    await waitForRow(signInEvent)
     assert.equal(await rowCount(), 50)
     assert.equal(Number(requests.at(-1).params.page ?? 0), 0)
     await button('Next').click()
-    await waitForRow('Older relay event')
+    await waitForRow(relayEvent)
 
     await openSearch()
     await setField('From', '2026-03-05T00:00')
@@ -154,14 +190,14 @@ async function run() {
     assert.equal(await page.$eval(`${searchPanel} input[type="datetime-local"]`, input => input.value), '2026-03-05T00:00')
     await button('Apply').click()
     await page.waitForFunction(() => document.querySelectorAll('.control-workspace tbody tr').length === 1)
-    await waitForRow('Older relay event')
+    await waitForRow(relayEvent)
     assert.equal(Number(requests.at(-1).params.page ?? 0), 0)
     assert.match(requests.at(-1).params.since, /^2026-03-05T/)
     assert.match(requests.at(-1).params.until, /^2026-03-06T/)
 
     await openSearch()
     await button('Clear search').click()
-    await waitForRow('Fixture event 50')
+    await waitForRow(signInEvent)
     assert.equal(requests.at(-1).params.since, undefined)
 
     await openSearch()
@@ -170,27 +206,45 @@ async function run() {
     await page.waitForSelector(`${searchPanel} button[type="submit"]:disabled`)
     await setField('Actor reference', olderActor.publicReference)
     await page.waitForSelector(`${searchPanel} button[type="submit"]:enabled`)
-    await setField('Target reference', 'relayPointId=fixture-old-relay')
+    assert.equal(await page.$eval(searchPanel, panel => panel.textContent.includes('Target reference')), false)
     await setField('Operation ID', 'activity-operation-54')
     await button('Apply').click()
-    await waitForRow('Older relay event')
+    await waitForRow(relayEvent)
     assert.equal(await rowCount(), 1)
     assert.equal(requests.at(-1).params.actorUserId, olderActor.id)
-    assert.equal(requests.at(-1).params.targetReference, 'relayPointId=fixture-old-relay')
+    assert.equal(requests.at(-1).params.targetReference, undefined)
     assert.equal(requests.at(-1).params.operationId, 'activity-operation-54')
 
     await openSearch()
     await button('Clear search').click()
-    await waitForRow('Fixture event 50')
+    await waitForRow(signInEvent)
     await openSearch()
-    await setField('Search this page', 'Fixture event 19')
+    await setField('Search this page', signInEvent)
     await button('Apply').click()
     await page.waitForFunction(() => document.querySelectorAll('.control-workspace tbody tr').length === 1)
-    await waitForRow('Fixture event 19')
+    await waitForRow(signInEvent)
     assert.equal(requests.at(-1).params.operationId, undefined)
-    assert.ok(requests.every(request => request.method === 'GET'))
+    await openSearch()
+    await setField('Search this page', 'future-module')
+    await button('Apply').click()
+    await page.waitForFunction(() => document.querySelectorAll('.control-workspace tbody tr').length === 0)
+    await openSearch()
+    simulateOlderApi = true
+    await button('Clear search').click()
+    await waitForRow(signInEvent)
+    assert.equal(await rowCount(), 49, 'An older API may return a technical lookup in the page, but it stays hidden')
+    await button('Next').click()
+    await waitForRow(relayEvent)
+    assert.equal(await rowCount(), 5, 'The fallback should keep paging using the result size returned by the API')
+    assert.equal(requests.at(-1).params.page, '1')
+    assert.ok(requests.every(request => request.method === 'GET' && request.params.operationalOnly === 'true'))
+
+    await page.click('.workspace-history-menu summary')
+    await button('Operational monitoring').click()
+    await page.waitForSelector('.workspace-layer .control-workspace')
+    await page.waitForFunction(() => document.querySelector('.workspace-layer .control-workspace')?.textContent.includes('Operational monitoring'))
     assert.deepEqual(errors, [])
-    console.log('PASS: collapsed Activity History search, keyboard dismissal, pagination, server date and exact filters, unapplied drafts during polling, clear, and current-page search. Local HTTP fixture only.')
+    console.log('PASS: readable Activity events, hidden diagnostic fields and reference lookups, search and pagination, older API fallback, and related history. Local HTTP fixture only.')
   } finally {
     await browser?.close()
     server.close()

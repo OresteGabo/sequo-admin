@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { displayAdminError } from './adminErrors'
 import { formatAdminDateTime, t } from './adminLocale'
 import { referenceText, referenceSearchQuery } from './adminReferences'
 import { computed, onUnmounted, ref, watch } from 'vue'
@@ -35,7 +36,7 @@ async function refresh() {
   const version = generation
   busy.value = true; error.value = ''; manifest.value = null
   try { const result = await readLocalFixtures(props.request); if (version === generation) { manifest.value = result; if (category.value !== 'ALL' && !categories.value.includes(category.value as FixtureScenario['category'])) category.value = 'ALL' } }
-  catch (caught) { if (version === generation) error.value = caught instanceof Error ? caught.message : t('Local scenarios could not be read. Refresh to try again.', 'Impossible de consulter les scénarios locaux. Actualisez pour réessayer.') }
+  catch (caught) { if (version === generation) error.value = displayAdminError(caught, t('Local scenarios could not be read. Refresh to try again.', 'Impossible de consulter les scénarios locaux. Actualisez pour réessayer.')) }
   finally { if (version === generation) busy.value = false }
 }
 async function copy(value: string, name: string) {

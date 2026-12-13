@@ -91,8 +91,6 @@ const french: Readonly<Record<string, string>> = {
   "Open notifications": "Ouvrir les notifications",
   "Export": "Exporter",
   "Refresh workspace": "Actualiser l’espace de travail",
-  "Development workspace": "Espace de développement",
-  "Management workspace": "Espace de gestion",
   "Operations": "Opérations",
   "Network": "Réseau",
   "Local fixture": "Données de test locales",

@@ -1,3 +1,4 @@
+import { AdminDisplayError } from './adminErrors.ts'
 import type { AdminControlDescriptor, AdminControlRequest } from './adminControls'
 
 export type StoreDay = { dayOfWeek: number; opensAt: string; closesAt: string; closed: boolean }
@@ -16,7 +17,7 @@ export type StoreDraft = StoreSettings & { weeklyEnabled: boolean; closureEnable
 export type StoreIntent = { merchantId: string; body: StoreSettings & { reason: string; expectedUpdatedAt: string; idempotencyKey: string } }
 
 const id = (value: string) => {
-  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value)) throw new Error('Select a valid merchant.')
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value)) throw new AdminDisplayError('Select a valid merchant.')
   return value
 }
 const path = (merchantId: string) => `/api/admin/web/merchants/${encodeURIComponent(id(merchantId))}/store`
@@ -67,9 +68,9 @@ export function validateStoreState(value: unknown, merchantId: string): Merchant
       (value.configured && !value.timezone) || value.history.some(c => !object(c) || typeof c.id !== 'string' || !c.id ||
         typeof c.action !== 'string' || typeof c.actorUserId !== 'string' || !c.actorUserId || typeof c.reason !== 'string' ||
         typeof c.idempotencyKey !== 'string' || !c.idempotencyKey || typeof c.createdAt !== 'string' || !instantValid(c.createdAt))) {
-    throw new Error('The server store settings are unavailable or belong to another merchant. Refresh before editing.')
+    throw new AdminDisplayError('The server store settings are unavailable or belong to another merchant. Refresh before editing.')
   }
-  if (!value.configured && ((value.openingHours as unknown[]).length || (value.temporaryExceptions as unknown[]).length || value.temporaryClosure !== null)) throw new Error('Unconfigured store data is inconsistent. Refresh before editing.')
+  if (!value.configured && ((value.openingHours as unknown[]).length || (value.temporaryExceptions as unknown[]).length || value.temporaryClosure !== null)) throw new AdminDisplayError('Unconfigured store data is inconsistent. Refresh before editing.')
   return value as MerchantStoreState
 }
 
@@ -90,35 +91,35 @@ export function storeDraft(state: MerchantStoreState): StoreDraft {
 
 export function prepareMerchantStore(merchantId: string, current: MerchantStoreState, draft: StoreDraft, key: string = crypto.randomUUID()): StoreIntent {
   id(merchantId)
-  if (current.merchantId !== merchantId || !instantValid(current.updatedAt)) throw new Error('Load the current merchant before saving.')
-  if (typeof draft.open !== 'boolean' || typeof draft.acceptingOrders !== 'boolean' || typeof draft.weeklyEnabled !== 'boolean' || typeof draft.closureEnabled !== 'boolean') throw new Error('Store flags must be explicit choices.')
-  if (!draft.reason.trim() || draft.reason.trim().length > 1000) throw new Error('Enter a reason of at most 1000 characters.')
-  try { if (!draft.timezone.trim()) throw new Error(); new Intl.DateTimeFormat('en', { timeZone: draft.timezone }) }
-  catch { throw new Error('Select a valid store timezone.') }
-  if (!/^[A-Za-z0-9._:-]{1,128}$/.test(key)) throw new Error('The retry identifier is invalid. Review the change again.')
+  if (current.merchantId !== merchantId || !instantValid(current.updatedAt)) throw new AdminDisplayError('Load the current merchant before saving.')
+  if (typeof draft.open !== 'boolean' || typeof draft.acceptingOrders !== 'boolean' || typeof draft.weeklyEnabled !== 'boolean' || typeof draft.closureEnabled !== 'boolean') throw new AdminDisplayError('Store flags must be explicit choices.')
+  if (!draft.reason.trim() || draft.reason.trim().length > 1000) throw new AdminDisplayError('Enter a reason of at most 1000 characters.')
+  try { if (!draft.timezone.trim()) throw new AdminDisplayError(); new Intl.DateTimeFormat('en', { timeZone: draft.timezone }) }
+  catch { throw new AdminDisplayError('Select a valid store timezone.') }
+  if (!/^[A-Za-z0-9._:-]{1,128}$/.test(key)) throw new AdminDisplayError('The retry identifier is invalid. Review the change again.')
   const days = draft.weeklyEnabled ? copy(draft.openingHours).sort((a, b) => a.dayOfWeek - b.dayOfWeek) : []
-  if (days.length && (days.length !== 7 || days.some((d, i) => d.dayOfWeek !== i + 1))) throw new Error('Configure all seven days, or use manual hours.')
+  if (days.length && (days.length !== 7 || days.some((d, i) => d.dayOfWeek !== i + 1))) throw new AdminDisplayError('Configure all seven days, or use manual hours.')
   for (const day of days) {
     if (day.closed) { day.opensAt = ''; day.closesAt = '' }
-    else if (!rangeValid(day.opensAt, day.closesAt)) throw new Error('Each open day needs HH:mm opening and closing times on the same day. Overnight hours are unsupported.')
+    else if (!rangeValid(day.opensAt, day.closesAt)) throw new AdminDisplayError('Each open day needs HH:mm opening and closing times on the same day. Overnight hours are unsupported.')
   }
   const exceptions = copy(draft.temporaryExceptions).sort((a, b) => a.date.localeCompare(b.date))
-  if (exceptions.length > 100 || new Set(exceptions.map(e => e.date)).size !== exceptions.length) throw new Error('Use one exception per date, up to 100 dates.')
+  if (exceptions.length > 100 || new Set(exceptions.map(e => e.date)).size !== exceptions.length) throw new AdminDisplayError('Use one exception per date, up to 100 dates.')
   for (const e of exceptions) {
-    if (!dateValid(e.date)) throw new Error('Select a valid date for each exception.')
-    if (!e.closed && !rangeValid(e.opensAt ?? '', e.closesAt ?? '')) throw new Error('Exception hours must open and close on the same day.')
+    if (!dateValid(e.date)) throw new AdminDisplayError('Select a valid date for each exception.')
+    if (!e.closed && !rangeValid(e.opensAt ?? '', e.closesAt ?? '')) throw new AdminDisplayError('Exception hours must open and close on the same day.')
     e.id = e.id ?? `date-${e.date}`
     if (e.closed) { e.opensAt = null; e.closesAt = null }
     e.reason = e.reason?.trim() || null
-    if ((e.reason?.length ?? 0) > 1000) throw new Error('Exception reasons must be at most 1000 characters.')
+    if ((e.reason?.length ?? 0) > 1000) throw new AdminDisplayError('Exception reasons must be at most 1000 characters.')
   }
   let closure = draft.closureEnabled ? copy(draft.temporaryClosure) : null
   if (draft.closureEnabled) {
-    if (!closure || !instantValid(closure.startsAt) || !instantValid(closure.endsAt) || Date.parse(closure.startsAt) >= Date.parse(closure.endsAt)) throw new Error('A temporary closure needs valid start and end timestamps, with end after start.')
+    if (!closure || !instantValid(closure.startsAt) || !instantValid(closure.endsAt) || Date.parse(closure.startsAt) >= Date.parse(closure.endsAt)) throw new AdminDisplayError('A temporary closure needs valid start and end timestamps, with end after start.')
     closure.id = closure.id ?? 'temporary-closure'; closure.reason = closure.reason?.trim() || null
-    if ((closure.reason?.length ?? 0) > 1000) throw new Error('Closure reasons must be at most 1000 characters.')
+    if ((closure.reason?.length ?? 0) > 1000) throw new AdminDisplayError('Closure reasons must be at most 1000 characters.')
   }
-  if ((draft.closureReason?.trim().length ?? 0) > 1000) throw new Error('The closure note must be at most 1000 characters.')
+  if ((draft.closureReason?.trim().length ?? 0) > 1000) throw new AdminDisplayError('The closure note must be at most 1000 characters.')
   return { merchantId, body: { open: draft.open, acceptingOrders: draft.acceptingOrders, timezone: draft.timezone,
     openingHours: days, temporaryExceptions: exceptions, temporaryClosure: closure, closureReason: draft.closureReason?.trim() || null,
     reason: draft.reason.trim(), expectedUpdatedAt: current.updatedAt, idempotencyKey: key } }
@@ -138,10 +139,10 @@ export function restoreMerchantStoreIntent(value: unknown, merchantId: string): 
 
 export async function writeMerchantStore(intent: StoreIntent, request: AdminControlRequest, acknowledged: () => void): Promise<MerchantStoreState> {
   const result = await request<{ record: unknown; operation: StoreChange }>(path(intent.merchantId), true, 'PUT', copy(intent.body))
-  if (!result?.operation || result.operation.idempotencyKey !== intent.body.idempotencyKey) throw new Error('The save response could not be confirmed. Keep the reviewed change and refresh.')
+  if (!result?.operation || result.operation.idempotencyKey !== intent.body.idempotencyKey) throw new AdminDisplayError('The save response could not be confirmed. Keep the reviewed change and refresh.')
   validateStoreState(result.record, intent.merchantId)
   acknowledged()
   const fresh = await readMerchantStore(intent.merchantId, request)
-  if (!fresh.history.some(change => change.idempotencyKey === intent.body.idempotencyKey)) throw new Error('The action was acknowledged but its server history could not be confirmed. Refresh before another change.')
+  if (!fresh.history.some(change => change.idempotencyKey === intent.body.idempotencyKey)) throw new AdminDisplayError('The action was acknowledged but its server history could not be confirmed. Refresh before another change.')
   return fresh
 }

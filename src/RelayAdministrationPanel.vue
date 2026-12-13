@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { AdminDisplayError, displayAdminError } from './adminErrors'
 import { referenceText, referenceDisplayTree } from "./adminReferences";
 import AdminReferenceInput from './AdminReferenceInput.vue'
 import type { AdminControlField } from './adminControls'
@@ -14,6 +15,7 @@ const canManageSite = computed(() => canManagePersonnel(props.roles))
 const emit = defineEmits<{ changed: []; openControl: [id: string, values: Record<string, unknown>]; openAccount: [userId: string] }>()
 const storageKey = `sequo_relay_admin_pending:${props.actorId}`
 const rows = ref<RelaySite[]>([]), selected = ref<RelaySetup | null>(null), siteId = ref(''), error = ref(''), notice = ref(''), busy = ref(false), stale = ref(true)
+const directoryLoaded = ref(false)
 const name = ref(''), latitude = ref(''), longitude = ref(''), city = ref(''), neighborhood = ref(''), landmark = ref('')
 const reason = ref(''), slotReason = ref(''), receiptReason = ref(''), slotCode = ref('')
 const missionId = ref(''), mission = ref<Mission | null>(null), depositSlotId = ref(''), physicalReceipt = ref(false)
@@ -140,13 +142,16 @@ function restore(): RelayIntent | null {
   try { const value: unknown = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null'); return validRelayIntent(value, props.actorId) ? value : null } catch { return null }
 }
 function save(intent: RelayIntent | null) { pending.value = intent; if (intent) sessionStorage.setItem(storageKey, JSON.stringify(intent)); else sessionStorage.removeItem(storageKey) }
-async function run(action: () => Promise<void>) {
+async function run(action: () => Promise<void>, reading = false) {
   if (busy.value) return
   busy.value = true; error.value = ''; notice.value = ''
   try { await action() } catch (failure) {
     if (!disposed) {
       stale.value = true
-      const message = failure instanceof Error ? t(failure.message, Object.hasOwn(validationMessages, failure.message) ? validationMessages[failure.message]! : failure.message) : t('Action was not confirmed.', 'L’action n’a pas été confirmée.')
+      const safe = displayAdminError(failure, reading
+        ? t('Relay records could not be loaded.', 'Impossible de charger les données du point relais.')
+        : t('Action was not confirmed.', 'L’action n’a pas été confirmée.'))
+      const message = t(safe, Object.hasOwn(validationMessages, safe) ? validationMessages[safe]! : safe)
       const next = pending.value
         ? t('The frozen action is retained; retry it unchanged or refresh its server history.', 'L’action est conservée à l’identique. Réessayez sans la modifier ou actualisez son historique sur le serveur.')
         : t('Refresh before another action.', 'Actualisez les données avant une nouvelle action.')
@@ -156,13 +161,15 @@ async function run(action: () => Promise<void>) {
   finally { if (!disposed) busy.value = false }
 }
 async function load(id = siteId.value) {
-  stale.value = true; selected.value = null
+  stale.value = true
+  if (selected.value?.site.id !== id) selected.value = null
   const [sites, detail] = await Promise.all([props.request<RelaySite[]>('/api/admin/web/relay-sites'), id ? props.request<RelaySetup>(`/api/admin/web/relay-sites/${encodeURIComponent(id)}/setup`) : Promise.resolve(null)])
   if (disposed) return
   const checkedSites = parseRelaySites(sites)
   const checkedDetail = id ? parseRelaySetup(detail, id) : null
   if (disposed) return
-  rows.value = checkedSites; selected.value = checkedDetail; stale.value = false; siteId.value = checkedDetail?.site.id ?? ''
+  rows.value = checkedSites; directoryLoaded.value = true
+  selected.value = checkedDetail; stale.value = false; siteId.value = checkedDetail?.site.id ?? ''
   const current = checkedDetail
   if (current) {
     name.value = current.site.name; latitude.value = String(current.site.latitude ?? ''); longitude.value = String(current.site.longitude ?? '')
@@ -170,6 +177,7 @@ async function load(id = siteId.value) {
   }
   if (pending.value?.operationId && current && relayConfirmed(current, pending.value)) { save(null); notice.value = t('Action confirmed by server history.', 'L’historique du serveur confirme l’action.'); emit('changed') }
 }
+function refresh() { void run(() => load(), true) }
 function newSite() {
   if (pending.value || busy.value) return
   selected.value = null; siteId.value = ''; name.value = ''; latitude.value = ''; longitude.value = ''; city.value = ''; neighborhood.value = ''; landmark.value = ''; reason.value = ''
@@ -180,7 +188,7 @@ function clearDrafts() {
   missionId.value = ''; clearReceipt(); siteEditorOpen.value = false
 }
 async function write(action: RelayAction, body?: Record<string, unknown>, slotId?: string) {
-  if (['CREATE_SITE', 'UPDATE_SITE'].includes(action) && !canManageSite.value) throw Error(t('Staff manager or owner access is required to manage relay sites.', 'La gestion des points relais est réservée au responsable du personnel et au propriétaire.'))
+  if (['CREATE_SITE', 'UPDATE_SITE'].includes(action) && !canManageSite.value) throw new AdminDisplayError(t('Staff manager or owner access is required to manage relay sites.', 'La gestion des points relais est réservée au responsable du personnel et au propriétaire.'))
   if (!pending.value) {
     if (stale.value || !body) return
     const selectedSlot = t('Selected slot', 'Emplacement sélectionné')
@@ -205,18 +213,18 @@ async function write(action: RelayAction, body?: Record<string, unknown>, slotId
   const intent = pending.value!
   const response = await props.request<RelayMutation>(intent.path, true, intent.method, intent.body)
   if (disposed) return
-  if (!relayAcknowledged(response, intent)) throw Error(t('The server response did not confirm the saved actor, target and action.', 'La réponse du serveur n’a pas confirmé l’auteur, la cible et l’action enregistrés.'))
+  if (!relayAcknowledged(response, intent)) throw new AdminDisplayError(t('The server response did not confirm the saved actor, target and action.', 'La réponse du serveur n’a pas confirmé l’auteur, la cible et l’action enregistrés.'))
   save({ ...intent, siteId: response.operation.relayPointId, operationId: response.operation.id })
   await load(response.operation.relayPointId)
-  if (pending.value) throw Error(t('The write was acknowledged but matching server history is unavailable.', 'Le serveur a accusé réception de l’action, mais l’historique correspondant est indisponible.'))
+  if (pending.value) throw new AdminDisplayError(t('The write was acknowledged but matching server history is unavailable.', 'Le serveur a accusé réception de l’action, mais l’historique correspondant est indisponible.'))
   if (intent.action === 'CREATE_SITE' || intent.action === 'UPDATE_SITE') { reason.value = ''; siteEditorOpen.value = false }
   if (intent.action === 'CREATE_SLOT' || intent.action === 'SET_SLOT_AVAILABILITY') { slotReason.value = ''; slotCode.value = '' }
   if (intent.action === 'SEQUO_DEPOSIT') { receiptReason.value = ''; missionId.value = ''; clearReceipt() }
 }
 function siteBody() {
-  if (!latitude.value.trim() || !longitude.value.trim()) throw Error(t('Latitude and longitude are required.', 'La latitude et la longitude sont obligatoires.'))
+  if (!latitude.value.trim() || !longitude.value.trim()) throw new AdminDisplayError(t('Latitude and longitude are required.', 'La latitude et la longitude sont obligatoires.'))
   const lat = Number(latitude.value), lon = Number(longitude.value)
-  if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) throw Error(t('Enter valid latitude and longitude.', 'Saisissez une latitude et une longitude valides.'))
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) throw new AdminDisplayError(t('Enter valid latitude and longitude.', 'Saisissez une latitude et une longitude valides.'))
   return { name: name.value, latitude: lat, longitude: lon, city: city.value || null, neighborhood: neighborhood.value || null, landmark: landmark.value || null, reason: reason.value,
     ...(selected.value ? { expectedUpdatedAt: selected.value.site.updatedAt } : {}) }
 }
@@ -250,7 +258,7 @@ function readMission() {
     clearReceipt()
     const value = await props.request<Mission>(`/api/delivery/missions/${encodeURIComponent(requested)}`)
     if (!disposed && missionId.value === requested) mission.value = parseRelayMission(value, requested)
-  })
+  }, true)
 }
 function deposit() {
   const currentMission = mission.value, slot = depositSlot.value
@@ -261,16 +269,19 @@ function deposit() {
   }))
 }
 function discard() {
-  if (pending.value && window.confirm(t('Discard only the saved local retry? This does not undo any server action. Review server history before creating a different action.', 'Supprimer la relance enregistrée sur cet appareil ? Les opérations du serveur restent enregistrées. Consultez leur historique avant de créer une autre action.'))) { save(null); void run(() => load()) }
+  if (pending.value && window.confirm(t('Discard only the saved local retry? This does not undo any server action. Review server history before creating a different action.', 'Supprimer la relance enregistrée sur cet appareil ? Les opérations du serveur restent enregistrées. Consultez leur historique avant de créer une autre action.'))) { save(null); refresh() }
 }
-onMounted(() => { void run(() => load(pending.value?.siteId ?? '')) })
+onMounted(() => {
+  siteId.value = pending.value?.siteId ?? ''
+  refresh()
+})
 async function openSite(id: string, initialControl = 'relay-parcels') {
   if (busy.value || pending.value) return
   clearDrafts()
   operationsTab.value = null
   siteId.value = id
-  await run(() => load(id))
-  if (disposed || selected.value?.site.id !== id) return
+  await run(() => load(id), true)
+  if (disposed || stale.value || selected.value?.site.id !== id) return
   openControl(initialControl)
   void nextTick(() => siteHeading.value?.focus())
 }
@@ -283,10 +294,10 @@ defineExpose({ openSite, showOperations });
         <h2 ref="directoryHeading" tabindex="-1">{{ t('Relay point directory', 'Répertoire des points relais') }}</h2>
         <div class="relay-tools">
           <button v-if="canManageSite && !managedOnboarding" class="secondary" type="button" :disabled="busy || !!pending" @click="newSite">{{ t('+ Add site', '+ Ajouter un site') }}</button>
-          <button class="secondary" type="button" :disabled="busy" @click="run(() => load())">{{ t('Refresh', 'Actualiser') }}</button>
+          <button class="secondary" type="button" :disabled="busy" @click="refresh">{{ t('Refresh', 'Actualiser') }}</button>
         </div>
       </header>
-      <p v-if="!rows.length && !busy && !error" class="relay-empty">{{ t('No relay points are recorded.', 'Aucun point relais enregistré.') }}</p>
+      <p v-if="directoryLoaded && !rows.length && !busy && !error" class="relay-empty" role="status">{{ t('No relay points are recorded.', 'Aucun point relais enregistré.') }}</p>
       <div v-if="rows.length" class="relay-table-wrap">
         <table class="relay-table" :aria-label="t('Recorded relay points', 'Points relais enregistrés')">
           <thead><tr>
@@ -330,7 +341,7 @@ defineExpose({ openSite, showOperations });
         <div><dt>{{ t('Operator', 'Opérateur') }}</dt><dd>{{ selected ? operator : '—' }}</dd></div>
         <div><dt>{{ t('Site status', 'Statut du site') }}</dt><dd>{{ selected ? statusLabel(selected.site.status) : '—' }}</dd></div>
       </dl>
-      <button class="secondary" type="button" :disabled="busy" @click="run(() => load())">{{ t('Refresh server state', 'Actualiser les données du serveur') }}</button>
+      <button class="secondary" type="button" :disabled="busy" @click="refresh">{{ t('Refresh server state', 'Actualiser les données du serveur') }}</button>
     </section>
 
     <div v-if="inSiteWorkspace" class="relay-tabs" role="tablist" :aria-label="t('Relay workflows', 'Gestion des points relais')">
@@ -349,7 +360,10 @@ defineExpose({ openSite, showOperations });
       >{{ t(item.label, item.french) }}</button>
     </div>
 
-    <p v-if="error" role="alert" class="error">{{ error }}</p>
+    <p v-if="error" role="alert" class="error">
+      {{ error }}
+      <template v-if="selected">{{ t('Showing the last loaded site details.', 'Les dernières informations chargées sur le site restent affichées.') }}</template>
+    </p>
     <p v-if="notice" role="status" class="relay-message">{{ notice }}</p>
     <p v-if="busy" role="status" class="relay-message">{{ t('Loading server records…', 'Chargement des données du serveur…') }}</p>
     <div v-if="pending" class="pending">

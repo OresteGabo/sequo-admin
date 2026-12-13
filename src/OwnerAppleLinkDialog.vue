@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { appendRequestId } from './adminErrors'
 import { adminLanguage, t } from "./adminLocale";
 import { computed, nextTick, onBeforeUnmount, ref } from "vue";
 
@@ -21,7 +22,7 @@ function displayMessage(key: keyof typeof messages): string {
   return t(english, french);
 }
 const status = ref<keyof typeof messages | "">("");
-const error = ref<keyof typeof messages | "">("");
+const error = ref("");
 const pending = ref(false);
 const expiresAt = ref(0);
 const expiryLabel = computed(() => new Date(expiresAt.value).toLocaleTimeString(
@@ -82,7 +83,7 @@ async function generateKey() {
     if (requestGeneration === generation) {
       const needsOwnerSignIn = failure instanceof Error && "code" in failure &&
         failure.code === "apple_link_admin_session_required";
-      error.value = needsOwnerSignIn ? "signInRequired" : "generationFailed";
+      error.value = appendRequestId(displayMessage(needsOwnerSignIn ? "signInRequired" : "generationFailed"), failure);
     }
   } finally {
     if (requestGeneration === generation) pending.value = false;
@@ -142,7 +143,7 @@ onBeforeUnmount(reset);
       <small>{{ t('Expires at', 'Expire à') }} {{ expiryLabel }}</small>
     </div>
     <p v-if="status" class="notice-text" role="status">{{ displayMessage(status) }}</p>
-    <p v-if="error" class="error-text" role="alert">{{ displayMessage(error) }}</p>
+    <p v-if="error" class="error-text" role="alert">{{ error }}</p>
     <div class="dialog-actions">
       <button class="secondary" type="button" @click="closeDialog">{{ t('Close', 'Fermer') }}</button>
       <button v-if="!linkToken" type="button" :disabled="pending" autofocus @click="generateKey">

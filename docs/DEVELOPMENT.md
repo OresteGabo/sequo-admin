@@ -42,10 +42,10 @@ VITE_SEQUO_API_BASE_URL=http://localhost:8080
 Production:
 
 ```text
-VITE_SEQUO_API_BASE_URL=https://api.sequoservices.com
+VITE_SEQUO_API_BASE_URL=https://api.sequoservice.com
 ```
 
-Vite environment values are public in the browser. Do not put secrets in them.
+The build exposes the API origin, release labels, and optional Google web client ID. Keep signing keys, provider credentials, passwords, and tokens in the API environment.
 
 ## API Client Requirements
 

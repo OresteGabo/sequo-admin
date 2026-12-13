@@ -1,3 +1,5 @@
+import { AdminDisplayError, appendRequestId } from './adminErrors.ts'
+import { t } from './adminLocale.ts'
 import { hasAdminRole } from './adminPermissions.ts'
 import { hasAdminReference } from './adminReferences.ts'
 import { merchantStoreControl } from './merchantStore.ts'
@@ -321,17 +323,22 @@ export const adminControlCatalog: readonly AdminControlDescriptor[] = [
   },
   { id: 'delivery-mission-detail', group: 'deliveries', label: 'Mission detail', supported: true, description: 'Persisted mission and assignment. Rider pickup, handoff and delivery proof must use the authorized custody flow.', read: { path: '/api/delivery/missions/{missionId}', fields: [missionId], shape: 'record', rowId: 'id', columns: cols('deliveryCode', 'orderId', 'courierId', 'status', 'destinationType', 'relayDestination.name', 'updatedAt') }, actions: deliveryMissionActions },
   { id: 'activity-journal', group: 'audit', label: 'Activity history', supported: true,
-    description: 'Database-backed history of authenticated API operations and admin sign-ins. STARTED precedes execution; HTTP succeeded/failed records the response, not a provider payment or a new change on an idempotent retry. Matching operation IDs join the entries. Detailed reasons and before/after changes remain in each account, delivery and other domain history. A STARTED entry without an outcome needs investigation. History begins with this release.',
+    description: 'Review recorded operations and Admin sign-ins. Open the related account, delivery, or payment history for the reason and details of a change.',
     read: { path: '/api/admin/web/activity', shape: 'list', rowId: 'id',
       fields: [
         { name: 'actorUserId', label: 'Actor user ID', location: 'query', type: 'string' },
-        { name: 'targetReference', label: 'Exact target reference', location: 'query', type: 'string', placeholder: 'userId=…' },
         { name: 'operationId', label: 'Operation ID', location: 'query', type: 'string' },
         { name: 'since', label: 'From', location: 'query', type: 'datetime' },
         { name: 'until', label: 'Until', location: 'query', type: 'datetime' },
         { name: 'page', label: 'Page (starts at 0)', location: 'query', type: 'number', integer: true, min: 0, max: 100000, defaultValue: 0 },
         { name: 'limit', label: 'Rows per page', location: 'query', type: 'number', integer: true, min: 1, max: 100, defaultValue: 50 },
-      ], columns: cols('createdAt', 'actorUserId', 'actorRoles', 'action', 'targetReference', 'phase', 'httpStatus', 'operationId') }, actions: [] },
+        { name: 'operationalOnly', label: 'Operational activity', location: 'query', type: 'boolean', defaultValue: true },
+      ], columns: [
+        { key: 'createdAt', label: 'When', format: 'date' },
+        { key: 'action', label: 'Activity' },
+        { key: 'actorUserId', label: 'Performed by' },
+        { key: 'phase', label: 'Result' },
+      ] }, actions: [] },
   { id: 'delivery-admin-history', group: 'audit', label: 'Dispatch decision history', supported: true, description: 'Recorded assignment, reassignment, policy and offer decisions with authenticated actor, reason and retry identity. Existing history is preserved; missing legacy reasons are not reconstructed.', read: { path: '/api/delivery/missions/{missionId}/admin-actions', fields: [missionId], shape: 'list', rowId: 'id', columns: cols('action', 'actorUserId', 'reason', 'beforeValue', 'afterValue', 'createdAt') }, actions: [] },
   { id: 'courier-admin-history', group: 'audit', label: 'Courier dispatch decision history', supported: true, description: 'Recorded administrator courier actions. Resuming dispatch uses a frozen retry key; existing pause records retain their own actor, reason and time.', read: { path: '/api/delivery/missions/couriers/{courierId}/admin-actions', fields: [idField('courierId', 'Courier ID', 'path', 'courierId')], shape: 'list', rowId: 'id', columns: cols('action', 'actorUserId', 'reason', 'beforeValue', 'afterValue', 'createdAt') }, actions: [] },
   { id: 'delivery-resolutions', group: 'audit', label: 'Delivery resolution history', supported: true, description: 'Recorded operator resolution actors and reasons.', read: { path: '/api/delivery/missions/{missionId}/problem-resolutions', fields: [missionId], shape: 'list', rowId: 'id', columns: cols('action', 'reason', 'actorUserId', 'createdAt') }, actions: [] },
@@ -438,7 +445,7 @@ export const adminControlCatalog: readonly AdminControlDescriptor[] = [
 
 export function getAdminControl(id: string): AdminControlDescriptor {
   const control = adminControlCatalog.find(item => item.id === id)
-  if (!control) throw new Error('This control is not supported by the admin client.')
+  if (!control) throw new AdminDisplayError('This control is not supported by the admin client.')
   return control
 }
 
@@ -452,37 +459,37 @@ function valueAt(value: unknown, path: string): unknown {
 function fieldValue(field: AdminControlField, values: AdminControlValues): string | number | boolean | undefined {
   const supplied = values[field.name] ?? field.defaultValue
   if (supplied === undefined || supplied === null || (typeof supplied === 'string' && !supplied.trim())) {
-    if (field.required) throw new Error(`${field.label} is required.`)
+    if (field.required) throw new AdminDisplayError(`${field.label} is required.`)
     return undefined
   }
   if (field.type === 'boolean') {
     if (supplied === true || supplied === 'true') return true
-    if (field.requireTrue) throw new Error(`${field.label} must be confirmed.`)
+    if (field.requireTrue) throw new AdminDisplayError(`${field.label} must be confirmed.`)
     if (supplied === false || supplied === 'false') return false
-    throw new Error(`${field.label} must be true or false.`)
+    throw new AdminDisplayError(`${field.label} must be true or false.`)
   }
   if (field.type === 'number') {
-    if (typeof supplied !== 'number' && typeof supplied !== 'string') throw new Error(`${field.label} must be a number.`)
+    if (typeof supplied !== 'number' && typeof supplied !== 'string') throw new AdminDisplayError(`${field.label} must be a number.`)
     const number = Number(supplied)
     if (!Number.isFinite(number) || (field.integer && !Number.isSafeInteger(number)) || (field.min !== undefined && number < field.min) || (field.max !== undefined && number > field.max)) {
-      throw new Error(`${field.label} is outside its supported range.`)
+      throw new AdminDisplayError(`${field.label} is outside its supported range.`)
     }
     return number
   }
-  if (typeof supplied !== 'string') throw new Error(`${field.label} must be text.`)
+  if (typeof supplied !== 'string') throw new AdminDisplayError(`${field.label} must be text.`)
   const text = supplied.trim()
-  if ((field.maxLength !== undefined && text.length > field.maxLength) || (field.location === 'body' ? /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/ : /[\u0000-\u001f\u007f]/).test(text)) throw new Error(`${field.label} is invalid or too long.`)
-  if (field.type === 'enum' && !field.options?.includes(text)) throw new Error(`${field.label} is not a supported choice.`)
+  if ((field.maxLength !== undefined && text.length > field.maxLength) || (field.location === 'body' ? /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/ : /[\u0000-\u001f\u007f]/).test(text)) throw new AdminDisplayError(`${field.label} is invalid or too long.`)
+  if (field.type === 'enum' && !field.options?.includes(text)) throw new AdminDisplayError(`${field.label} is not a supported choice.`)
   if (field.type === 'datetime') {
     const date = new Date(text)
-    if (Number.isNaN(date.getTime())) throw new Error(`${field.label} must be a valid date and time.`)
+    if (Number.isNaN(date.getTime())) throw new AdminDisplayError(`${field.label} must be a valid date and time.`)
     return date.toISOString()
   }
   return text
 }
 
 function build(pathTemplate: string, method: AdminControlMethod, fields: readonly AdminControlField[], values: AdminControlValues): BuiltAdminControlRequest {
-  if (!pathTemplate.startsWith('/api/') || pathTemplate.includes('://')) throw new Error('Unsupported admin API path.')
+  if (!pathTemplate.startsWith('/api/') || pathTemplate.includes('://')) throw new AdminDisplayError('Unsupported admin API path.')
   let path = pathTemplate
   const query = new URLSearchParams()
   const body: Record<string, unknown> = {}
@@ -490,32 +497,32 @@ function build(pathTemplate: string, method: AdminControlMethod, fields: readonl
     const value = fieldValue(field, values)
     if (value === undefined) continue
     if (field.location === 'path') {
-      if (value === '.' || value === '..') throw new Error(`${field.label} is not a valid resource identifier.`)
+      if (value === '.' || value === '..') throw new AdminDisplayError(`${field.label} is not a valid resource identifier.`)
       path = path.replaceAll(`{${field.name}}`, encodeURIComponent(String(value)))
     }
     else if (field.location === 'query') query.set(field.name, String(value))
     else body[field.name] = value
   }
-  if (/[{}]/.test(path)) throw new Error('Select the required resource before continuing.')
+  if (/[{}]/.test(path)) throw new AdminDisplayError('Select the required resource before continuing.')
   if (query.size) path += `?${query}`
   return { path, method, ...(Object.keys(body).length ? { body } : {}) }
 }
 
 export function buildAdminControlRequest(controlId: string, actionId: string | null, values: AdminControlValues = {}): BuiltAdminControlRequest {
   const control = getAdminControl(controlId)
-  if (!control.supported) throw new Error(control.reason ?? 'This service is not available on the connected API.')
+  if (!control.supported) throw new AdminDisplayError(control.reason ?? 'This service is not available on the connected API.')
   if (actionId === null) {
-    if (!control.read) throw new Error('This service has no supported read endpoint.')
+    if (!control.read) throw new AdminDisplayError('This service has no supported read endpoint.')
     return build(control.read.path, 'GET', control.read.fields ?? [], values)
   }
   const action = control.actions.find(item => item.id === actionId)
-  if (!action || !action.supported) throw new Error(action?.reason ?? 'This action is not supported.')
+  if (!action || !action.supported) throw new AdminDisplayError(action?.reason ?? 'This action is not supported.')
   if (actionId === 'review-deletion') {
     if (typeof values.status !== 'string' || !availableDeletionReviewStatuses(values.expectedStatus).includes(values.status)) {
-      throw new Error('Choose a decision for the current deletion request status.')
+      throw new AdminDisplayError('Choose a decision for the current deletion request status.')
     }
     if (values.status === 'COMPLETED' && (typeof values.completionEvidence !== 'string' || !values.completionEvidence.trim())) {
-      throw new Error('Verified completion reference is required.')
+      throw new AdminDisplayError('Verified completion reference is required.')
     }
     if (values.status !== 'COMPLETED') return build(action.path, action.method, action.fields, { ...values, completionEvidence: undefined })
   }
@@ -528,12 +535,12 @@ export async function readAdminControl(controlId: string, values: AdminControlVa
   const data = await request<unknown>(call.path)
   const selected = control.read?.resultPath ? valueAt(data, control.read.resultPath) : data
   const rows = control.read?.shape === 'list' ? selected : [selected]
-  if (!Array.isArray(rows) || rows.some(row => row === null || typeof row !== 'object' || Array.isArray(row))) throw new Error('The server response does not match this resource. Refresh before acting.')
-  if (rows.some(row => { const id = valueAt(row, control.read!.rowId); return (typeof id !== 'string' && typeof id !== 'number') || id === '' })) throw new Error('The server response is missing resource identities. Refresh before acting.')
+  if (!Array.isArray(rows) || rows.some(row => row === null || typeof row !== 'object' || Array.isArray(row))) throw new AdminDisplayError('The server response does not match this resource. Refresh before acting.')
+  if (rows.some(row => { const id = valueAt(row, control.read!.rowId); return (typeof id !== 'string' && typeof id !== 'number') || id === '' })) throw new AdminDisplayError('The server response is missing resource identities. Refresh before acting.')
   const identityFields = control.read!.fields?.filter(field => field.location === 'path' || field.name === control.read!.rowId) ?? []
   if (control.read!.shape === 'record' && identityFields.length === 1 && rows.length === 1) {
     const requested = fieldValue(identityFields[0]!, values)
-    if (requested !== undefined && String(valueAt(rows[0], control.read!.rowId)) !== String(requested)) throw new Error('The server returned a different resource. Refresh before acting.')
+    if (requested !== undefined && String(valueAt(rows[0], control.read!.rowId)) !== String(requested)) throw new AdminDisplayError('The server returned a different resource. Refresh before acting.')
   }
   return { controlId, data, rows: rows as Record<string, unknown>[] }
 }
@@ -552,11 +559,16 @@ export async function runAdminControlAction(controlId: string, actionId: string,
       const readback = await readAdminControl(action.readback.controlId, readValues, request)
       if ((actionId === 'resolve-cancellation' && readback.rows[0]?.reviewStatus !== call.body?.decision) ||
           (actionId === 'review-deletion' && readback.rows[0]?.status !== call.body?.status)) {
-        throw new Error('The saved decision is not reflected in the current record.')
+        throw new AdminDisplayError('The saved decision is not reflected in the current record.')
       }
       result.readback = readback
     }
-    catch { result.readbackError = 'The server acknowledged this action, but readback failed. Refresh and inspect the record before repeating.' }
+    catch (failure) {
+      result.readbackError = appendRequestId(t(
+        'The server acknowledged this action. Refresh and inspect the record before repeating.',
+        'Le serveur a confirmé la réception de cette action. Actualisez et consultez le dossier avant de la répéter.',
+      ), failure)
+    }
   }
   return result
 }

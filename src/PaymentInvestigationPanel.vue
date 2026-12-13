@@ -1,18 +1,21 @@
 <script setup lang="ts">
+import { AdminRequestError, displayAdminError } from './adminErrors'
 import { formatAdminDateTime, t } from "./adminLocale";
 import AdminReferenceInput from './AdminReferenceInput.vue'
 import { referenceText, referenceField } from "./adminReferences";
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { paymentTimeline, readPaymentCheckout, readPaymentCheckoutQueue, reconciliationLabel, type PaymentCheckout, type PaymentInvestigation } from './paymentInvestigationReads'
 const props = defineProps<{ request: import('./adminControls').AdminControlRequest; initialCheckoutId?: string }>()
 const emit = defineEmits<{ openOrder: [orderId: string] }>()
 const rows = ref<PaymentCheckout[]>([])
+const queueLoaded = ref(false)
 const queueBusy = ref(false)
 const queueError = ref('')
 const lookupId = ref('')
 const detail = ref<PaymentInvestigation | null>(null)
 const detailBusy = ref(false)
 const detailError = ref('')
+const failedCheckoutId = ref('')
 const queueHeading = ref<HTMLElement | null>(null)
 const detailHeading = ref<HTMLElement | null>(null)
 const timeline = computed(() => detail.value ? paymentTimeline(detail.value) : [])
@@ -36,25 +39,26 @@ const formatAmount = (value: number) => value.toLocaleString(t('en-US', 'fr-FR')
 const money = (row: PaymentCheckout) => `${formatAmount(row.amountCfa)} ${row.currency ?? 'XOF'}`
 const notRecorded = () => t('Not recorded', 'Non enregistré')
 const timestamp = (value: string | null | undefined) => value ? formatAdminDateTime(value) : notRecorded()
-const message = (caught: unknown) => caught instanceof Error ? caught.message : t('Payment records could not be read. Refresh to try again.', 'Impossible de consulter les paiements. Actualisez pour réessayer.')
+const message = (caught: unknown) => displayAdminError(caught, t('Payment records could not be read.', 'Impossible de consulter les paiements.'))
 function reconciliationStatus(status: string | null | undefined) {
   const english = reconciliationLabel(status)
   return t(english, frenchCheckoutLabels[english] ?? english)
 }
 async function refreshQueue() {
   if (queueBusy.value) return
-  generation++; rows.value = []; detail.value = null; detailError.value = ''; detailBusy.value = false
   queueBusy.value = true; queueError.value = ''
-  try { const read = await readPaymentCheckoutQueue(props.request); if (!disposed) rows.value = read }
+  try {
+    const read = await readPaymentCheckoutQueue(props.request)
+    if (!disposed) { rows.value = read; queueLoaded.value = true }
+  }
   catch (caught) { if (!disposed) queueError.value = message(caught) }
   finally { if (!disposed) queueBusy.value = false }
 }
-async function lookup(id = lookupId.value) {
-  if (detailBusy.value || queueBusy.value) return
+async function lookup(id = lookupId.value.trim()) {
   lookupId.value = id
   const version = ++generation
   if (detail.value?.checkout.checkoutId !== id) detail.value = null
-  detailError.value = ''; detailBusy.value = true
+  detailError.value = ''; failedCheckoutId.value = ''; detailBusy.value = true
   try {
     const read = await readPaymentCheckout(id, props.request)
     if (!disposed && version === generation) {
@@ -62,22 +66,41 @@ async function lookup(id = lookupId.value) {
       void nextTick(() => detailHeading.value?.focus())
     }
   }
-  catch (caught) { if (!disposed && version === generation) detailError.value = message(caught) }
+  catch (caught) {
+    if (!disposed && version === generation) {
+      failedCheckoutId.value = id
+      detailError.value = caught instanceof AdminRequestError && caught.status === 404
+        ? displayAdminError(caught, t('This checkout could not be found. Check the reference.', 'Cette session de paiement est introuvable. Vérifiez la référence.'))
+        : message(caught)
+    }
+  }
   finally { if (!disposed && version === generation) detailBusy.value = false }
 }
 function closeCheckout() {
+  generation++
   detail.value = null
   detailError.value = ''
+  failedCheckoutId.value = ''
+  detailBusy.value = false
   lookupId.value = ''
   void nextTick(() => queueHeading.value?.focus())
 }
-onMounted(async () => { await refreshQueue(); if (props.initialCheckoutId) await lookup(props.initialCheckoutId) })
+onMounted(() => { void refreshQueue() })
+watch(() => props.initialCheckoutId, id => { if (id) void lookup(id) }, { immediate: true })
 </script>
 
 <template>
   <section class="payment-investigation" :aria-label="t('Checkout payment investigation', 'Vérification des paiements')">
     <p v-if="detailBusy" role="status">{{ t('Reading checkout…', 'Chargement de la session…') }}</p>
-    <p v-if="detailError" class="error-text" role="alert">{{ detailError }}</p>
+    <div v-if="detailError">
+      <p class="error-text" role="alert">
+        {{ detailError }}
+        <template v-if="detail">{{ t('Showing the last loaded checkout.', 'La dernière session chargée reste affichée.') }}</template>
+      </p>
+      <button v-if="!detail && failedCheckoutId" type="button" class="secondary" @click="lookup(failedCheckoutId)">
+        {{ t('Retry checkout lookup', 'Réessayer la recherche de la session') }}
+      </button>
+    </div>
     <article v-if="detail" class="checkout-detail panel">
       <header class="panel-heading">
         <div>
@@ -134,10 +157,13 @@ onMounted(async () => { await refreshQueue(); if (props.initialCheckoutId) await
           <button type="submit" :disabled="detailBusy || queueBusy || !lookupId.trim()">{{ t('Read checkout', 'Consulter la session') }}</button>
         </form>
       </details>
-      <p v-if="queueError" class="error-text" role="alert">{{ queueError }}</p>
+      <p v-if="queueError" class="error-text" role="alert">
+        {{ queueError }}
+        <template v-if="rows.length">{{ t('Showing the last loaded checkouts.', 'Les dernières sessions chargées restent affichées.') }}</template>
+      </p>
       <p v-else-if="queueBusy" role="status">{{ t('Loading checkouts…', 'Chargement des sessions de paiement…') }}</p>
-      <p v-else-if="!rows.length">{{ t('No checkouts recorded.', 'Aucune session de paiement enregistrée.') }}</p>
-      <div v-else class="table" role="table" :aria-label="t('Recent checkouts', 'Sessions de paiement récentes')">
+      <p v-else-if="queueLoaded && !rows.length" role="status">{{ t('No checkouts recorded.', 'Aucune session de paiement enregistrée.') }}</p>
+      <div v-if="rows.length" class="table" role="table" :aria-label="t('Recent checkouts', 'Sessions de paiement récentes')">
         <div class="table-row table-head" role="row">
           <span role="columnheader">{{ t('Checkout', 'Session de paiement') }}</span>
           <span role="columnheader">{{ t('Provider / amount', 'Prestataire / montant') }}</span>

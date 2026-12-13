@@ -47,18 +47,10 @@
 }
 .admin-shell .sidebar .brand-logo { width: 111px; filter: brightness(0) invert(1) }
 .admin-shell .sidebar .brand-caption { color: #e6dfd0; letter-spacing: .6px; font-size: 9px; margin-top: 1px }
-.admin-shell .workspace-switch {
-  margin: 0;
-  padding: 11px 12px;
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
-}
-.admin-shell .workspace-switch small, .admin-shell .sidebar-account small,
+.admin-shell .sidebar-account small,
 .admin-shell .nav-group-label, .admin-shell .release-identity, .admin-shell .build-id {
   color: var(--muted);
 }
-.admin-shell .workspace-mark { border: 0; background: transparent }
 .admin-shell .nav-list { padding: 4px 8px 8px }
 .admin-shell .nav-group + .nav-group { margin-top: 9px }
 .admin-shell .nav-group-label { margin: 7px 8px 3px; letter-spacing: .35px; text-transform: none; font-weight: 660 }
@@ -86,7 +78,7 @@
 .admin-shell .sidebar-bottom { padding: 8px 12px }
 .admin-shell .sidebar-account { padding: 3px 0 }
 .admin-shell .sidebar-account .icon-button { padding: 4px }
-.admin-shell .user-avatar, .admin-shell .topbar-avatar {
+.admin-shell .user-avatar {
   border: 0;
   background: var(--dispatch-selected);
   color: var(--ink-soft);
@@ -110,7 +102,6 @@
 .admin-shell .workspace-search { border-color: #605d50 }
 .admin-shell .topbar :is(.workspace-search, .icon-button):hover { background: #433f34; color: #fffdf7 }
 .admin-shell .workspace-search kbd { background: transparent; border-color: #605d50; color: #e1dccf }
-.admin-shell .topbar-avatar { background: #575247; color: #fffdf7 }
 .admin-shell .topbar .admin-language-switch {
   --language-switch-background: #24231d;
   --language-switch-border: #605d50;

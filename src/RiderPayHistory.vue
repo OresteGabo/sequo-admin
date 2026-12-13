@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { displayAdminError } from './adminErrors'
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { adminLanguage, formatAdminDateTime, t } from './adminLocale'
 import type { AdminControlRequest } from './adminControls'
@@ -30,8 +31,8 @@ async function load(index: number) {
     if (!Array.isArray(data?.entries) || typeof data.hasMore !== 'boolean') throw new Error('Invalid rider pay history')
     current.value = data
     page.value = index
-  } catch {
-    if (version === generation) error.value = t('Rider pay history could not be loaded.', 'Impossible de charger l’historique de rémunération.')
+  } catch (failure) {
+    if (version === generation) error.value = displayAdminError(failure, t('Rider pay history could not be loaded.', 'Impossible de charger l’historique de rémunération.'))
   } finally {
     if (version === generation) busy.value = false
   }

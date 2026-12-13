@@ -1,11 +1,6 @@
-const fs = require('node:fs');
-const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const ts = require('typescript');
-const result = ts.transpileModule(fs.readFileSync('src/relayAdministration.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } });
-let count = 0; const contract = {};
-vm.runInNewContext(result.outputText, { exports: contract, crypto: { randomUUID: () => `key-${++count}` } });
+const contract = require('./src/relayAdministration.ts');
 const { relayIntent, validRelayIntent, relayAcknowledged, relayConfirmed } = contract;
 function fixture() {
   const intent = relayIntent('CREATE_SLOT', 'admin-A', 'site-A', { lockerCode: 'A1', reason: 'Physical storage verified', expectedUpdatedAt: '2026-11-08T09:00:00.123456Z' });

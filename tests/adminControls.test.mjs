@@ -13,6 +13,20 @@ import {
 
 const groups = ['users', 'merchants', 'catalog', 'riders', 'orders', 'deliveries', 'relay', 'returns', 'payments', 'commissions', 'negotiations', 'cooperatives', 'benefits', 'notifications', 'audit', 'settings']
 
+test('Activity history requests the operational feed and offers human-facing columns', () => {
+  const { path } = buildAdminControlRequest('activity-journal', null, {
+    page: 2, actorUserId: 'fixture-actor', operationId: 'fixture-operation', targetReference: 'orderId=internal',
+  })
+  const query = new URL(path, 'https://admin.example').searchParams
+  assert.equal(query.get('operationalOnly'), 'true')
+  assert.equal(query.get('page'), '2')
+  assert.equal(query.get('actorUserId'), 'fixture-actor')
+  assert.equal(query.get('operationId'), 'fixture-operation')
+  assert.equal(query.has('targetReference'), false)
+  assert.deepEqual(getAdminControl('activity-journal').read.columns.map(column => column.label),
+    ['When', 'Activity', 'Performed by', 'Result'])
+})
+
 test('all navigation domains expose supported controls or an explicit capability gap', () => {
   assert.deepEqual([...new Set(adminControlCatalog.map(control => control.group))].sort(), groups.sort())
   assert.equal(new Set(adminControlCatalog.map(control => control.id)).size, adminControlCatalog.length)
@@ -186,7 +200,7 @@ test('write rejection propagates without readback; successful write plus failed 
   assert.equal(calls, 3)
   assert.equal(result.acknowledged, true)
   assert.equal(result.readback, null)
-  assert.match(result.readbackError, /acknowledged.*readback failed/)
+  assert.match(result.readbackError, /acknowledged.*Refresh and inspect/)
 })
 
 test('eligibility evaluation sends no client timestamp or provider instruction', () => {
@@ -314,7 +328,7 @@ test('merchant cancellation review accepts only decisions from the open case and
     operationId: 'case-1', decision: 'CONTINUE_FULFILLMENT', reason: 'Merchant confirmed continuation', idempotencyKey: 'merchant-review-key',
   }, async () => ({ id: 'case-1', reviewStatus: 'OPEN' }))
   assert.equal(stale.readback, null)
-  assert.match(stale.readbackError, /readback failed/)
+  assert.match(stale.readbackError, /Refresh and inspect/)
 })
 
 test('an inactive hub can be assigned from exact site detail before the separate Owner restoration', () => {

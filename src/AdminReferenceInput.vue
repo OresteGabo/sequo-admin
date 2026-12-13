@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { displayAdminError } from './adminErrors'
 import { computed, onBeforeUnmount, ref, useId, watch } from "vue";
 import { t } from "./adminLocale";
 import type { AdminControlField, AdminControlRequest } from "./adminControls";
@@ -24,7 +25,7 @@ async function resolve(value: string, legacyMode: boolean, publish = true) {
     canonicalId.value = row.id; input.value = row.publicReference; legacy.value = false;
     if (publish) emit("update:modelValue", row.id);
   } catch (cause) {
-    if (active && ticket === generation) { canonicalId.value = ""; error.value = cause instanceof Error ? cause.message : t("Could not verify this reference.", "Impossible de vérifier cette référence."); if (publish) emit("update:modelValue", ""); }
+    if (active && ticket === generation) { canonicalId.value = ""; error.value = displayAdminError(cause, t("Could not verify this reference.", "Impossible de vérifier cette référence.")); if (publish) emit("update:modelValue", ""); }
   } finally { if (active && ticket === generation) resolving.value = false; }
 }
 function edit(value: string) {
@@ -54,7 +55,7 @@ async function load() {
   if (loading.value || loaded.value) return;
   const ticket = generation; loading.value = true;
   try { const rows = await readAdminReferences(props.field.name, props.request); if (active && ticket === generation) { options.value = rows; loaded.value = true; } }
-  catch { if (active && ticket === generation) error.value = t("Could not load choices. Enter a reference or refresh this field.", "Impossible de charger les choix. Saisissez une référence ou actualisez le champ."); }
+  catch (failure) { if (active && ticket === generation) error.value = displayAdminError(failure, t("Could not load choices. Enter a reference or refresh this field.", "Impossible de charger les choix. Saisissez une référence ou actualisez le champ.")); }
   finally { if (active) loading.value = false; }
 }
 </script>

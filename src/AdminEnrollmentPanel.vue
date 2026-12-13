@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { AdminDisplayError, displayAdminError } from './adminErrors'
 import { t } from "./adminLocale";
 import { referenceText } from "./adminReferences";
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
@@ -16,8 +17,8 @@ const locked = computed(() => loading.value || busy.value || recoveryBlocked.val
 const userField = computed(() => ({ name: 'userId', label: t('Existing account', 'Compte existant'), type: 'string' as const, location: 'body' as const, maxLength: 128, required: true }))
 const frenchVehicles: Record<string, string> = { Moto: 'Moto', Bicycle: 'Vélo', Car: 'Voiture', Van: 'Utilitaire' }
 const vehicleLabel = (value: string) => t(value, frenchVehicles[value] ?? value)
-function message(value: unknown) { return value instanceof Error ? value.message : t('Could not verify enrollment. Refresh and try again.', 'Impossible de vérifier l’inscription. Actualisez pour réessayer.') }
-function storageKey() { if (!props.actorId) throw Error(t('A verified staff session is required.', 'Une session de personnel vérifiée est requise.')); return enrollmentStorageKey(props.actorId, props.kind) }
+function message(value: unknown) { return displayAdminError(value, t('Could not verify enrollment. Refresh and try again.', 'Impossible de vérifier l’inscription. Actualisez pour réessayer.')) }
+function storageKey() { if (!props.actorId) throw new AdminDisplayError(t('A verified staff session is required.', 'Une session de personnel vérifiée est requise.')); return enrollmentStorageKey(props.actorId, props.kind) }
 watch(() => [props.actorId, props.kind, props.initialUserId], () => {
   generation++; userId.value = props.initialUserId ?? ''; snapshot.value = null; pending.value = null; preview.value = null
   name.value = ''; workforceType.value = ''; vehicleType.value = ''; reason.value = ''; error.value = ''; notice.value = ''; loading.value = false; busy.value = false; recoveryBlocked.value = false
@@ -43,9 +44,9 @@ function discardSaved() {
 function review() {
   error.value = ''; notice.value = ''
   try {
-    if (recoveryBlocked.value) throw Error(t('Investigate the invalid saved enrollment before starting another.', 'Vérifiez l’inscription invalide enregistrée avant d’en créer une autre.'))
+    if (recoveryBlocked.value) throw new AdminDisplayError(t('Investigate the invalid saved enrollment before starting another.', 'Vérifiez l’inscription invalide enregistrée avant d’en créer une autre.'))
     if (pending.value) { preview.value = pending.value; return }
-    if (!snapshot.value || !props.actorId) throw Error(t('Load the existing account before reviewing enrollment.', 'Chargez le compte existant avant de vérifier l’inscription.'))
+    if (!snapshot.value || !props.actorId) throw new AdminDisplayError(t('Load the existing account before reviewing enrollment.', 'Chargez le compte existant avant de vérifier l’inscription.'))
     preview.value = prepareEnrollment(props.kind, props.actorId, { userId: userId.value.trim(), name: name.value, workforceType: workforceType.value, vehicleType: vehicleType.value, reason: reason.value }, snapshot.value, crypto.randomUUID())
   } catch (failure) { error.value = message(failure) }
 }

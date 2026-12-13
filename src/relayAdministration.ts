@@ -1,3 +1,4 @@
+import { AdminDisplayError } from './adminErrors.ts'
 export type RelayAction = 'CREATE_SITE' | 'UPDATE_SITE' | 'CREATE_SLOT' | 'SET_SLOT_AVAILABILITY' | 'SEQUO_DEPOSIT'
 export type RelayOperation = { id: string; relayPointId: string; action: RelayAction; actorUserId: string; reason: string; idempotencyKey: string; before: Record<string, string | null> | null; after: Record<string, string | null>; createdAt: string }
 export type RelaySite = { id: string; name: string; status: string; operatorUserId: string | null; latitude: number | null; longitude: number | null; city: string | null; neighborhood: string | null; landmark: string | null; updatedAt: string }
@@ -6,12 +7,12 @@ export type RelaySetup = { site: RelaySite; slots: RelaySlot[]; history: RelayOp
 export type RelayMutation = { record: RelaySetup; operation: RelayOperation; parcelId?: string | null }
 export type RelayIntent = { actorId: string; action: RelayAction; path: string; method: 'POST' | 'PATCH' | 'PUT'; body: Record<string, unknown>; siteId: string | null; operationId?: string }
 export function relayIntent(action: RelayAction, actorId: string, siteId: string | null, body: Record<string, unknown>, slotId?: string): RelayIntent {
-  if (!actorId || typeof body.reason !== 'string' || !body.reason.trim() || body.reason.length > 1000) throw Error('A reason of at most 1000 characters is required.')
+  if (!actorId || typeof body.reason !== 'string' || !body.reason.trim() || body.reason.length > 1000) throw new AdminDisplayError('A reason of at most 1000 characters is required.')
   const root = '/api/admin/web/relay-sites'
-  if (action !== 'CREATE_SITE' && !siteId) throw Error('Refresh and select a relay site first.')
+  if (action !== 'CREATE_SITE' && !siteId) throw new AdminDisplayError('Refresh and select a relay site first.')
   const path = action === 'CREATE_SITE' ? root : `${root}/${encodeURIComponent(siteId!)}` +
     (action === 'UPDATE_SITE' ? '/details' : action === 'CREATE_SLOT' ? '/slots' : action === 'SEQUO_DEPOSIT' ? '/deposits' : `/slots/${encodeURIComponent(slotId ?? '')}/availability`)
-  if (action === 'SET_SLOT_AVAILABILITY' && !slotId) throw Error('Select a recorded logical slot.')
+  if (action === 'SET_SLOT_AVAILABILITY' && !slotId) throw new AdminDisplayError('Select a recorded logical slot.')
   return { actorId, action, path, method: action === 'UPDATE_SITE' ? 'PATCH' : action === 'SET_SLOT_AVAILABILITY' ? 'PUT' : 'POST', siteId,
     body: Object.freeze({ ...body, idempotencyKey: crypto.randomUUID() }) }
 }
@@ -47,7 +48,7 @@ function site(value: unknown): value is RelaySite {
     (value.longitude === null || typeof value.longitude === 'number' && Number.isFinite(value.longitude) && Math.abs(value.longitude) <= 180)
 }
 export function parseRelaySites(value: unknown): RelaySite[] {
-  if (!Array.isArray(value) || !value.every(site)) throw Error('Relay directory is incomplete. Refresh server state.')
+  if (!Array.isArray(value) || !value.every(site)) throw new AdminDisplayError('Relay directory is incomplete. Refresh server state.')
   return value
 }
 export function parseRelaySetup(value: unknown, id: string): RelaySetup {
@@ -55,14 +56,14 @@ export function parseRelaySetup(value: unknown, id: string): RelaySetup {
     !value.slots.every(v => object(v) && text(v.id) && text(v.lockerCode) && v.relayPointId === id && date(v.updatedAt) && ['AVAILABLE', 'OCCUPIED', 'MAINTENANCE'].includes(String(v.status))) ||
     !value.history.every(v => object(v) && text(v.id) && v.relayPointId === id && text(v.actorUserId) && text(v.idempotencyKey) && text(v.reason) && date(v.createdAt) &&
       ['CREATE_SITE', 'UPDATE_SITE', 'CREATE_SLOT', 'SET_SLOT_AVAILABILITY', 'SEQUO_DEPOSIT'].includes(String(v.action)) && (v.before === null || stringMap(v.before)) && stringMap(v.after))) {
-    throw Error('Relay detail is incomplete or belongs to another site. Refresh before acting.')
+    throw new AdminDisplayError('Relay detail is incomplete or belongs to another site. Refresh before acting.')
   }
   return value as unknown as RelaySetup
 }
 export function parseRelayMission(value: unknown, id: string): RelayMission {
   if (!object(value) || value.id !== id || !text(value.orderId) || !text(value.status) || !text(value.destinationType) || !date(value.updatedAt) ||
     !optionalText(value.courierId) || !optionalText(value.relayPointId) || !(value.pickupAt === null || date(value.pickupAt))) {
-    throw Error('Mission detail is incomplete or belongs to another mission. Read it again before receipt.')
+    throw new AdminDisplayError('Mission detail is incomplete or belongs to another mission. Read it again before receipt.')
   }
   return value as unknown as RelayMission
 }

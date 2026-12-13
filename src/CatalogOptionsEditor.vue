@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { displayAdminError } from './adminErrors'
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { t } from './adminLocale'
 import type { AdminControlRequest } from './adminControls'
@@ -31,7 +32,7 @@ function restore(): CatalogOptionsIntent | null {
   try { return restoreCatalogOptionsIntent(JSON.parse(sessionStorage.getItem(key) ?? 'null'), props.productId) }
   catch { return null }
 }
-const message = (caught: unknown) => caught instanceof Error ? caught.message : t("The option menu could not be confirmed. Refresh before editing.", "La confirmation du menu d’options a échoué. Actualisez avant de modifier.")
+const message = (caught: unknown) => displayAdminError(caught, t("The option menu could not be confirmed. Refresh before editing.", "La confirmation du menu d’options a échoué. Actualisez avant de modifier."))
 const freshOption = () => ({ clientId: crypto.randomUUID(), name: '', priceDeltaCfa: 0, active: true })
 function addGroup() {
   if (locked.value || groups.value.length >= 20) return

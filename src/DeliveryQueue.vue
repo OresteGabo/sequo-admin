@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { displayAdminError } from './adminErrors'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import AdminIcon from './AdminIcon.vue'
 import { readAdminControl, type AdminControlRequest } from './adminControls'
@@ -12,7 +13,7 @@ type DeliveryRow = Record<string, unknown> & { id: string }
 
 const deliveries = ref<DeliveryRow[]>([])
 const loading = ref(false)
-const failed = ref(false)
+const failed = ref('')
 const search = ref('')
 const status = ref('')
 let requestVersion = 0
@@ -80,13 +81,15 @@ function hasDeliveryId(row: Record<string, unknown>): row is DeliveryRow {
 async function load() {
   const version = ++requestVersion
   loading.value = true
-  failed.value = false
+  failed.value = ''
   try {
     const result = await readAdminControl('delivery-overview', { limit: 100 }, props.request)
     if (!result.rows.every(hasDeliveryId)) throw new Error('Delivery identities are unavailable.')
     if (version === requestVersion) deliveries.value = result.rows
-  } catch {
-    if (version === requestVersion) failed.value = true
+  } catch (failure) {
+    if (version === requestVersion) {
+      failed.value = displayAdminError(failure, t('Could not load deliveries.', 'Impossible de charger les livraisons.'))
+    }
   } finally {
     if (version === requestVersion) loading.value = false
   }
@@ -111,7 +114,7 @@ onBeforeUnmount(() => { requestVersion++ })
       </div>
       <button class="secondary" type="button" :disabled="loading" @click="load">
         <AdminIcon name="refresh" :size="16" />
-        {{ loading ? t('Refreshing…', 'Actualisation…') : t('Refresh deliveries', 'Actualiser les livraisons') }}
+        {{ loading ? t('Refreshing…', 'Actualisation…') : failed ? t('Retry', 'Réessayer') : t('Refresh deliveries', 'Actualiser les livraisons') }}
       </button>
     </header>
 
@@ -125,11 +128,8 @@ onBeforeUnmount(() => { requestVersion++ })
     </div>
 
     <p v-if="failed" class="error-text" role="alert">
-      {{
-        deliveries.length
-          ? t('Could not refresh deliveries. Showing the last loaded list.', 'Impossible d’actualiser les livraisons. La dernière liste chargée reste affichée.')
-          : t('Could not load deliveries. Refresh to try again.', 'Impossible de charger les livraisons. Actualisez pour réessayer.')
-      }}
+      {{ failed }}
+      <template v-if="deliveries.length">{{ t('Showing the last loaded deliveries.', 'Les dernières livraisons chargées restent affichées.') }}</template>
     </p>
     <p v-else-if="loading && !deliveries.length" role="status">{{ t('Loading deliveries…', 'Chargement des livraisons…') }}</p>
     <p v-else-if="!deliveries.length" role="status">{{ t('No recent deliveries.', 'Aucune livraison récente.') }}</p>

@@ -34,6 +34,15 @@ npm run release:prepare -- --release-id <approved-release-id> --environment STAG
 
 The API value must be an HTTPS origin without credentials, path, query or fragment. Missing configuration, loopback and known placeholder domains fail before building. Browser environment values are public; never put access tokens, passwords, provider keys or signing secrets in `VITE_*` values.
 
+## Production headers and browser integrations
+
+Vercel reads `vercel.json` for HTTP security headers. Vite preview uses the same policy for local checks. The production build publishes only the configured API origin, release labels and Google web client ID through `import.meta.env`. Keep `NODE_ENV=production` for builds. The Vite DevTools flag applies to the development server.
+
+- Google sign-in needs the Google Identity script, stylesheet, frame and network URLs already listed in the CSP. Keep the current browser popup behavior when considering a cross-origin opener policy. [Google Identity CSP guidance](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid)
+- Add an approved staging or replacement API origin to `connect-src` before using it on Vercel. The build checks that the configured hosted API has a matching entry. A non-Vercel staging host needs the equivalent HTTP policy for its own API origin.
+- Product capture uses the camera on the Admin origin. The policy permits HTTPS catalog images and inline image previews with `data:` and `blob:`. Inline styles support Vue-rendered chart bars and Google’s sign-in UI. Fonts come from the Admin origin or the operating system.
+- The Admin currently has no embedded map or payment widget. KKiaPay checkout comes from the API host and has its own policy. Embedding a map, payment widget, or external font would require checking the corresponding frame, network, script and font rules.
+
 Hosting requirements to verify on the selected provider:
 
 1. Serve only the extracted built website over HTTPS. Keep source, environment files, logs and acceptance reports outside the web root.
