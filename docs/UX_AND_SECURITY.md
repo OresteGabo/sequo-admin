@@ -21,6 +21,11 @@ Avoid:
 - Hidden destructive actions.
 - Ambiguous status language.
 
+## Admin UI Copy
+
+- Never show internal class or method names, database table names, API endpoints, raw enum values, or developer runbook instructions on screens used by operations staff.
+- Use concise, clear copy in the selected UI language. Focus on the task, the current status, and the next available action.
+
 ## Permission Model
 
 The backend enforces authorization, but the frontend should still make permissions visible.
