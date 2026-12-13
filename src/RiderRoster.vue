@@ -48,16 +48,16 @@ const vehicles: Labels = {
 }
 const workforces: Labels = {
   SEQUOSALARIED: ['SEQUO employee', 'Salarié SEQUO'], FREELANCER: ['Independent', 'Indépendant'],
-  NOT_SET: ['Workforce not recorded', 'Statut de travail non renseigné'],
+  NOT_SET: ['Employment type not recorded', 'Statut professionnel non renseigné'],
 }
 const profileStatuses: Labels = {
   ACTIVE: ['Active', 'Actif'], INACTIVE: ['Inactive', 'Inactif'], SUSPENDED: ['Suspended', 'Suspendu'],
   PENDING: ['Pending', 'En attente'], ARCHIVED: ['Archived', 'Archivé'],
 }
 const unavailableReasons: Labels = {
-  ACCOUNT_UNAVAILABLE: ['Rider account unavailable for dispatch.', 'Compte du livreur indisponible pour la répartition.'],
-  WORKFORCE_UNSET: ['Workforce type has not been configured.', 'Le statut de travail reste à configurer.'],
-  VEHICLE_UNSUPPORTED: ['Vehicle is missing or unsupported for dispatch.', 'Le véhicule est manquant ou incompatible avec la répartition.'],
+  ACCOUNT_UNAVAILABLE: ['The rider’s account is unavailable for new assignments.', 'Le compte du livreur est indisponible pour de nouvelles affectations.'],
+  WORKFORCE_UNSET: ['Employment type is missing.', 'Le statut professionnel n’est pas renseigné.'],
+  VEHICLE_UNSUPPORTED: ['The rider needs an eligible vehicle to receive assignments.', 'Le livreur doit avoir un véhicule compatible pour recevoir des affectations.'],
 }
 const missionStatuses: Labels = {
   CREATED: ['Awaiting offer', 'En attente de proposition'],
@@ -67,6 +67,8 @@ const missionStatuses: Labels = {
   DEPOSITED_AT_RELAY: ['Deposited at relay', 'Déposée au point relais'],
   HANDED_TO_SEQUO: ['Handed to SEQUO', 'Remise à SEQUO'],
   PROBLEM_REPORTED: ['Incident reported', 'Incident signalé'],
+  DELIVERED_TO_CUSTOMER: ['Delivered', 'Livrée'], RELEASED_BY_RELAY: ['Collected at relay', 'Retirée au point relais'],
+  CANCELLED: ['Cancelled', 'Annulée'],
 }
 const missionModes: Labels = {
   STANDARD: ['Standard', 'Standard'], EXPRESS: ['Express', 'Express'],
@@ -79,7 +81,7 @@ const destinations: Labels = {
   SEQUO_CONSOLIDATION: ['SEQUO consolidation', 'Regroupement SEQUO'],
 }
 
-function label(labels: Labels, key: string, fallback = key.replaceAll('_', ' ').toLowerCase()): string {
+function label(labels: Labels, key: string, fallback = t('Unavailable', 'Indisponible')): string {
   const translation = Object.hasOwn(labels, key) ? labels[key] : undefined
   return translation ? t(translation[0], translation[1]) : fallback
 }
@@ -129,7 +131,7 @@ const selectedRider = computed(() => visibleRiders.value.find(row => row.id === 
 const hasFilters = computed(() => Boolean(filters.search.trim() || filters.dispatchStatus || filters.vehicle || filters.workforce))
 const summary = computed(() => [
   { filter: '' as const, label: t('All riders', 'Tous les livreurs'), icon: 'groups', count: roster.value.length },
-  { filter: 'AVAILABLE' as const, label: t('Available for dispatch', 'Disponibles pour la répartition'), icon: 'check', count: roster.value.filter(row => row.dispatchStatus === 'AVAILABLE').length },
+  { filter: 'AVAILABLE' as const, label: t('Available for assignments', 'Disponibles pour les affectations'), icon: 'check', count: roster.value.filter(row => row.dispatchStatus === 'AVAILABLE').length },
   { filter: 'ASSIGNED' as const, label: t('Assigned', 'Affectés'), icon: 'local_shipping', count: roster.value.filter(row => row.dispatchStatus === 'ASSIGNED').length },
   { filter: 'INCIDENT' as const, label: t('With incidents', 'Avec incident'), icon: 'warning', count: roster.value.filter(row => row.dispatchStatus === 'INCIDENT').length },
 ])
@@ -137,9 +139,9 @@ const selectedNote = computed(() => {
   const rider = selectedRider.value
   if (!rider) return ''
   if (rider.paused) {
-    if (!rider.pausedUntil) return t('Dispatch is paused until resumed.', 'La répartition est suspendue jusqu’à sa reprise.')
+    if (!rider.pausedUntil) return t('New assignments are paused.', 'Les nouvelles affectations sont suspendues.')
     const time = dateLabel(rider.pausedUntil)
-    return t('Dispatch paused until ' + time, 'Répartition suspendue jusqu’au ' + time)
+    return t('Assignments paused until ' + time, 'Affectations suspendues jusqu’au ' + time)
   }
   return rider.dispatchStatus === 'UNAVAILABLE' && rider.unavailableReason
     ? label(unavailableReasons, rider.unavailableReason, '')
@@ -183,7 +185,7 @@ onBeforeUnmount(() => { requestVersion++ })
 
 <template>
   <div class="rider-roster">
-    <div v-if="loaded" class="roster-summary" :aria-label="t('Dispatch roster summary', 'Résumé de la répartition')" role="group">
+    <div v-if="loaded" class="roster-summary" :aria-label="t('Rider availability summary', 'Disponibilité des livreurs')" role="group">
       <button
         v-for="card in summary"
         :key="card.filter"
@@ -203,8 +205,8 @@ onBeforeUnmount(() => { requestVersion++ })
         <input v-model="filters.search" type="search" :placeholder="t('Name, reference or vehicle', 'Nom, référence ou véhicule')" />
       </label>
       <label>
-        {{ t('Dispatch status', 'Statut de répartition') }}
-        <select v-model="filters.dispatchStatus" :aria-label="t('Dispatch status', 'Statut de répartition')">
+        {{ t('Assignment status', 'Statut d’affectation') }}
+        <select v-model="filters.dispatchStatus" :aria-label="t('Assignment status', 'Statut d’affectation')">
           <option value="">{{ t('All statuses', 'Tous les statuts') }}</option>
           <option v-for="status in dispatchStatuses" :key="status" :value="status">{{ stateLabel(status) }}</option>
         </select>
@@ -217,8 +219,8 @@ onBeforeUnmount(() => { requestVersion++ })
         </select>
       </label>
       <label>
-        {{ t('Workforce', 'Statut de travail') }}
-        <select v-model="filters.workforce" :aria-label="t('Workforce', 'Statut de travail')">
+        {{ t('Employment type', 'Statut professionnel') }}
+        <select v-model="filters.workforce" :aria-label="t('Employment type', 'Statut professionnel')">
           <option value="">{{ t('All types', 'Tous les statuts') }}</option>
           <option v-for="workforce in workforceOptions" :key="workforce" :value="workforce">{{ label(workforces, workforce) }}</option>
         </select>
@@ -257,9 +259,9 @@ onBeforeUnmount(() => { requestVersion++ })
             <thead>
               <tr>
                 <th scope="col">{{ t('Rider', 'Livreur') }}</th>
-                <th scope="col">{{ t('Vehicle / workforce', 'Véhicule / statut') }}</th>
+                <th scope="col">{{ t('Vehicle / employment type', 'Véhicule / statut professionnel') }}</th>
                 <th scope="col">{{ t('Assignment', 'Mission') }}</th>
-                <th scope="col">{{ t('Dispatch status', 'Statut de répartition') }}</th>
+                <th scope="col">{{ t('Assignment status', 'Statut d’affectation') }}</th>
                 <th scope="col">{{ t('Completed', 'Terminées') }}</th>
               </tr>
             </thead>
@@ -308,7 +310,7 @@ onBeforeUnmount(() => { requestVersion++ })
         </header>
         <dl class="roster-profile-info">
           <div><dt>{{ t('Profile status', 'Statut du profil') }}</dt><dd>{{ label(profileStatuses, selectedRider.status) }}</dd></div>
-          <div><dt>{{ t('Workforce', 'Statut de travail') }}</dt><dd>{{ label(workforces, riderFilterValue(selectedRider.workforceType)) }}</dd></div>
+          <div><dt>{{ t('Employment type', 'Statut professionnel') }}</dt><dd>{{ label(workforces, riderFilterValue(selectedRider.workforceType)) }}</dd></div>
           <div><dt>{{ t('Vehicle', 'Véhicule') }}</dt><dd>{{ label(vehicles, riderFilterValue(selectedRider.vehicleType)) }}</dd></div>
           <div><dt>{{ t('Completed missions', 'Missions terminées') }}</dt><dd>{{ count(selectedRider.completedMissionCount) }}</dd></div>
         </dl>

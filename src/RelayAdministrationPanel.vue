@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { AdminDisplayError, displayAdminError } from './adminErrors'
-import { referenceText, referenceDisplayTree } from "./adminReferences";
+import { referenceText } from "./adminReferences";
 import AdminReferenceInput from './AdminReferenceInput.vue'
 import type { AdminControlField } from './adminControls'
 import { formatAdminDateTime, t } from './adminLocale'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { canManagePersonnel, isOwner } from './adminPermissions'
-import { relayAcknowledged, relayConfirmed, relayIntent, validRelayIntent, parseRelaySites, parseRelaySetup, parseRelayMission, type RelayAction, type RelayIntent, type RelayMutation, type RelaySetup, type RelaySite, type RelaySlot } from './relayAdministration'
+import { relayAcknowledged, relayConfirmed, relayIntent, validRelayIntent, parseRelaySites, parseRelaySetup, parseRelayMission, type RelayAction, type RelayIntent, type RelayMutation, type RelayOperation, type RelaySetup, type RelaySite, type RelaySlot } from './relayAdministration'
 type Request = <T>(path: string, retryAfterRefresh?: boolean, method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', body?: unknown) => Promise<T>
 type Mission = { id: string; orderId: string; relayPointId: string | null; status: string; destinationType: string; pickupAt: string | null; updatedAt: string; courierId: string | null }
 const missionField = computed<AdminControlField>(() => ({ name: 'missionId', label: t('Delivery mission', 'Mission de livraison'), type: 'string', location: 'path', required: true, maxLength: 128 }))
@@ -65,30 +65,57 @@ const activityLabels = computed<Record<RelayAction, string>>(() => ({
   CREATE_SITE: t('Relay point created', 'Point relais créé'), UPDATE_SITE: t('Site details updated', 'Informations du site modifiées'), CREATE_SLOT: t('Storage slot added', 'Emplacement ajouté'),
   SET_SLOT_AVAILABILITY: t('Slot availability changed', 'Disponibilité de l’emplacement modifiée'), SEQUO_DEPOSIT: t('Parcel received', 'Colis réceptionné'),
 }))
-const actionLabels: Record<RelayAction, string> = {
-  CREATE_SITE: 'Création du point relais', UPDATE_SITE: 'Modification du site', CREATE_SLOT: 'Ajout d’un emplacement',
-  SET_SLOT_AVAILABILITY: 'Modification de la disponibilité de l’emplacement', SEQUO_DEPOSIT: 'Réception du colis',
+const actionLabels: Readonly<Record<RelayAction, readonly [string, string]>> = {
+  CREATE_SITE: ['Create relay point', 'Créer le point relais'],
+  UPDATE_SITE: ['Update relay point', 'Modifier le point relais'],
+  CREATE_SLOT: ['Add storage location', 'Ajouter un emplacement'],
+  SET_SLOT_AVAILABILITY: ['Change location availability', 'Modifier la disponibilité de l’emplacement'],
+  SEQUO_DEPOSIT: ['Receive parcel', 'Réceptionner le colis'],
 }
-const statusLabels: Readonly<Record<string, string>> = {
-  ACTIVE: 'Actif', INACTIVE: 'Inactif', PAUSED: 'En pause', SUSPENDED: 'Suspendu', DISABLED: 'Désactivé', OPEN: 'Ouvert', CLOSED: 'Fermé',
-  CREATED: 'Créée', OFFERED_TO_COURIER: 'Proposée au livreur', ACCEPTED_BY_COURIER: 'Acceptée par le livreur',
-  PICKED_UP_FROM_SELLER: 'Retiré chez le vendeur', DEPOSITED_AT_RELAY: 'Déposé au point relais', HANDED_TO_SEQUO: 'Remis à SEQUO',
-  DELIVERED_TO_CUSTOMER: 'Livré au client', RELEASED_BY_RELAY: 'Remis par le point relais', PROBLEM_REPORTED: 'Incident signalé', CANCELLED: 'Annulée',
+const statusLabels: Readonly<Record<string, readonly [string, string]>> = {
+  ACTIVE: ['Active', 'Actif'], INACTIVE: ['Inactive', 'Inactif'], PAUSED: ['Paused', 'En pause'],
+  SUSPENDED: ['Suspended', 'Suspendu'], DISABLED: ['Disabled', 'Désactivé'], OPEN: ['Open', 'Ouvert'], CLOSED: ['Closed', 'Fermé'],
+  CREATED: ['Created', 'Créée'], OFFERED_TO_COURIER: ['Offered to rider', 'Proposée au livreur'],
+  ACCEPTED_BY_COURIER: ['Accepted by rider', 'Acceptée par le livreur'],
+  PICKED_UP_FROM_SELLER: ['Collected from merchant', 'Récupéré chez le commerçant'],
+  DEPOSITED_AT_RELAY: ['Deposited at relay', 'Déposé au point relais'], HANDED_TO_SEQUO: ['Handed to Sequo', 'Remis à Sequo'],
+  DELIVERED_TO_CUSTOMER: ['Delivered', 'Livré au client'], RELEASED_BY_RELAY: ['Collected at relay', 'Retiré au point relais'],
+  PROBLEM_REPORTED: ['Incident reported', 'Incident signalé'], CANCELLED: ['Cancelled', 'Annulée'],
+  AVAILABLE: ['Available', 'Disponible'], OCCUPIED: ['Occupied', 'Occupé'], MAINTENANCE: ['Under maintenance', 'En maintenance'],
 }
-const validationMessages: Readonly<Record<string, string>> = {
-  'A reason of at most 1000 characters is required.': 'Un motif de 1 000 caractères maximum est requis.',
-  'Refresh and select a relay site first.': 'Actualisez les données, puis sélectionnez un point relais.',
-  'Select a recorded logical slot.': 'Sélectionnez un emplacement logique enregistré.',
-  'Relay directory is incomplete. Refresh server state.': 'Le répertoire des points relais est incomplet. Actualisez les données du serveur.',
-  'Relay detail is incomplete or belongs to another site. Refresh before acting.': 'Les informations sont incomplètes ou concernent un autre point relais. Actualisez les données avant d’agir.',
-  'Mission detail is incomplete or belongs to another mission. Read it again before receipt.': 'Les informations sont incomplètes ou concernent une autre mission de livraison. Consultez-les de nouveau avant la réception.',
+const activityFields: Readonly<Record<string, readonly [string, string]>> = {
+  name: ['Name', 'Nom'], city: ['City', 'Ville'], neighborhood: ['Neighborhood', 'Quartier'], landmark: ['Landmark', 'Point de repère'],
+  latitude: ['Latitude', 'Latitude'], longitude: ['Longitude', 'Longitude'],
+  lockerCode: ['Storage location', 'Emplacement de stockage'], status: ['Status', 'Statut'],
 }
-function statusLabel(status: string, raw = false) {
-  const english = raw ? status : status.toLowerCase().replaceAll('_', ' ')
-  return Object.hasOwn(statusLabels, status) ? t(english, statusLabels[status]!) : english
+const validationMessages: Readonly<Record<string, readonly [string, string]>> = {
+  'A reason of at most 1000 characters is required.': ['Enter a reason of up to 1,000 characters.', 'Indiquez un motif de 1 000 caractères maximum.'],
+  'Refresh and select a relay site first.': ['Refresh the list and select a relay point.', 'Actualisez la liste et sélectionnez un point relais.'],
+  'Select a recorded logical slot.': ['Select a storage location.', 'Sélectionnez un emplacement de stockage.'],
+  'Relay directory is incomplete. Refresh server state.': ['The relay point list is incomplete. Refresh to try again.', 'La liste des points relais est incomplète. Actualisez pour réessayer.'],
+  'Relay detail is incomplete or belongs to another site. Refresh before acting.': ['Check this relay point and refresh its details.', 'Vérifiez le point relais et actualisez ses informations.'],
+  'Mission detail is incomplete or belongs to another mission. Read it again before receipt.': ['Check the delivery reference and reload before recording receipt.', 'Vérifiez la référence de livraison et actualisez avant d’enregistrer la réception.'],
+}
+function statusLabel(status: string) {
+  return Object.hasOwn(statusLabels, status) ? t(...statusLabels[status]!) : t('Status unavailable', 'Statut indisponible')
 }
 function relayReference(row: unknown, field = 'id') {
   return referenceText(row, field, t('Reference unavailable', 'Référence indisponible'))
+}
+function activityChanges(event: RelayOperation) {
+  const statusOrValue = (key: string, value: string | null | undefined) => value ? (key === 'status' ? statusLabel(value) : value) : '—'
+  const changes = Object.entries(activityFields).flatMap(([key, title]) => {
+    const before = event.before?.[key]
+    const after = event.after[key]
+    if (before === after) return []
+    const value = statusOrValue(key, after)
+    return [{ key, label: t(...title), value: event.before ? `${statusOrValue(key, before)} → ${value}` : value }]
+  })
+  const lockerCode = event.after.lockerCode ?? selected.value?.slots.find(slot => slot.id === event.after.lockerId)?.lockerCode
+  if (lockerCode && !changes.some(change => change.key === 'lockerCode')) {
+    changes.unshift({ key: 'lockerCode', label: t('Storage location', 'Emplacement de stockage'), value: lockerCode })
+  }
+  return changes
 }
 const operationTabs: Record<string, RelayTab> = {
   'relay-sites': 'site', 'relay-site-management': 'site', 'relay-site-detail': 'site', 'owner-hubs': 'site',
@@ -151,9 +178,9 @@ async function run(action: () => Promise<void>, reading = false) {
       const safe = displayAdminError(failure, reading
         ? t('Relay records could not be loaded.', 'Impossible de charger les données du point relais.')
         : t('Action was not confirmed.', 'L’action n’a pas été confirmée.'))
-      const message = t(safe, Object.hasOwn(validationMessages, safe) ? validationMessages[safe]! : safe)
+      const message = Object.hasOwn(validationMessages, safe) ? t(...validationMessages[safe]!) : safe
       const next = pending.value
-        ? t('The frozen action is retained; retry it unchanged or refresh its server history.', 'L’action est conservée à l’identique. Réessayez sans la modifier ou actualisez son historique sur le serveur.')
+        ? t('Retry the same action or refresh the history.', 'Réessayez la même action ou actualisez l’historique.')
         : t('Refresh before another action.', 'Actualisez les données avant une nouvelle action.')
       error.value = `${message} ${next}`
     }
@@ -175,7 +202,7 @@ async function load(id = siteId.value) {
     name.value = current.site.name; latitude.value = String(current.site.latitude ?? ''); longitude.value = String(current.site.longitude ?? '')
     city.value = current.site.city ?? ''; neighborhood.value = current.site.neighborhood ?? ''; landmark.value = current.site.landmark ?? ''
   }
-  if (pending.value?.operationId && current && relayConfirmed(current, pending.value)) { save(null); notice.value = t('Action confirmed by server history.', 'L’historique du serveur confirme l’action.'); emit('changed') }
+  if (pending.value?.operationId && current && relayConfirmed(current, pending.value)) { save(null); notice.value = t('Action confirmed in the history.', 'Action confirmée dans l’historique.'); emit('changed') }
 }
 function refresh() { void run(() => load(), true) }
 function newSite() {
@@ -200,11 +227,11 @@ async function write(action: RelayAction, body?: Record<string, unknown>, slotId
       `Confirm actual SEQUO physical receipt for mission ${missionReference}, order ${orderReference}, slot ${slotCodeFor(depositSlotId.value)}?\nRecorded rider pickup must already exist; this does not create a pickup or change assignment.`,
       `Confirmer la réception physique par SEQUO pour la mission ${missionReference}, la commande ${orderReference} et l’emplacement ${slotCodeFor(depositSlotId.value)} ?\nLe retrait par le livreur doit déjà être enregistré. Cette action enregistre uniquement la réception et conserve l’affectation en cours.`,
     ) : action === 'CREATE_SITE' ? t(
-      `Create relay ${name.value} at ${latitude.value}, ${longitude.value}?\nIt remains unavailable for checkout until an operator and free logical slot are configured.`,
-      `Créer le point relais ${name.value} aux coordonnées ${latitude.value}, ${longitude.value} ?\nIl pourra être proposé à la commande dès qu’un opérateur et un emplacement logique libre seront configurés.`,
+      `Create relay ${name.value} at ${latitude.value}, ${longitude.value}?\nIt remains unavailable for checkout until an operator and an available storage location are assigned.`,
+      `Créer le point relais ${name.value} aux coordonnées ${latitude.value}, ${longitude.value} ?\nIl pourra être proposé à la commande dès qu’un opérateur est affecté et un emplacement est disponible.`,
     ) : t(
-      `${action.replaceAll('_', ' ')} · ${displaySite}${slotId ? ` · slot ${slotCodeFor(slotId)}` : ''}\nThis records logical storage only; it sends no physical hardware command.`,
-      `${actionLabels[action]} · ${displaySite}${slotId ? ` · emplacement ${slotCodeFor(slotId)}` : ''}\nCette action met uniquement à jour le registre de stockage. Les équipements physiques sont gérés sur place.`,
+      `${actionLabels[action][0]} · ${displaySite}${slotId ? ` · slot ${slotCodeFor(slotId)}` : ''}\nConfirm the change at this relay point.`,
+      `${actionLabels[action][1]} · ${displaySite}${slotId ? ` · emplacement ${slotCodeFor(slotId)}` : ''}\nConfirmez la modification pour ce point relais.`,
     )
     const draft = relayIntent(action, props.actorId, action === 'CREATE_SITE' ? null : siteId.value, body, slotId)
     if (!window.confirm(`${preview}\n${t('Reason', 'Motif')}: ${body.reason}`)) return
@@ -213,10 +240,10 @@ async function write(action: RelayAction, body?: Record<string, unknown>, slotId
   const intent = pending.value!
   const response = await props.request<RelayMutation>(intent.path, true, intent.method, intent.body)
   if (disposed) return
-  if (!relayAcknowledged(response, intent)) throw new AdminDisplayError(t('The server response did not confirm the saved actor, target and action.', 'La réponse du serveur n’a pas confirmé l’auteur, la cible et l’action enregistrés.'))
+  if (!relayAcknowledged(response, intent)) throw new AdminDisplayError(t('The action could not be confirmed. Refresh this record.', 'L’action n’a pas pu être confirmée. Actualisez le dossier.'))
   save({ ...intent, siteId: response.operation.relayPointId, operationId: response.operation.id })
   await load(response.operation.relayPointId)
-  if (pending.value) throw new AdminDisplayError(t('The write was acknowledged but matching server history is unavailable.', 'Le serveur a accusé réception de l’action, mais l’historique correspondant est indisponible.'))
+  if (pending.value) throw new AdminDisplayError(t('Action received. Refresh to check the history.', 'Action reçue. Actualisez pour vérifier l’historique.'))
   if (intent.action === 'CREATE_SITE' || intent.action === 'UPDATE_SITE') { reason.value = ''; siteEditorOpen.value = false }
   if (intent.action === 'CREATE_SLOT' || intent.action === 'SET_SLOT_AVAILABILITY') { slotReason.value = ''; slotCode.value = '' }
   if (intent.action === 'SEQUO_DEPOSIT') { receiptReason.value = ''; missionId.value = ''; clearReceipt() }
@@ -269,7 +296,7 @@ function deposit() {
   }))
 }
 function discard() {
-  if (pending.value && window.confirm(t('Discard only the saved local retry? This does not undo any server action. Review server history before creating a different action.', 'Supprimer la relance enregistrée sur cet appareil ? Les opérations du serveur restent enregistrées. Consultez leur historique avant de créer une autre action.'))) { save(null); refresh() }
+  if (pending.value && window.confirm(t('Forget the saved retry? Check the history before starting another action. Any completed action stays recorded.', 'Abandonner la relance enregistrée ? Consultez l’historique avant toute nouvelle action. Les actions terminées restent enregistrées.'))) { save(null); refresh() }
 }
 onMounted(() => {
   siteId.value = pending.value?.siteId ?? ''
@@ -341,7 +368,7 @@ defineExpose({ openSite, showOperations });
         <div><dt>{{ t('Operator', 'Opérateur') }}</dt><dd>{{ selected ? operator : '—' }}</dd></div>
         <div><dt>{{ t('Site status', 'Statut du site') }}</dt><dd>{{ selected ? statusLabel(selected.site.status) : '—' }}</dd></div>
       </dl>
-      <button class="secondary" type="button" :disabled="busy" @click="refresh">{{ t('Refresh server state', 'Actualiser les données du serveur') }}</button>
+      <button class="secondary" type="button" :disabled="busy" @click="refresh">{{ t('Refresh relay point', 'Actualiser le point relais') }}</button>
     </section>
 
     <div v-if="inSiteWorkspace" class="relay-tabs" role="tablist" :aria-label="t('Relay workflows', 'Gestion des points relais')">
@@ -365,13 +392,13 @@ defineExpose({ openSite, showOperations });
       <template v-if="selected">{{ t('Showing the last loaded site details.', 'Les dernières informations chargées sur le site restent affichées.') }}</template>
     </p>
     <p v-if="notice" role="status" class="relay-message">{{ notice }}</p>
-    <p v-if="busy" role="status" class="relay-message">{{ t('Loading server records…', 'Chargement des données du serveur…') }}</p>
+    <p v-if="busy" role="status" class="relay-message">{{ t('Loading relay point…', 'Chargement du point relais…') }}</p>
     <div v-if="pending" class="pending">
-      <strong>{{ t('Unconfirmed saved action:', 'Action enregistrée à confirmer :') }} {{ t(pending.action, actionLabels[pending.action]) }}</strong>
-      <p>{{ t('Target:', 'Cible :') }} {{ selected ? relayReference(selected.site) : t('Recorded target', 'Cible enregistrée') }}{{ t('. Inputs are frozen until its server result is confirmed.', '. Les champs restent verrouillés jusqu’à la confirmation du résultat par le serveur.') }}</p>
+      <strong>{{ t('Unconfirmed saved action:', 'Action enregistrée à confirmer :') }} {{ t(...actionLabels[pending.action]) }}</strong>
+      <p>{{ t('Relay point', 'Point relais') }} {{ selected ? relayReference(selected.site) : t('Selected relay point', 'Point relais sélectionné') }}{{ t('. Refresh or retry before editing.', '. Actualisez ou réessayez avant de modifier.') }}</p>
       <div class="relay-tools">
         <button type="button" :disabled="busy" @click="run(() => write(pending!.action))">{{ t('Retry saved action unchanged', 'Réessayer l’action à l’identique') }}</button>
-        <button class="secondary" type="button" :disabled="busy" @click="discard">{{ t('Discard local retry after review', 'Supprimer la relance locale après vérification') }}</button>
+        <button class="secondary" type="button" :disabled="busy" @click="discard">{{ t('Discard saved retry', 'Abandonner la relance enregistrée') }}</button>
       </div>
     </div>
 
@@ -384,9 +411,9 @@ defineExpose({ openSite, showOperations });
         <button type="button" :disabled="!canWriteSelected" @click="openSlotDialog()">{{ t('+ Add slot', '+ Ajouter un emplacement') }}</button>
       </header>
       <p v-if="!selected && !busy" class="relay-empty">{{ rows.length ? t('Select a relay point to view its recorded slots.', 'Sélectionnez un point relais pour voir ses emplacements.') : t('No relay points are recorded.', 'Aucun point relais enregistré.') }}</p>
-      <p v-else-if="selected && !selected.slots.length" class="relay-empty">{{ t('No logical slots. This site cannot be selected for a new relay checkout.', 'Aucun emplacement logique. Ce point relais est indisponible pour les nouvelles commandes.') }}</p>
+      <p v-else-if="selected && !selected.slots.length" class="relay-empty">{{ t('Add a storage location to make this relay point available for new orders.', 'Ajoutez un emplacement pour rendre ce point relais disponible pour les nouvelles commandes.') }}</p>
       <div v-else-if="selected" class="relay-table-wrap">
-        <table class="relay-table" :aria-label="t('Recorded logical storage slots', 'Emplacements logiques enregistrés')">
+        <table class="relay-table" :aria-label="t('Storage locations', 'Emplacements de stockage')">
           <thead><tr><th scope="col">{{ t('Slot', 'Emplacement') }}</th><th scope="col">{{ t('Status', 'Statut') }}</th><th scope="col">{{ t('Last updated', 'Dernière mise à jour') }}</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
           <tbody>
             <tr v-for="slot in selected.slots" :key="slot.id">
@@ -455,8 +482,8 @@ defineExpose({ openSite, showOperations });
       <p v-if="!selected && !busy" class="relay-empty">{{ t('Select the destination relay point before checking the delivery mission.', 'Sélectionnez le point relais de destination avant de vérifier la mission de livraison.') }}</p>
       <template v-if="selected">
         <form class="relay-form relay-mission-search" @submit.prevent="readMission">
-          <label>{{ t('Mission ID', 'Référence de la mission') }}<AdminReferenceInput v-model="missionId" :field="missionField" :request="request" :disabled="busy || !!pending" /></label>
-          <button class="secondary" :disabled="busy || !!pending || !missionId.trim()">{{ t('Read mission from server', 'Consulter la mission sur le serveur') }}</button>
+          <label>{{ t('Delivery reference', 'Référence de livraison') }}<AdminReferenceInput v-model="missionId" :field="missionField" :request="request" :disabled="busy || !!pending" /></label>
+          <button class="secondary" :disabled="busy || !!pending || !missionId.trim()">{{ t('Find delivery', 'Rechercher la livraison') }}</button>
         </form>
         <div v-if="mission" class="relay-receipt">
           <dl class="relay-mission-summary" :aria-label="t('Recorded delivery mission', 'Mission de livraison enregistrée')">
@@ -465,11 +492,11 @@ defineExpose({ openSite, showOperations });
             <div><dt>{{ t('Assigned rider', 'Livreur affecté') }}</dt><dd>{{ relayReference(mission, 'courierId') }}</dd></div>
             <div><dt>{{ t('Status', 'Statut') }}</dt><dd>{{ statusLabel(mission.status) }}</dd></div>
           </dl>
-          <p v-if="!missionEligible" role="status">{{ t('Receipt requires a recorded seller pickup and this relay point as the mission destination.', 'Pour enregistrer la réception, le retrait chez le vendeur doit être confirmé et ce point relais doit être la destination de la mission.') }}</p>
+          <p v-if="!missionEligible" role="status">{{ t('Confirm that the rider collected the parcel from the merchant and that this relay point is its destination.', 'Vérifiez que le livreur a récupéré le colis chez le commerçant et que ce point relais est la destination prévue.') }}</p>
           <p v-else-if="!availableSlots.length" role="status">{{ t('No storage slots are available at this relay point.', 'Aucun emplacement de stockage disponible dans ce point relais.') }}</p>
           <form v-else class="relay-form" @submit.prevent="deposit">
             <fieldset :disabled="busy || stale || !!pending">
-              <label>{{ t('Free logical slot', 'Emplacement logique libre') }}
+              <label>{{ t('Available storage location', 'Emplacement de stockage libre') }}
                 <select v-model="depositSlotId" required>
                   <option value="">{{ t('Choose a slot', 'Choisir un emplacement') }}</option>
                   <option v-for="slot in availableSlots" :key="slot.id" :value="slot.id">{{ slot.lockerCode }}</option>
@@ -496,7 +523,12 @@ defineExpose({ openSite, showOperations });
               <th scope="row">{{ activityLabels[event.action] }}</th>
               <td>{{ relayReference(event, 'actorUserId') }}</td>
               <td>{{ formatAdminDateTime(event.createdAt) }}</td>
-              <td><p>{{ event.reason }}</p><small>{{ referenceDisplayTree(event.before) }} → {{ referenceDisplayTree(event.after) }}</small></td>
+              <td>
+                <p>{{ event.reason }}</p>
+                <div v-for="change in activityChanges(event)" :key="change.key">
+                  <small>{{ change.label }} · {{ change.value }}</small>
+                </div>
+              </td>
             </tr>
           </tbody>
         </table>
@@ -516,13 +548,13 @@ defineExpose({ openSite, showOperations });
         <button class="icon-button" type="button" :aria-label="t('Close dialog', 'Fermer la fenêtre')" @click="slotDialog?.close()">×</button>
       </header>
       <form class="relay-form" @submit.prevent="submitSlot">
-        <label v-if="!managingSlotId">{{ t('New logical slot code', 'Code du nouvel emplacement logique') }}<input v-model="slotCode" maxlength="32" required :disabled="busy || !!pending"></label>
+        <label v-if="!managingSlotId">{{ t('Location code', 'Code de l’emplacement') }}<input v-model="slotCode" maxlength="32" required :disabled="busy || !!pending"></label>
         <p v-else-if="managingSlot">{{ t('Current status:', 'Statut actuel :') }} {{ slotStatus[managingSlot.status] }}</p>
         <label>{{ t('Reason for the next action', 'Motif de la prochaine action') }}<textarea v-model="slotReason" required maxlength="1000" rows="3" :disabled="busy || !!pending"></textarea></label>
         <p v-if="error" role="alert" class="error">{{ error }}</p>
         <div class="relay-tools">
           <button class="secondary" type="button" @click="slotDialog?.close()">{{ t('Cancel', 'Annuler') }}</button>
-          <button :disabled="!canWriteSelected || !slotReason.trim() || Boolean(managingSlotId && (!managingSlot || managingSlot.status === 'OCCUPIED'))">{{ !managingSlotId ? t('Review new logical slot', 'Vérifier le nouvel emplacement logique') : managingSlot?.status === 'MAINTENANCE' ? t('Review return to available', 'Vérifier la remise en disponibilité') : t('Review maintenance', 'Vérifier la mise en maintenance') }}</button>
+          <button :disabled="!canWriteSelected || !slotReason.trim() || Boolean(managingSlotId && (!managingSlot || managingSlot.status === 'OCCUPIED'))">{{ !managingSlotId ? t('Review new location', 'Vérifier le nouvel emplacement') : managingSlot?.status === 'MAINTENANCE' ? t('Review return to available', 'Vérifier la remise en disponibilité') : t('Review maintenance', 'Vérifier la mise en maintenance') }}</button>
         </div>
       </form>
     </dialog>

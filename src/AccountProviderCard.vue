@@ -18,7 +18,7 @@ const providerDetails = computed(() => {
     case 'FACEBOOK': return { label: 'Facebook', mark: facebookMark }
     case 'EMAIL': return { label: t('Email', 'E-mail'), icon: 'mail' }
     case 'PASSKEY': return { label: t('Passkey', 'Clé d’accès'), icon: 'lock' }
-    default: return { label: t('Provider unavailable', 'Fournisseur indisponible'), icon: 'help' }
+    default: return { label: t('Sign-in method unavailable', 'Méthode de connexion indisponible'), icon: 'help' }
   }
 })
 </script>
@@ -30,7 +30,7 @@ const providerDetails = computed(() => {
       <AdminIcon v-else-if="providerDetails.icon" :name="providerDetails.icon" :size="compact ? 14 : 20" />
     </span>
     <span class="provider-copy">
-      <span v-if="!compact" class="provider-label">{{ t('Sign-in provider', 'Fournisseur de connexion') }}</span>
+      <span v-if="!compact" class="provider-label">{{ t('Sign-in method', 'Méthode de connexion') }}</span>
       <span class="provider-name">{{ providerDetails.label }}</span>
     </span>
   </div>

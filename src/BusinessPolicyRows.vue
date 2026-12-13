@@ -1,38 +1,38 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { adminLanguage, t } from './adminLocale'
-import { translateAdminControlCopy } from './adminControlCopy'
-import type { AdminReadGroup } from './adminReads'
-import { workspaceText } from './workspaceFrench'
+import { localizeAdminReadGroup, type AdminReadGroup } from './adminReads'
 
-defineProps<{ groups: AdminReadGroup[]; allowEdits?: boolean }>()
+const props = defineProps<{ groups: AdminReadGroup[]; allowEdits?: boolean }>()
 const emit = defineEmits<{ editPricing: []; editCommission: [] }>()
 const deliveryPrices = ['minimum-delivery-price', 'extra-kilometer-price']
-const display = (value: string) => translateAdminControlCopy(workspaceText(value), adminLanguage.value)
+const shown = computed(() => props.groups.map(group => localizeAdminReadGroup(group, adminLanguage.value)))
 </script>
 
 <template>
   <div class="policy-list">
-    <details v-for="group in groups" :key="group.policyKey" class="parameter-inventory policy-item">
+    <details v-for="group in shown" :key="group.policyKey" class="parameter-inventory policy-item">
       <summary>
-        <h3>{{ display(group.title) }}</h3>
-        <span>{{ display(group.policyState || '') }}</span>
-        <small v-if="group.rows[0] && group.rows[0].id !== `${group.policyKey}:source`">
-          {{ display(group.rows[0].cells[0]) }} · {{ display(group.rows[0].cells[1]) }}
+        <h3>{{ group.title }}</h3>
+        <span>{{ group.policyState }}</span>
+        <small v-if="group.rows[0]">
+          {{ group.rows[0].cells[0] }} · {{ group.rows[0].cells[1] }}
         </small>
       </summary>
       <div class="policy-details">
-        <p v-if="group.summary" class="subtle">{{ display(group.summary) }}</p>
-        <dl>
+        <p v-if="group.summary" class="subtle">{{ group.summary }}</p>
+        <p v-else-if="!group.rows.length" class="subtle">{{ t('Rule details are unavailable.', 'Les détails de cette règle sont indisponibles.') }}</p>
+        <dl v-if="group.rows.length">
           <div v-for="row in group.rows" :key="row.id">
-            <dt>{{ display(row.cells[0]) }}</dt>
-            <dd>{{ display(row.cells[1]) }}</dd>
+            <dt>{{ row.cells[0] }}</dt>
+            <dd>{{ row.cells[1] }}</dd>
           </div>
         </dl>
         <button v-if="allowEdits && deliveryPrices.includes(group.policyKey ?? '')" class="secondary" type="button" @click="emit('editPricing')">
           {{ t('Manage delivery pricing', 'Gérer les tarifs de livraison') }}
         </button>
         <button v-if="allowEdits && group.policyKey === 'merchant-commissions'" class="secondary" type="button" @click="emit('editCommission')">
-          {{ t('Manage merchant commission overrides', 'Gérer les dérogations de commission') }}
+          {{ t('Manage merchant commission rates', 'Gérer les taux de commission') }}
         </button>
       </div>
     </details>

@@ -394,7 +394,7 @@
 .admin-shell .dispatch-overview .chart-summary span,
 .admin-shell .dispatch-overview .overview-toolbar .subtle,
 .admin-shell .dispatch-overview .attention-item :is(strong,small),
-.admin-shell .dispatch-overview :is(.attention-footer,.overview-footer,.date-label,.period-chip) { color: var(--muted); }
+.admin-shell .dispatch-overview :is(.overview-footer,.date-label,.period-chip) { color: var(--muted); }
 .admin-shell .dispatch-overview .metric-label .admin-icon { color: #8c7655; }
 .admin-shell .dispatch-overview .attention-panel {
   background: var(--dispatch-attention);
@@ -415,7 +415,6 @@
   color: var(--green-ink);
   border: 0;
 }
-.admin-shell .dispatch-overview .attention-footer { padding-top: 10px; }
 .admin-shell .dispatch-overview .chart-bar,
 .admin-shell .dispatch-overview .chart-column:nth-child(even) .chart-bar { background: #89734c; border-radius: 2px 2px 0 0; }
 .admin-shell .dispatch-overview .chart-bar small { color: var(--ink-soft); }

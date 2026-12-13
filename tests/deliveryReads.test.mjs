@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { readAdminSection } from '../src/adminReads.ts'
+import { localizeAdminReadGroup, readAdminSection } from '../src/adminReads.ts'
 
 test('delivery view renders the refreshed API state for the same order', async () => {
-  for (const status of ['OFFERED_TO_COURIER', 'ACCEPTED_BY_COURIER', 'PICKED_UP_FROM_SELLER', 'DELIVERED_TO_CUSTOMER']) {
+  for (const [status, caption] of [
+    ['OFFERED_TO_COURIER', 'Offered to a rider'],
+    ['ACCEPTED_BY_COURIER', 'Accepted by the rider'],
+    ['PICKED_UP_FROM_SELLER', 'Collected from merchant'],
+    ['DELIVERED_TO_CUSTOMER', 'Delivered'],
+  ]) {
     const groups = await readAdminSection('deliveries', async (path) => {
       assert.equal(path, '/api/admin/web/deliveries')
       return {
@@ -19,7 +24,7 @@ test('delivery view renders the refreshed API state for the same order', async (
     assert.equal(row.id, 'mission-1')
     assert.match(row.cells[0], /C12-345-6E6/)
     assert.match(row.cells[1], /TZ9-X8W-791/)
-    assert.match(row.cells[2].toLowerCase(), new RegExp(status.toLowerCase().replaceAll('_', ' ')))
+    assert.ok(row.cells[2].startsWith(caption), row.cells[2])
   }
 })
 
@@ -38,5 +43,9 @@ test('operations renders the persisted choice ETA price and workforce priority',
     merchantSubOrderCounts:{ACCEPTED_BY_SELLER:1},
   }))
   const assignment = groups[0].rows[0].cells[1]
-  for (const value of ['Classic','120–240 min','400 CFA','Sequo salaried','Subscriber priority','LOCAL_FIXTURE_ONLY']) assert.ok(assignment.includes(value),assignment)
+  for (const value of ['Classic','120–240 min','400 CFA','Sequo employee','Subscriber priority']) assert.ok(assignment.includes(value),assignment)
+  assert.doesNotMatch(assignment, /LOCAL_FIXTURE_ONLY/)
+  const french = localizeAdminReadGroup(groups[0], 'fr').rows[0].cells[1]
+  assert.match(french, /Salarié Sequo/)
+  assert.match(french, /400 CFA/)
 })

@@ -28,7 +28,7 @@ test('supported legacy ledger remains visible when its source has no merchant su
   })
   assert.equal(result.ledger.length, 2)
   assert.equal(result.snapshot, null)
-  assert.match(result.errors.join(' '), /snapshot is unavailable/)
+  assert.match(result.errors.join(' '), /Commission details for this order are unavailable/)
 })
 
 test('failed ledger is unavailable rather than an invented zero balance while a valid frozen snapshot remains readable', async () => {
@@ -39,7 +39,7 @@ test('failed ledger is unavailable rather than an invented zero balance while a 
   assert.equal(result.ledger, null)
   assert.equal(result.snapshot.commissionRateBps, 1500)
   assert.equal(result.snapshot.merchantNetCfa, 3400)
-  assert.match(result.errors.join(' '), /Posted ledger could not be read/)
+  assert.match(result.errors.join(' '), /Accounting entries could not be loaded/)
 })
 
 test('a mismatched source response cannot replace the selected financial record', async () => {
@@ -51,20 +51,20 @@ test('a mismatched source response cannot replace the selected financial record'
 test('deliveries expose recorded amounts including salaried zero without asserting a posted per-order payout', async () => {
   const groups = await readAdminSection('deliveries', async () => ({ missions: [{id:'mission-salary',deliveryCode:'delivery-salary',orderId:'order-1',courierId:'courier-salary',deliveryMode:'STANDARD',destinationType:'CUSTOMER_ADDRESS',status:'CREATED',updatedAt:'2026-11-08T12:00:00Z',assignmentWorkforceType:'SequoSalaried',customerDeliveryFeeCfa:320,courierFeeCfa:0,shortfallCfa:0}],merchantSubOrderCounts:{} }))
   const finance = groups.find(group => group.title === 'Recorded delivery amounts')
-  assert.match(finance.summary, /estimates/)
+  assert.match(finance.summary, /an estimate/)
   assert.match(finance.rows[0].cells[1], /Customer 320 CFA/)
-  assert.match(finance.rows[0].cells[1], /Courier estimate 0 CFA/)
+  assert.match(finance.rows[0].cells[1], /Rider estimate 0 CFA/)
   assert.match(finance.rows[0].cells[2], /0 CFA/)
-  assert.match(finance.rows[0].cells[2], /Sequo salaried/)
+  assert.match(finance.rows[0].cells[2], /Sequo employee/)
 })
 
 test('stored accrual split and frozen commission remain distinct from a later merchant override', async () => {
   const payments = await readAdminSection('payments', async () => ({merchantPayouts:[{id:'payout-1',merchantId:'merchant-1',orderId:'order-1',sourceOrderItemId:'sub-1',publicReference:'F00-000-09J',merchantReference:'VAB-CDE-FVD',orderReference:'C12-345-6E6',merchantOrderReference:'MAB-CDE-FJZ',merchantNetCfa:3400,commissionCfa:600,platformMarginCfa:0,status:'HeldReturnWindow',activeReturnHold:true,activeDisputeHold:false}],webhookEvents:[]}))
-  assert.match(payments[0].rows[0].cells[0], /Source MAB-CDE-FJZ/)
+  assert.match(payments[0].rows[0].cells[0], /Merchant order MAB-CDE-FJZ/)
   assert.match(payments[0].rows[0].cells[1], /Net 3,400 CFA · Commission 600 CFA · Margin 0 CFA/)
-  assert.match(payments[0].rows[0].cells[2], /Return hold/)
+  assert.match(payments[0].rows[0].cells[2], /On hold for return/)
   const current = await readAdminSection('commissions', async () => ({defaultRateBps:1500,overrides:[{merchantId:'merchant-1',commissionRateBps:1000,reason:'Later approved override',updatedByUserId:'admin-1',actorReference:'A12-345-6BJ',updatedAt:'2026-11-08T13:00:00Z'}]}))
-  assert.equal(current[0].rows[0].cells[1], '10.00%')
+  assert.equal(current[0].rows[0].cells[1], '10%')
   assert.match(current[0].rows[0].cells[2], /A12-345-6BJ/)
   const frozen = await readFinanceSource('OrderItem','sub-1',async path => path.startsWith('/api/merchant/') ? snapshot : [])
   assert.equal(frozen.snapshot.commissionRateBps,1500)

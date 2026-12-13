@@ -19,7 +19,7 @@ const status = ref('')
 let requestVersion = 0
 
 const statusLabels: Readonly<Record<string, readonly [string, string]>> = {
-  CREATED: ['Created', 'Créée'],
+  CREATED: ['New delivery', 'Nouvelle livraison'],
   OFFERED_TO_COURIER: ['Offered to rider', 'Proposée au livreur'],
   ACCEPTED_BY_COURIER: ['Accepted by rider', 'Acceptée par le livreur'],
   PICKED_UP_FROM_SELLER: ['Picked up from merchant', 'Récupérée chez le commerçant'],
@@ -32,9 +32,9 @@ const statusLabels: Readonly<Record<string, readonly [string, string]>> = {
 }
 
 function statusLabel(value: unknown): string {
-  if (typeof value !== 'string' || !value) return t('Unknown', 'Inconnu')
+  if (typeof value !== 'string' || !value) return t('Status unavailable', 'Statut indisponible')
   const labels = Object.hasOwn(statusLabels, value) ? statusLabels[value] : undefined
-  return labels ? t(...labels) : value.replaceAll('_', ' ').toLowerCase()
+  return labels ? t(...labels) : t('Status unavailable', 'Statut indisponible')
 }
 
 function deliveryReference(row: DeliveryRow): string {

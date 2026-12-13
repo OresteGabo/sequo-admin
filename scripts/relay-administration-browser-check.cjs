@@ -67,7 +67,7 @@ function reply(request) {
     if (saved) {
       assert.equal(saved.canonical, canonical, "Retry must preserve the complete request including its revision");
     } else {
-      let action, after;
+      let action, after, before = null;
       if (route.endsWith("/details")) {
         assert.equal(method, "PATCH");
         assert.equal(body.expectedUpdatedAt, site.updatedAt);
@@ -90,18 +90,19 @@ function reply(request) {
         assert.equal(slot.status, "AVAILABLE");
         assert.equal(body.expectedSlotUpdatedAt, slot.updatedAt);
         action = "SEQUO_DEPOSIT";
+        before = { missionId: mission.id, lockerId: slot.id, status: mission.status };
         slot.status = "OCCUPIED";
         slot.updatedAt = stamp();
         mission.status = "DEPOSITED_AT_RELAY";
         mission.updatedAt = slot.updatedAt;
-        after = { missionId: mission.id, lockerId: slot.id, parcelId: "parcel-A" };
+        after = { missionId: mission.id, lockerId: slot.id, status: mission.status, parcelId: "parcel-A" };
       } else {
         throw Error(`Unexpected fixture mutation ${method} ${route}`);
       }
       const operation = {
         id: `operation-${claims.size + 1}`, relayPointId: site.id, action, actorUserId: "admin-fixture",
         actorReference: "A00-012-3AR", reason: body.reason, idempotencyKey: body.idempotencyKey,
-        before: null, after, createdAt: stamp(),
+        before, after, createdAt: stamp(),
       };
       history.unshift(operation);
       saved = { canonical, operation };
@@ -160,7 +161,7 @@ const server = http.createServer((request, response) => {
     const scope = ".relay-administration";
     const pending = () => page.evaluate(() => JSON.parse(sessionStorage.getItem("sequo_relay_admin_pending:admin-fixture")));
     const idle = () => page.waitForFunction(() => {
-      const button = [...document.querySelectorAll(".relay-site-context button")].find(node => node.textContent.trim() === "Refresh server state");
+      const button = [...document.querySelectorAll(".relay-site-context button")].find(node => node.textContent.trim() === "Refresh relay point");
       return button && !button.disabled;
     });
     const click = async (text, parent = scope) => {
@@ -229,9 +230,9 @@ const server = http.createServer((request, response) => {
     await click("Slots");
     await click("+ Add slot");
     const slotDialog = "dialog[open]";
-    await field("New logical slot code", "A1", slotDialog);
+    await field("Location code", "A1", slotDialog);
     await field("Reason for the next action", "Physical shelf verified and labelled", slotDialog);
-    await click("Review new logical slot", slotDialog);
+    await click("Review new location", slotDialog);
     await idle();
     assert.equal(claims.size, 2);
     assert.match(await page.$eval("#relay-panel-slots tbody", node => node.textContent), /A1\s*Available/);
@@ -239,12 +240,12 @@ const server = http.createServer((request, response) => {
     await click("Receive parcel");
     const receive = "#relay-panel-receive";
     await page.click(`${receive} .legacy-option input`);
-    await field("Mission ID", "mission-wrong", receive);
-    await click("Read mission from server", receive);
+    await field("Delivery reference", "mission-wrong", receive);
+    await click("Find delivery", receive);
     await idle();
-    assert.match(await page.$eval(receive, node => node.textContent), /this relay point as the mission destination/);
-    await field("Mission ID", "mission-A", receive);
-    await click("Read mission from server", receive);
+    assert.match(await page.$eval(receive, node => node.textContent), /this relay point is its destination/);
+    await field("Delivery reference", "mission-A", receive);
+    await click("Find delivery", receive);
     await idle();
     assert.equal(await isDisabled("Review SEQUO receipt and deposit", receive), true);
     await page.select(`${receive} select`, "slot-A");
@@ -271,12 +272,16 @@ const server = http.createServer((request, response) => {
     assert.equal(await pending(), null);
     assert.match(await page.$eval("#relay-panel-slots tbody", node => node.textContent), /A1\s*Occupied/);
     await click("Activity");
-    assert.match(await page.$eval("#relay-panel-activity", node => node.textContent), /Parcel received/);
-    assert.match(await page.$eval("#relay-panel-activity", node => node.textContent), /A00-012-3AR/);
+    const activityText = await page.$eval("#relay-panel-activity", node => node.textContent);
+    assert.match(activityText, /Parcel received/);
+    assert.match(activityText, /A00-012-3AR/);
+    assert.match(activityText, /Storage location · A1/);
+    assert.match(activityText, /Collected from merchant → Deposited at relay/);
+    assert.doesNotMatch(activityText, /lockerId|missionId|parcelId|mission-A|parcel-A|PICKED_UP_FROM_SELLER/);
     if (process.env.RELAY_SCREENSHOT) await page.screenshot({ path: process.env.RELAY_SCREENSHOT, fullPage: true });
 
     expired = true;
-    await click("Refresh server state");
+    await click("Refresh relay point");
     await page.waitForFunction(() => !document.querySelector(".relay-administration"));
     assert.deepEqual(errors, []);
     console.log("PASS: Relay tabs, operator workspace, site update cancellation and history retry, slot setup, site-matched receipt, physical proof and reason, frozen retry after reload, actor history, and expired-session clearing.");

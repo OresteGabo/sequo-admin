@@ -10,7 +10,7 @@ test('queue reads stored pending checkout even with no callback and distinguishe
     assert.equal(path, '/api/admin/web/payments'); return { checkouts: [checkout], webhookEvents: [] }
   }), [checkout])
   assert.deepEqual(await readPaymentCheckoutQueue(async () => ({ checkouts: [] })), [])
-  await assert.rejects(readPaymentCheckoutQueue(async () => ({ webhookEvents: [] })), /unavailable on this API version/)
+  await assert.rejects(readPaymentCheckoutQueue(async () => ({ webhookEvents: [] })), /Payment records are unavailable/)
 })
 
 test('exact lookup reads only the requested persisted checkout with safe encoding', async () => {
@@ -19,14 +19,14 @@ test('exact lookup reads only the requested persisted checkout with safe encodin
     assert.equal(path, '/api/admin/web/payments/checkouts/checkout%3A1'); return detail
   }), detail)
   let calls = 0
-  for (const id of ['', '../another', 'x'.repeat(129)]) await assert.rejects(readPaymentCheckout(id, async () => { calls++; return detail }), /valid checkout ID/)
+  for (const id of ['', '../another', 'x'.repeat(129)]) await assert.rejects(readPaymentCheckout(id, async () => { calls++; return detail }), /Check the payment reference/)
   assert.equal(calls, 0)
 })
 
 test('failed or mismatched detail cannot become a successful investigation', async () => {
   await assert.rejects(readPaymentCheckout('checkout:1', async () => { throw new Error('session_ended') }), /session_ended/)
-  await assert.rejects(readPaymentCheckout('checkout:1', async () => ({ checkout: { ...checkout, checkoutId: 'foreign' }, events: [] })), /does not match/)
-  await assert.rejects(readPaymentCheckout('checkout:1', async () => ({ checkout, events: [{ checkoutId: 'foreign' }] })), /does not match/)
+  await assert.rejects(readPaymentCheckout('checkout:1', async () => ({ checkout: { ...checkout, checkoutId: 'foreign' }, events: [] })), /A different payment was returned/)
+  await assert.rejects(readPaymentCheckout('checkout:1', async () => ({ checkout, events: [{ checkoutId: 'foreign' }] })), /A different payment was returned/)
 })
 
 test('callback receipt and fulfillment outcomes remain distinct without inferring a transfer', async () => {

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { formatAdminCode } from '../src/adminControlCopy.ts'
 import test from 'node:test'
 import { adminReasonSuggestions } from '../src/adminActionReasons.ts'
 import {
@@ -84,7 +85,7 @@ test('account access shortcuts require an auditable reason and send the reviewed
 })
 
 test('path identifiers cannot traverse and query IDs are encoded independently', () => {
-  for (const productId of ['.', '..']) assert.throws(() => buildAdminControlRequest('catalog-products', 'archive', { productId }), /valid resource/)
+  for (const productId of ['.', '..']) assert.throws(() => buildAdminControlRequest('catalog-products', 'archive', { productId }), /Check the record reference/)
   const encoded = buildAdminControlRequest('catalog-products', 'archive', { productId: 'merchant/id?x=#' })
   assert.equal(encoded.path, '/api/catalog/products/merchant%2Fid%3Fx%3D%23/archive')
   assert.equal(buildAdminControlRequest('merchant-orders', null, { merchantId: 'a&history=false', history: false }).path,
@@ -103,7 +104,7 @@ test('rider delivery history requires a courier and requests only recorded compl
   assert.throws(() => buildAdminControlRequest(control.id, null, {}), /required/)
   assert.throws(() => buildAdminControlRequest(control.id, null, {
     courierId: 'rider-a', status: 'CREATED',
-  }), /allowed|supported|recognized|valid/i)
+  }), /available option/i)
 })
 
 test('optional patch fields never acquire create defaults or overwrite absent fields', () => {
@@ -118,9 +119,9 @@ test('optional patch fields never acquire create defaults or overwrite absent fi
 
 test('number, enum, boolean, required and datetime fields fail closed before transport', () => {
   for (const value of [-1, 1.5, 'Infinity', false]) assert.throws(() => buildAdminControlRequest('catalog-products', 'create', { name: 'Rice', basePriceCfa: value }), /range|number/)
-  assert.throws(() => buildAdminControlRequest('catalog-products', 'create', { name: 'Rice', kind: 'FOOD' }), /supported choice/)
-  assert.throws(() => buildAdminControlRequest('catalog-products', 'edit', { productId: 'p', bargainingEnabled: 'yes' }), /true or false/)
-  assert.throws(() => buildAdminControlRequest('merchant-orders', null), /Merchant reference is required/)
+  assert.throws(() => buildAdminControlRequest('catalog-products', 'create', { name: 'Rice', kind: 'FOOD' }), /available option/)
+  assert.throws(() => buildAdminControlRequest('catalog-products', 'edit', { productId: 'p', bargainingEnabled: 'yes' }), /Yes or No/)
+  assert.throws(() => buildAdminControlRequest('merchant-orders', null), /Merchant reference: required/)
   assert.throws(() => buildAdminControlRequest('courier-availability', 'pause', { courierId: 'c', reason: 'Review', pausedUntil: 'not-a-time' }), /valid date/)
   assert.equal(buildAdminControlRequest('courier-availability', 'pause', { courierId: 'c', reason: 'Review', pausedUntil: '2026-11-08T12:00:00+01:00' }).body.pausedUntil, '2026-11-08T11:00:00.000Z')
 })
@@ -170,9 +171,9 @@ test('authentication, network, malformed and missing-identity reads never become
     await assert.rejects(readAdminControl('catalog-products', {}, async () => { throw failure }), error => error === failure)
   }
   for (const malformed of [null, {}, ['fake'], [null], [{ name: 'missing ID' }]]) {
-    await assert.rejects(readAdminControl('catalog-products', {}, async () => malformed), /server response/)
+    await assert.rejects(readAdminControl('catalog-products', {}, async () => malformed), /Could not read|Could not identify/)
   }
-  await assert.rejects(readAdminControl('payment-checkouts', {}, async () => ({ checkouts: null })), /server response/)
+  await assert.rejects(readAdminControl('payment-checkouts', {}, async () => ({ checkouts: null })), /Could not read|Could not identify/)
 })
 
 test('mutation is sent once without automatic refresh replay and readback preserves server state', async () => {
@@ -200,7 +201,7 @@ test('write rejection propagates without readback; successful write plus failed 
   assert.equal(calls, 3)
   assert.equal(result.acknowledged, true)
   assert.equal(result.readback, null)
-  assert.match(result.readbackError, /acknowledged.*Refresh and inspect/)
+  assert.match(result.readbackError, /Action received.*Refresh and check/)
 })
 
 test('eligibility evaluation sends no client timestamp or provider instruction', () => {
@@ -221,8 +222,8 @@ test('guarded workforce and relay changes preserve exact server revisions and re
       workforceType: 'Freelancer', expectedUpdatedAt: revision, reason: 'Approved contract change', idempotencyKey: 'workforce-key-1',
     },
   })
-  assert.throws(() => buildAdminControlRequest('couriers', 'workforce', { ...values, expectedUpdatedAt: '' }), /revision.*required/)
-  assert.throws(() => buildAdminControlRequest('couriers', 'workforce', { ...values, idempotencyKey: '' }), /retry key.*required/)
+  assert.throws(() => buildAdminControlRequest('couriers', 'workforce', { ...values, expectedUpdatedAt: '' }), /Could not prepare this action/)
+  assert.throws(() => buildAdminControlRequest('couriers', 'workforce', { ...values, idempotencyKey: '' }), /Could not prepare this action/)
   assert.deepEqual(buildAdminControlRequest('relay-site-management', 'remove-operator', {
     relayPointId: 'site', expectedUpdatedAt: revision, reason: 'Approved reassignment', idempotencyKey: 'relay-key-1', operatorUserId: 'not-sent',
   }), {
@@ -258,12 +259,12 @@ test('selected rider uses the existing workforce write and reads its exact rider
   assert.deepEqual(getAdminControl('courier-pay-overview').actions, [])
   await assert.rejects(readAdminControl('courier-pay-overview', { courierId: 'selected-rider' }, async () => ({
     courier: { id: 'another-rider' }, payOverview: {},
-  })), /different resource/)
+  })), /different record/)
 })
 
 test('exact detail reads reject a different resource including nested admin projections', async () => {
-  await assert.rejects(readAdminControl('merchant-order-detail', { subOrderId: 'mine' }, async () => ({ id: 'other' })), /different resource/)
-  await assert.rejects(readAdminControl('courier-detail', { courierId: 'mine' }, async () => ({ courier: { id: 'other' } })), /different resource/)
+  await assert.rejects(readAdminControl('merchant-order-detail', { subOrderId: 'mine' }, async () => ({ id: 'other' })), /different record/)
+  await assert.rejects(readAdminControl('courier-detail', { courierId: 'mine' }, async () => ({ courier: { id: 'other' } })), /different record/)
   const order = await readAdminControl('order-detail', { orderId: 'order-1' }, async () => ({ order: { id: 'order-1' }, lines: [], snapshotState: 'UNAVAILABLE_LEGACY', history: [] }))
   assert.equal(order.rows[0].snapshotState, 'UNAVAILABLE_LEGACY')
 })
@@ -274,11 +275,11 @@ test('access writes are guarded for staff managers and Owners, and legacy suppor
   const control = getAdminControl('user-access-management')
   control.actions.forEach(action => assert.deepEqual(action.allowedRoles, ['STAFF_MANAGER', 'SUPER_ADMIN']))
   const legacyRemoval = { userId: 'existing', roleCode: 'SUPPORT_AGENT', expectedUpdatedAt: revision, reason: 'Approved removal', idempotencyKey: 'role-key-1', actorUserId: 'forged', authorizationVersion: 'forged' }
-  assert.throws(() => buildAdminControlRequest(control.id, 'grant-role', legacyRemoval), /supported choice/)
+  assert.throws(() => buildAdminControlRequest(control.id, 'grant-role', legacyRemoval), /available option/)
   assert.deepEqual(buildAdminControlRequest(control.id, 'revoke-role', legacyRemoval), {
     path: '/api/admin/web/users/existing/roles/SUPPORT_AGENT', method: 'DELETE', body: { expectedUpdatedAt: revision, reason: 'Approved removal', idempotencyKey: 'role-key-1' },
   })
-  assert.throws(() => buildAdminControlRequest(control.id, 'access', { userId: 'existing', active: true, status: 'DELETED', expectedUpdatedAt: revision, reason: 'Not allowed', idempotencyKey: 'access-key-1' }), /supported choice/)
+  assert.throws(() => buildAdminControlRequest(control.id, 'access', { userId: 'existing', active: true, status: 'DELETED', expectedUpdatedAt: revision, reason: 'Not allowed', idempotencyKey: 'access-key-1' }), /available option/)
 })
 
 test('deletion review keeps the current status, evidence, and audited readback', async () => {
@@ -287,7 +288,7 @@ test('deletion review keeps the current status, evidence, and audited readback',
   const control = getAdminControl('account-deletion-case')
   assert.deepEqual(control.actions[0].allowedRoles, ['SUPER_ADMIN'])
   const values = { deletionRequestId: 'request-a', expectedStatus: 'APPROVED', status: 'COMPLETED', reason: 'Processing reviewed', idempotencyKey: 'review-key' }
-  assert.throws(() => buildAdminControlRequest(control.id, 'review-deletion', values), /completion reference is required/)
+  assert.throws(() => buildAdminControlRequest(control.id, 'review-deletion', values), /reference confirming deletion is required/)
   assert.throws(() => buildAdminControlRequest(control.id, 'review-deletion', { ...values, expectedStatus: 'REQUESTED' }), /current deletion request status/)
   const calls = []
   const outcome = await runAdminControlAction(control.id, 'review-deletion', { ...values, completionEvidence: 'receipt-123' }, async (...args) => {
@@ -328,7 +329,7 @@ test('merchant cancellation review accepts only decisions from the open case and
     operationId: 'case-1', decision: 'CONTINUE_FULFILLMENT', reason: 'Merchant confirmed continuation', idempotencyKey: 'merchant-review-key',
   }, async () => ({ id: 'case-1', reviewStatus: 'OPEN' }))
   assert.equal(stale.readback, null)
-  assert.match(stale.readbackError, /Refresh and inspect/)
+  assert.match(stale.readbackError, /Refresh and check/)
 })
 
 test('an inactive hub can be assigned from exact site detail before the separate Owner restoration', () => {
@@ -351,8 +352,8 @@ test('merchant membership never sends a global role array or silently accepts a 
   assert.deepEqual(buildAdminControlRequest('merchant-memberships', 'set-membership', { merchantId: 'm', userId: 'u', roleCode: 'MERCHANT_STAFF', active: false, expectedUpdatedAt: 'exact-version', reason: 'Scope removal', idempotencyKey: 'membership-key-1', roles: ['ADMIN'] }), {
     path: '/api/admin/web/merchant-memberships/m/u/MERCHANT_STAFF', method: 'PUT', body: { active: false, expectedUpdatedAt: 'exact-version', reason: 'Scope removal', idempotencyKey: 'membership-key-1' },
   })
-  assert.throws(() => buildAdminControlRequest('merchant-memberships', 'set-membership', { merchantId: 'm', userId: 'u', roleCode: 'ADMIN' }), /supported choice/)
-  await assert.rejects(readAdminControl('merchant-memberships', { merchantId: 'm' }, async () => ({ merchantId: 'foreign', memberships: [], history: [] })), /different resource/)
+  assert.throws(() => buildAdminControlRequest('merchant-memberships', 'set-membership', { merchantId: 'm', userId: 'u', roleCode: 'ADMIN' }), /available option/)
+  await assert.rejects(readAdminControl('merchant-memberships', { merchantId: 'm' }, async () => ({ merchantId: 'foreign', memberships: [], history: [] })), /different record/)
 })
 
 
@@ -413,4 +414,18 @@ test('approved delivery tariff edits preserve the exact revision and exclude cli
   assert.equal(built.body.active, undefined)
   assert.throws(() => buildAdminControlRequest('delivery-price-management', 'set-prices', { ...value, approvalReference: '' }), /approval reference.*required/i)
   assert.throws(() => buildAdminControlRequest('delivery-price-management', 'set-prices', { ...value, includedKm: 1.5 }), /whole|integer|number|range/i)
+})
+
+test('every configured operator choice has a plain label while keeping its original code', () => {
+  for (const control of adminControlCatalog) {
+    const fields = [...(control.read?.fields ?? []), ...control.actions.flatMap(action => action.fields)]
+    for (const value of fields.flatMap(field => field.options ?? [])) {
+      assert.notEqual(formatAdminCode(value, 'en'), 'Not listed', value)
+      assert.notEqual(formatAdminCode(value, 'fr'), 'Non répertorié', value)
+    }
+  }
+  assert.equal(formatAdminCode('SUPER_ADMIN', 'fr'), 'Propriétaire')
+  assert.equal(formatAdminCode('VALIDATED', 'en'), 'Payment verified')
+  assert.equal(formatAdminCode('PointDeRelai', 'fr'), 'Point relais')
+  assert.equal(formatAdminCode('UNKNOWN_TECHNICAL_STATE', 'en'), 'Not listed')
 })

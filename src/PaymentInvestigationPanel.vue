@@ -22,18 +22,59 @@ const timeline = computed(() => detail.value ? paymentTimeline(detail.value) : [
 let disposed = false
 let generation = 0
 onUnmounted(() => { disposed = true; generation++ })
-const frenchCheckoutLabels: Record<string, string> = {
-  PENDING: 'En attente', AWAITING_WEBHOOK: 'En attente du prestataire', VALIDATED: 'Validé',
-  PAID: 'Payé', COMPLETED: 'Terminé', FULFILLED: 'Traité', FAILED: 'Échec',
-  CANCELLED: 'Annulé', EXPIRED: 'Expiré', SUCCEEDED: 'Réussi', REFUNDED: 'Remboursé',
-  'Reconciliation pending': 'Rapprochement en attente', 'Fulfillment recorded': 'Traitement enregistré',
-  'No state change': 'Aucun changement de statut', 'Operator review required': 'Vérification requise',
-  'Processing failed': 'Échec du traitement', 'Legacy outcome requires review': 'Ancien résultat à vérifier',
-  'Outcome unavailable': 'Résultat indisponible',
+const paymentLabels: Record<string, readonly [string, string]> = {
+  PENDING: ['Pending', 'En attente'], AWAITING_WEBHOOK: ['Waiting for provider', 'En attente du prestataire'],
+  VALIDATED: ['Verified', 'Vérifié'], PAID: ['Paid', 'Payé'], COMPLETED: ['Completed', 'Terminé'],
+  FULFILLED: ['Order recorded', 'Commande enregistrée'], FAILED: ['Failed', 'Échec'],
+  CANCELLED: ['Cancelled', 'Annulé'], EXPIRED: ['Expired', 'Expiré'], SUCCEEDED: ['Succeeded', 'Réussi'],
+  REFUNDED: ['Refunded', 'Remboursé'], DELIVERED: ['Delivered', 'Livrée'],
+  ACCEPTED_FOR_FULFILLMENT: ['Accepted for preparation', 'Acceptée pour préparation'],
+  RETURN_REQUESTED: ['Return requested', 'Retour demandé'], BLOCKED_BY_POLICY: ['Payment blocked', 'Paiement bloqué'],
+  YAS_TOGO: ['Mixx by Yas', 'Mixx by Yas'], MOOV_AFRICA: ['Moov Money Flooz', 'Moov Money Flooz'],
+  KKIAPAY: ['KKiaPay', 'KKiaPay'],
 }
-const label = (value: string | null | undefined) => {
-  const english = value ? value.replace(/([a-z])([A-Z])/g, '$1 $2').replaceAll('_', ' ').toLowerCase().replace(/^./, first => first.toUpperCase()) : 'Unavailable'
-  return t(english, value ? frenchCheckoutLabels[value.toUpperCase()] ?? english : 'Indisponible')
+const reconciliationCopy: Record<string, readonly [string, string]> = {
+  'Reconciliation pending': ['Verification pending', 'Vérification en attente'],
+  'Fulfillment recorded': ['Order recorded', 'Commande enregistrée'],
+  'No state change': ['No change', 'Aucun changement'],
+  'Operator review required': ['Needs review', 'À examiner'],
+  'Processing failed': ['Processing failed', 'Échec du traitement'],
+  'Legacy outcome requires review': ['Older payment needs review', 'Ancien paiement à examiner'],
+  'Outcome unavailable': ['Outcome unavailable', 'Résultat indisponible'],
+}
+const reasonLabels: Record<string, readonly [string, string]> = {
+  pending_checkout_not_found: ['Payment session unavailable', 'Session de paiement introuvable'],
+  test_checkout_is_not_provider_payment: ['Test payment', 'Paiement de test'],
+  currency_mismatch: ['Currency differs from the order', 'La devise ne correspond pas à la commande'],
+  provider_mismatch: ['Provider differs from the order', 'Le prestataire ne correspond pas à la commande'],
+  payment_reference_mismatch: ['Payment references differ', 'Les références de paiement diffèrent'],
+  amount_mismatch: ['Amount differs from the order', 'Le montant ne correspond pas à la commande'],
+  terminal_event_after_completion: ['Provider status conflicts with the completed payment', 'Le statut du prestataire diffère du paiement terminé'],
+  completed_checkout_provider_reference_mismatch: ['Provider references differ', 'Les références du prestataire diffèrent'],
+  completed_checkout_without_order: ['No order found for this completed payment', 'Aucune commande trouvée pour ce paiement terminé'],
+  provider_transaction_reference_already_used: ['Provider reference already used', 'Référence du prestataire déjà utilisée'],
+  validated_payment_after_failed_checkout: ['Payment was verified after the session failed', 'Paiement vérifié après l’échec de la session'],
+  validated_payment_after_cancelled_checkout: ['Payment was verified after cancellation', 'Paiement vérifié après l’annulation'],
+  pending_after_completion: ['Provider still reports pending after completion', 'Le prestataire indique encore un paiement en attente après confirmation'],
+  already_fulfilled: ['Order already recorded', 'Commande déjà enregistrée'],
+  checkout_not_awaiting_webhook: ['This session no longer awaits a provider update', 'Cette session n’attend plus de mise à jour du prestataire'],
+  webhook_still_pending: ['Provider confirmation pending', 'Confirmation du prestataire en attente'],
+  payment_failed: ['Payment failed', 'Échec du paiement'],
+  payment_cancelled: ['Payment cancelled', 'Paiement annulé'],
+  order_fulfilled: ['Order recorded', 'Commande enregistrée'],
+  processing_failed: ['The payment update could not be processed', 'La mise à jour du paiement n’a pas pu être traitée'],
+  terminal_checkout_conflict: ['Provider status conflicts with the closed payment session', 'Le statut du prestataire diffère de la session de paiement clôturée'],
+  verified_receipt_not_due: ['Waiting for the next payment check', 'En attente de la prochaine vérification du paiement'],
+  verified_receipt_not_found: ['Payment update unavailable', 'Mise à jour de paiement introuvable'],
+  receipt_already_processed: ['Payment update already processed', 'Mise à jour de paiement déjà traitée'],
+  legacy_event_review_required: ['Older payment update needs review', 'Ancienne mise à jour de paiement à examiner'],
+}
+function label(value: string | null | undefined) {
+  const key = value?.toUpperCase() ?? ''
+  return Object.hasOwn(paymentLabels, key) ? t(...paymentLabels[key]!) : t('Unavailable', 'Indisponible')
+}
+function reconciliationReason(reason: string) {
+  return Object.hasOwn(reasonLabels, reason) ? t(...reasonLabels[reason]!) : t('Reason unavailable', 'Motif indisponible')
 }
 const formatAmount = (value: number) => value.toLocaleString(t('en-US', 'fr-FR'))
 const money = (row: PaymentCheckout) => `${formatAmount(row.amountCfa)} ${row.currency ?? 'XOF'}`
@@ -42,7 +83,7 @@ const timestamp = (value: string | null | undefined) => value ? formatAdminDateT
 const message = (caught: unknown) => displayAdminError(caught, t('Payment records could not be read.', 'Impossible de consulter les paiements.'))
 function reconciliationStatus(status: string | null | undefined) {
   const english = reconciliationLabel(status)
-  return t(english, frenchCheckoutLabels[english] ?? english)
+  return t(...(reconciliationCopy[english] ?? ['Outcome unavailable', 'Résultat indisponible']))
 }
 async function refreshQueue() {
   if (queueBusy.value) return
@@ -70,7 +111,7 @@ async function lookup(id = lookupId.value.trim()) {
     if (!disposed && version === generation) {
       failedCheckoutId.value = id
       detailError.value = caught instanceof AdminRequestError && caught.status === 404
-        ? displayAdminError(caught, t('This checkout could not be found. Check the reference.', 'Cette session de paiement est introuvable. Vérifiez la référence.'))
+        ? displayAdminError(caught, t('This payment session could not be found. Check the reference.', 'Cette session de paiement est introuvable. Vérifiez la référence.'))
         : message(caught)
     }
   }
@@ -90,24 +131,24 @@ watch(() => props.initialCheckoutId, id => { if (id) void lookup(id) }, { immedi
 </script>
 
 <template>
-  <section class="payment-investigation" :aria-label="t('Checkout payment investigation', 'Vérification des paiements')">
-    <p v-if="detailBusy" role="status">{{ t('Reading checkout…', 'Chargement de la session…') }}</p>
+  <section class="payment-investigation" :aria-label="t('Payment review', 'Vérification des paiements')">
+    <p v-if="detailBusy" role="status">{{ t('Loading payment session…', 'Chargement de la session…') }}</p>
     <div v-if="detailError">
       <p class="error-text" role="alert">
         {{ detailError }}
-        <template v-if="detail">{{ t('Showing the last loaded checkout.', 'La dernière session chargée reste affichée.') }}</template>
+        <template v-if="detail">{{ t('Showing the last loaded payment session.', 'La dernière session chargée reste affichée.') }}</template>
       </p>
       <button v-if="!detail && failedCheckoutId" type="button" class="secondary" @click="lookup(failedCheckoutId)">
-        {{ t('Retry checkout lookup', 'Réessayer la recherche de la session') }}
+        {{ t('Retry payment lookup', 'Réessayer la recherche de la session') }}
       </button>
     </div>
     <article v-if="detail" class="checkout-detail panel">
       <header class="panel-heading">
         <div>
-          <button type="button" class="secondary" :disabled="detailBusy" @click="closeCheckout">{{ t('Back to checkouts', 'Retour aux sessions de paiement') }}</button>
+          <button type="button" class="secondary" :disabled="detailBusy" @click="closeCheckout">{{ t('Back to payments', 'Retour aux sessions de paiement') }}</button>
           <h3 ref="detailHeading" tabindex="-1">{{ referenceText(detail.checkout, 'checkoutId') }} · {{ label(detail.checkout.status) }}</h3>
         </div>
-        <button type="button" class="secondary" :disabled="detailBusy" @click="lookup(detail.checkout.checkoutId)">{{ t('Refresh checkout', 'Actualiser la session') }}</button>
+        <button type="button" class="secondary" :disabled="detailBusy" @click="lookup(detail.checkout.checkoutId)">{{ t('Refresh payment session', 'Actualiser la session') }}</button>
       </header>
       <dl class="checkout-summary">
         <div><dt>{{ t('Provider / amount', 'Prestataire / montant') }}</dt><dd>{{ label(detail.checkout.paymentProvider) }} · {{ money(detail.checkout) }}</dd></div>
@@ -123,47 +164,48 @@ watch(() => props.initialCheckoutId, id => { if (id) void lookup(id) }, { immedi
           <dd v-else>{{ t('No order linked', 'Aucune commande associée') }}</dd>
         </div>
       </dl>
-      <h4>{{ t('Checkout timeline', 'Chronologie de la session') }}</h4>
-      <p>{{ t('Shows up to 100 recorded provider events and their reconciliation outcomes.', 'Affiche jusqu’à 100 événements du prestataire et leurs résultats de rapprochement.') }}</p>
-      <p v-if="!detail.events.length">{{ t('No provider events recorded for this checkout.', 'Aucun événement du prestataire enregistré pour cette session.') }}</p>
+      <h4>{{ t('Payment timeline', 'Historique du paiement') }}</h4>
+      <p>{{ t('Latest 100 payment updates from the provider.', 'Affiche les 100 dernières mises à jour du prestataire.') }}</p>
+      <p v-if="!detail.events.length">{{ t('No updates from the provider.', 'Aucune mise à jour du prestataire.') }}</p>
       <ol class="payment-timeline">
         <li v-for="entry in timeline" :key="entry.kind === 'callback' ? entry.event.id : entry.kind">
           <div class="checkout-event-heading">
-            <strong v-if="entry.kind === 'created'">{{ t('Checkout created', 'Session de paiement créée') }}</strong>
-            <strong v-else-if="entry.kind === 'callback'">{{ entry.event.eventId }} · {{ reconciliationStatus(entry.event.reconciliationStatus) }}</strong>
-            <strong v-else>{{ t('Checkout closed', 'Session de paiement clôturée') }}</strong>
+            <strong v-if="entry.kind === 'created'">{{ t('Payment session opened', 'Session de paiement créée') }}</strong>
+            <strong v-else-if="entry.kind === 'callback'">{{ reconciliationStatus(entry.event.reconciliationStatus) }}</strong>
+            <strong v-else>{{ t('Payment session closed', 'Session de paiement clôturée') }}</strong>
             <time :datetime="entry.at">{{ timestamp(entry.at) }}</time>
           </div>
           <template v-if="entry.kind === 'callback'">
             <p>{{ t('Provider status', 'Statut du prestataire') }} · {{ label(entry.event.status) }} · {{ formatAmount(entry.event.amountCfa) }} XOF · {{ label(entry.event.provider) }}</p>
             <p>{{ t('Payment reference', 'Référence de paiement') }} {{ entry.event.paymentReference }} {{ t('· Provider reference', '· Référence du prestataire') }} {{ entry.event.providerReference ?? notRecorded() }}</p>
-            <p>{{ t('Provider time', 'Horodatage du prestataire') }} {{ timestamp(entry.event.occurredAt) }} {{ t('· Reconciled', '· Rapproché le') }} {{ timestamp(entry.event.reconciledAt) }}</p>
-            <p>{{ t('Reason', 'Motif') }} · {{ label(entry.event.reconciliationReason) }}</p>
+            <p>{{ t('Time reported by provider', 'Heure indiquée par le prestataire') }} {{ timestamp(entry.event.occurredAt) }} {{ t('· Reconciled', '· Rapproché le') }} {{ timestamp(entry.event.reconciledAt) }}</p>
+            <p v-if="entry.event.reconciliationReason">{{ t('Reason', 'Motif') }} · {{ reconciliationReason(entry.event.reconciliationReason) }}</p>
+            <p>{{ t('Provider event reference', 'Référence de l’événement chez le prestataire') }} · {{ entry.event.eventId }}</p>
           </template>
         </li>
       </ol>
     </article>
     <article v-else class="panel">
       <div class="panel-heading">
-        <h3 ref="queueHeading" tabindex="-1">{{ t('Recent checkouts', 'Sessions de paiement récentes') }}</h3>
-        <button class="secondary" type="button" :disabled="queueBusy || detailBusy" @click="refreshQueue">{{ t('Refresh checkouts', 'Actualiser les sessions de paiement') }}</button>
+        <h3 ref="queueHeading" tabindex="-1">{{ t('Recent payment sessions', 'Sessions de paiement récentes') }}</h3>
+        <button class="secondary" type="button" :disabled="queueBusy || detailBusy" @click="refreshQueue">{{ t('Refresh payment sessions', 'Actualiser les sessions de paiement') }}</button>
       </div>
       <details class="checkout-lookup">
         <summary>{{ t('Find by reference', 'Rechercher par référence') }}</summary>
         <form class="filter-row" @submit.prevent="lookup()">
-          <label>{{ t('Checkout reference', 'Référence de la session de paiement') }}
-            <AdminReferenceInput v-model="lookupId" :field="referenceField('checkoutId', t('Checkout reference', 'Référence de la session de paiement'))" :request="request" :disabled="detailBusy || queueBusy" />
+          <label>{{ t('Payment session reference', 'Référence de la session de paiement') }}
+            <AdminReferenceInput v-model="lookupId" :field="referenceField('checkoutId', t('Payment session reference', 'Référence de la session de paiement'))" :request="request" :disabled="detailBusy || queueBusy" />
           </label>
-          <button type="submit" :disabled="detailBusy || queueBusy || !lookupId.trim()">{{ t('Read checkout', 'Consulter la session') }}</button>
+          <button type="submit" :disabled="detailBusy || queueBusy || !lookupId.trim()">{{ t('Open payment session', 'Consulter la session') }}</button>
         </form>
       </details>
       <p v-if="queueError" class="error-text" role="alert">
         {{ queueError }}
-        <template v-if="rows.length">{{ t('Showing the last loaded checkouts.', 'Les dernières sessions chargées restent affichées.') }}</template>
+        <template v-if="rows.length">{{ t('Showing the last loaded payment sessions.', 'Les dernières sessions chargées restent affichées.') }}</template>
       </p>
-      <p v-else-if="queueBusy" role="status">{{ t('Loading checkouts…', 'Chargement des sessions de paiement…') }}</p>
-      <p v-else-if="queueLoaded && !rows.length" role="status">{{ t('No checkouts recorded.', 'Aucune session de paiement enregistrée.') }}</p>
-      <div v-if="rows.length" class="table" role="table" :aria-label="t('Recent checkouts', 'Sessions de paiement récentes')">
+      <p v-else-if="queueBusy" role="status">{{ t('Loading payment sessions…', 'Chargement des sessions de paiement…') }}</p>
+      <p v-else-if="queueLoaded && !rows.length" role="status">{{ t('No payment sessions recorded.', 'Aucune session de paiement enregistrée.') }}</p>
+      <div v-if="rows.length" class="table" role="table" :aria-label="t('Recent payment sessions', 'Sessions de paiement récentes')">
         <div class="table-row table-head" role="row">
           <span role="columnheader">{{ t('Checkout', 'Session de paiement') }}</span>
           <span role="columnheader">{{ t('Provider / amount', 'Prestataire / montant') }}</span>

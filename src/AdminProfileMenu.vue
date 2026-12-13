@@ -78,7 +78,7 @@ watch(open, (visible, _previous, onCleanup) => {
           <dd>{{ workspaceText(adminTierLabel(account.roles)) }}</dd>
         </div>
         <div v-if="account.provider">
-          <dt>{{ t('Sign-in provider', 'Fournisseur de connexion') }}</dt>
+          <dt>{{ t('Sign-in method', 'Méthode de connexion') }}</dt>
           <dd><AccountProviderCard :provider="account.provider" compact /></dd>
         </div>
       </dl>

@@ -12,8 +12,8 @@ test('server policy and opaque revision control a frozen proposal, including res
   assert.deepEqual(value.body, { commissionRateBps: 725, reason: 'Agreed commercial terms', expectedRevision: 'server-initial', idempotencyKey: 'stable-intent-1' })
   assert.equal(Object.isFrozen(value.body), true)
   assert.equal(createCommissionIntent(current, 'admin-1', 'RESET', '', 'Restore approved default', 'reset-intent').afterRateBps, 1250)
-  assert.throws(() => createCommissionIntent(current, 'admin-1', 'SET', '5.00', 'Below actual policy', 'bad'), /outside the server policy/)
-  assert.throws(() => createCommissionIntent(current, 'admin-1', 'SET', '14.01', 'Above actual policy', 'bad'), /outside the server policy/)
+  assert.throws(() => createCommissionIntent(current, 'admin-1', 'SET', '5.00', 'Below actual policy', 'bad'), /outside the allowed range/)
+  assert.throws(() => createCommissionIntent(current, 'admin-1', 'SET', '14.01', 'Above actual policy', 'bad'), /outside the allowed range/)
   assert.equal(commissionPercentToBps('7.25'), 725)
   assert.throws(() => commissionPercentToBps('7.255'), /two decimal places/)
   assert.throws(() => commissionPercentToBps('1e2'), /two decimal places/)
@@ -23,8 +23,8 @@ test('older rate reads remain readable while missing policy/revision/history pre
   const legacy = { merchantId: 'merchant:1', commissionRateBps: 1500, override: null }
   assert.deepEqual(await readCommission('merchant:1', async path => { assert.equal(path, '/api/commissions/merchant-overrides/merchant%3A1'); return legacy }), legacy)
   assert.equal(commissionWritesSupported(legacy), false)
-  assert.throws(() => createCommissionIntent(legacy, 'admin-1', 'SET', '10', 'Reason', 'key'), /Server policy/)
-  await assert.rejects(readCommission('merchant:1', async () => ({ ...legacy, merchantId: 'foreign' })), /does not match/)
+  assert.throws(() => createCommissionIntent(legacy, 'admin-1', 'SET', '10', 'Reason', 'key'), /check the current rate and history/)
+  await assert.rejects(readCommission('merchant:1', async () => ({ ...legacy, merchantId: 'foreign' })), /Another merchant/)
 })
 
 test('write success requires exact audit readback and never trusts the mutation response rate', async () => {
@@ -51,7 +51,7 @@ test('a failed readback or stale response keeps the same replay payload and cann
   await assert.rejects(writeCommissionIntent(value, request, () => { acknowledged++ }), /readback_unavailable/)
   assert.equal(acknowledged, 2); assert.deepEqual(bodies, [value.body, value.body])
   await assert.rejects(writeCommissionIntent(value, async () => { throw new Error('Commission changed; refresh before writing') }, () => assert.fail('stale write was not acknowledged')), /refresh before writing/)
-  await assert.rejects(writeCommissionIntent(value, async (path, retry, method = 'GET') => method === 'PUT' ? {} : { ...current, commissionRateBps: 725 }, () => {}), /audit has not confirmed/)
+  await assert.rejects(writeCommissionIntent(value, async (path, retry, method = 'GET') => method === 'PUT' ? {} : { ...current, commissionRateBps: 725 }, () => {}), /history does not confirm/)
 })
 
 test('matching a rate alone, another actor, or changed intent cannot confirm this audit', () => {

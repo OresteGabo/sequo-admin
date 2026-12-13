@@ -52,6 +52,48 @@ const message = ref('')
 let disposed = false
 onUnmounted(() => { disposed = true })
 const timestamp = (value: string | null | undefined) => value ? formatAdminDateTime(value) : '—'
+const groupingStatuses: Record<string, readonly [string, string]> = {
+  AwaitingSellerPackages: ['Awaiting merchant packages', 'En attente des colis commerçants'],
+  ReadyForSequoPickup: ['Ready for collection', 'Prêt pour la collecte'],
+  InSequoCustody: ['With Sequo', 'Chez Sequo'],
+  Consolidated: ['Final package ready', 'Colis final prêt'],
+  Dispatched: ['Dispatched', 'Expédié'],
+  Cancelled: ['Cancelled', 'Annulé'],
+}
+const cooperativeStatuses: Record<string, readonly [string, string]> = {
+  DRAFT: ['Draft', 'Brouillon'],
+  PENDING_REVIEW: ['Awaiting review', 'En attente d’examen'],
+  APPROVED: ['Approved', 'Approuvée'],
+  REJECTED: ['Declined', 'Refusée'],
+  SUSPENDED: ['Suspended', 'Suspendue'],
+}
+const holders: Record<FinalHandoff['holder'], readonly [string, string]> = {
+  SEQUO: ['Sequo', 'Sequo'],
+  RIDER: ['Rider', 'Livreur'],
+  CUSTOMER: ['Customer', 'Client'],
+}
+const groupingEvents: Record<string, readonly [string, string]> = {
+  APPROVE_GROUP: ['Grouping approved', 'Regroupement approuvé'],
+  COURIER_PICKUP: ['Collected from merchant', 'Récupéré chez le commerçant'],
+  SEQUO_RECEIPT: ['Received by Sequo', 'Réceptionné par Sequo'],
+  FINAL_DISPATCH: ['Final package dispatched', 'Colis final expédié'],
+  FINAL_HANDOFF: ['Handed to assigned rider', 'Remis au livreur affecté'],
+  SellerPackageReady: ['Merchant package ready', 'Colis commerçant prêt'],
+  SequoCollectsAllPackages: ['All packages received', 'Tous les colis reçus'],
+  SequoCreatesFinalPackage: ['Final package sealed', 'Colis final scellé'],
+  DispatchesFinalPackage: ['Final package dispatched', 'Colis final expédié'],
+  Cancel: ['Grouping cancelled', 'Regroupement annulé'],
+}
+function statusLabel(status: string, labels: Record<string, readonly [string, string]>) {
+  return Object.hasOwn(labels, status) ? t(...labels[status]!) : t('Status unavailable', 'Statut indisponible')
+}
+function groupingEvent(action: string) {
+  const match = action.match(/^(COURIER_PICKUP|SEQUO_RECEIPT):(.+)$/)
+  const kind = match?.[1] ?? action
+  const label = Object.hasOwn(groupingEvents, kind) ? t(...groupingEvents[kind]!) : t('Grouping updated', 'Regroupement mis à jour')
+  const part = match ? selected.value?.sellerPackages.find(item => item.subOrderId === match[2]) : undefined
+  return part ? `${label} · ${referenceText(part, 'subOrderId')}` : label
+}
 const approvedGroupingLabel = () => t('Operator-approved grouping without cooperative', 'Regroupement approuvé par un opérateur, sans coopérative')
 const encoded = encodeURIComponent
 const group = (id: string) => manifests.value.find(item => item.manifestId === id)
@@ -118,13 +160,13 @@ async function viewManifest(manifest: Manifest) {
 async function run(operation: () => Promise<void>) {
   if (busy.value) return
   busy.value = true; error.value = ''; message.value = ''; mayRevise.value = false
-  try { await operation(); if (!disposed) message.value = pending.value ? t('Server state refreshed; the saved action is not confirmed.', 'Données du serveur actualisées. L’action enregistrée reste à confirmer.') : t('Server state refreshed.', 'Données du serveur actualisées.') }
+  try { await operation(); if (!disposed) message.value = pending.value ? t('Updated. The action is still awaiting confirmation.', 'Dossier actualisé. L’action reste à confirmer.') : t('Grouping updated.', 'Regroupement actualisé.') }
   catch (caught) {
     if (!disposed) {
       stale.value = true
-      const readbackError = pending.value?.acknowledged ? t('The action was saved, but readback failed. ', 'L’action a été enregistrée. La vérification a échoué. ') : ''
+      const readbackError = pending.value?.acknowledged ? t('Action received. Its result could not be verified. ', 'Action reçue. Son résultat n’a pas pu être vérifié. ') : ''
       const detail = displayAdminError(caught, t('Action was not confirmed.', 'L’action reste à confirmer.'))
-      error.value = `${readbackError}${detail} ${t('Refresh or retry the saved action; new writes remain blocked.', 'Actualisez les données ou réessayez l’action enregistrée. Toute nouvelle modification reste bloquée.')}`
+      error.value = `${readbackError}${detail} ${t('Refresh or retry the same action before making another change.', 'Actualisez le dossier ou réessayez la même action avant toute autre modification.')}`
     }
   } finally { if (!disposed) busy.value = false }
 }
@@ -192,7 +234,7 @@ async function createGrouping() {
   if (!order) return
   const body = Object.freeze({ manifestId: crypto.randomUUID(), orderId: order, ...(cooperative ? { cooperativeId: cooperative } : {}) })
   const cooperativeName = cooperatives.value.find(item => item.id === cooperative)?.name || approvedGroupingLabel()
-  await start(t(`Validate grouping for the verified order?\nCooperative: ${cooperativeName}.\nThe server derives the actual merchant packages.`, `Valider le regroupement pour la commande vérifiée ?\nCoopérative : ${cooperativeName}.\nLe serveur détermine les colis des commerçants.`), async () => {
+  await start(t(`Validate grouping for the verified order?\nCooperative: ${cooperativeName}.`, `Valider le regroupement pour la commande vérifiée ?\nCoopérative : ${cooperativeName}.`), async () => {
     const accepted = await props.request<Manifest>('/api/consolidations', true, 'POST', body)
     const saved = await props.request<Manifest>(`/api/consolidations/${encoded(accepted.manifestId)}`)
     if (!disposed) selectManifest(saved)
@@ -234,7 +276,7 @@ async function dispatch() {
   const action = manifest.status === 'Dispatched' ? t('Verify recorded final package', 'Vérifier l’expédition enregistrée du colis final') : t('Dispatch final package', 'Expédier le colis final')
   const parcel = referenceText(manifest, 'finalPackageId')
   const order = referenceText(manifest, 'orderId')
-  await start(`${action} ${parcel} ${t(`for order ${order}?\nThe server enforces one final dispatch.`, `pour la commande ${order} ?\nLe serveur autorise une seule expédition finale.`)}`, async () => {
+  await start(`${action} ${parcel} ${t(`for order ${order}?\nThe final package can be dispatched once.`, `pour la commande ${order} ?\nLe colis final peut être expédié une seule fois.`)}`, async () => {
     await post(`/api/consolidations/${encoded(id)}/dispatch-final-package`, body)
   }, () => group(id)?.status === 'Dispatched')
 }
@@ -270,35 +312,35 @@ defineExpose({ busy })
     <p v-if="busy" role="status">{{ t('Loading operation…', 'Chargement de l’opération…') }}</p>
     <p v-if="error" class="error-text" role="alert">{{ error }}</p>
     <p v-if="message" role="status">{{ message }}</p>
-    <p v-if="stale" role="status">{{ t('Current server state is unverified. Refresh before a new action.', 'Les données du serveur restent à vérifier. Actualisez-les avant toute nouvelle action.') }}</p>
+    <p v-if="stale" role="status">{{ t('Refresh the grouping before taking another action.', 'Actualisez le regroupement avant toute autre action.') }}</p>
     <aside v-if="pending" class="consolidation-card">
       <strong>{{ t('Unconfirmed action:', 'Action à confirmer :') }} {{ pending.description }}</strong>
-      <p>{{ t('The approved inputs stay frozen on retry. Refresh first if you need to revise them.', 'Les informations validées restent identiques lors d’un nouvel essai. Pour les modifier, actualisez d’abord les données.') }}</p>
+      <p>{{ t('Retry uses the same details. Refresh first to make changes.', 'La relance reprend les mêmes informations. Actualisez d’abord le dossier pour les modifier.') }}</p>
       <button type="button" :disabled="busy" @click="retry">{{ t('Retry saved grouping action', 'Réessayer l’action de regroupement enregistrée') }}</button>
-      <button v-if="mayRevise" class="secondary" type="button" :disabled="busy || stale" @click="revise">{{ t('Revise after server refresh', 'Modifier après actualisation') }}</button>
+      <button v-if="mayRevise" class="secondary" type="button" :disabled="busy || stale" @click="revise">{{ t('Edit after refreshing', 'Modifier après actualisation') }}</button>
     </aside>
     <h4>{{ t('Cooperatives', 'Coopératives') }}</h4>
     <p v-if="!busy && !cooperatives.length">{{ t('No cooperatives to review.', 'Aucune coopérative à examiner.') }}</p>
     <label>{{ t('Decision reason', 'Motif de la décision') }}<input v-model="reviewReason" :disabled="busy || Boolean(pending)" maxlength="2000" autocomplete="off" /></label>
     <article v-for="cooperative in cooperatives" :key="cooperative.id" class="consolidation-card">
-      <strong>{{ cooperative.name }} · {{ cooperative.status }}</strong>
+      <strong>{{ cooperative.name }} · {{ statusLabel(cooperative.status, cooperativeStatuses) }}</strong>
       <p>{{ cooperative.city }} · {{ cooperative.members.map(member => referenceText(member, 'merchantId')).join(', ') }}</p>
       <p>{{ t('Reviewed by', 'Examinée par') }} {{ referenceText(cooperative, 'reviewedByUserId') }} · {{ timestamp(cooperative.reviewedAt) }}<span v-if="cooperative.reviewReason"> · {{ cooperative.reviewReason }}</span></p>
       <button type="button" :disabled="busy || stale || Boolean(pending) || !reviewReason.trim() || cooperative.status === 'APPROVED'" @click="review(cooperative, 'APPROVED')">{{ t('Approve cooperative', 'Approuver la coopérative') }}</button>
       <button class="secondary" type="button" :disabled="busy || stale || Boolean(pending) || !reviewReason.trim() || cooperative.status === 'REJECTED'" @click="review(cooperative, 'REJECTED')">{{ t('Reject cooperative', 'Refuser la coopérative') }}</button>
-      <ul><li v-for="(entry, index) in cooperative.history ?? []" :key="index">{{ entry.action }} · {{ referenceText(entry, 'actorUserId') }} · {{ timestamp(entry.createdAt) }} · {{ entry.metadata }}</li></ul>
+      <ul><li v-for="(entry, index) in cooperative.history ?? []" :key="index">{{ statusLabel(entry.action, cooperativeStatuses) }} · {{ referenceText(entry, 'actorUserId') }} · {{ timestamp(entry.createdAt) }} · {{ entry.metadata }}</li></ul>
     </article>
     <h4>{{ t('Order grouping', 'Regroupement de commandes') }}</h4>
     <form class="filter-row" @submit.prevent="createGrouping">
       <label>{{ t('Paid order reference', 'Référence de la commande payée') }}<AdminReferenceInput v-model="orderId" :field="referenceField('orderId', t('Paid order reference', 'Référence de la commande payée'))" :request="request" :disabled="busy || Boolean(pending)" /></label>
       <label>{{ t('Approved cooperative (optional)', 'Coopérative approuvée (facultatif)') }}<select v-model="cooperativeId" :disabled="busy || Boolean(pending)"><option value="">{{ approvedGroupingLabel() }}</option><option v-for="cooperative in cooperatives.filter(item => item.status === 'APPROVED')" :key="cooperative.id" :value="cooperative.id">{{ cooperative.name }}</option></select></label>
       <button type="submit" :disabled="busy || stale || Boolean(pending) || !orderId.trim()">{{ t('Validate grouping', 'Valider le regroupement') }}</button>
-      <button class="secondary" type="button" :disabled="busy || Boolean(pending) || !orderId.trim()" @click="loadOrder">{{ t('Load order manifest', 'Charger le manifeste de la commande') }}</button>
+      <button class="secondary" type="button" :disabled="busy || Boolean(pending) || !orderId.trim()" @click="loadOrder">{{ t('Open grouping record', 'Ouvrir le dossier de regroupement') }}</button>
     </form>
-    <p v-if="!busy && !manifests.length">{{ t('No manifests recorded.', 'Aucun manifeste enregistré.') }}</p>
-    <ul><li v-for="manifest in manifests" :key="manifest.manifestId"><button class="secondary" type="button" :disabled="busy || stale || Boolean(pending)" @click="viewManifest(manifest)">{{ referenceText(manifest, 'orderId') }} · {{ manifest.status }}</button></li></ul>
+    <p v-if="!busy && !manifests.length">{{ t('No grouped orders.', 'Aucune commande groupée.') }}</p>
+    <ul><li v-for="manifest in manifests" :key="manifest.manifestId"><button class="secondary" type="button" :disabled="busy || stale || Boolean(pending)" @click="viewManifest(manifest)">{{ referenceText(manifest, 'orderId') }} · {{ statusLabel(manifest.status, groupingStatuses) }}</button></li></ul>
     <article v-if="selected" class="consolidation-card">
-      <h4>{{ referenceText(selected, 'manifestId') }} · {{ selected.status }}</h4>
+      <h4>{{ referenceText(selected, 'manifestId') }} · {{ statusLabel(selected.status, groupingStatuses) }}</h4>
       <p>{{ t('Order', 'Commande') }} {{ referenceText(selected, 'orderId') }} · {{ t('Grouping approved by', 'Regroupement approuvé par') }} {{ referenceText(selected, 'approvedByUserId') }}<span v-if="selected.cooperativeId"> · {{ referenceText(selected, 'cooperativeId') }}</span></p>
       <p v-if="receiptReadFailed" role="status">{{ t('Pickup status could not be verified. Refresh grouping before confirming receipt.', 'Le statut du retrait reste à vérifier. Actualisez le regroupement avant de confirmer la réception.') }}</p>
       <label>{{ t('Physical receipt reference', 'Référence de la réception physique') }}<input v-model="receiptNote" :disabled="busy || Boolean(pending) || !readyReceipts.size" maxlength="2000" autocomplete="off" /></label>
@@ -313,7 +355,7 @@ defineExpose({ busy })
         <h4>{{ t('Final package pickup', 'Retrait du colis final') }}</h4>
         <p v-if="finalHandoffLoadFailed" role="status">{{ t('The pickup assignment could not be verified. Refresh grouping to retry.', 'L’affectation du retrait reste à vérifier. Actualisez le regroupement pour réessayer.') }}</p>
         <template v-else-if="finalHandoff">
-          <p>{{ t('Package', 'Colis') }} {{ finalHandoff.packageReference || referenceText(selected, 'finalPackageId') }} · Mission {{ referenceText(finalHandoff, 'missionId') }} · {{ t('Holder', 'Détenteur') }} {{ finalHandoff.holder }}</p>
+          <p>{{ t('Package', 'Colis') }} {{ finalHandoff.packageReference || referenceText(selected, 'finalPackageId') }} · {{ t('Delivery', 'Livraison') }} {{ referenceText(finalHandoff, 'missionId') }} · {{ t('Package held by', 'Colis détenu par') }} {{ statusLabel(finalHandoff.holder, holders) }}</p>
           <p v-if="finalHandoff.pickupAt" role="status">{{ t('Pickup recorded at', 'Retrait enregistré le') }} {{ timestamp(finalHandoff.pickupAt) }}.</p>
           <form v-else-if="canHandOffFinalPackage" class="filter-row" @submit.prevent="handOffFinalPackage">
             <p>{{ t('Assigned rider', 'Livreur affecté') }} {{ referenceText(finalHandoff, 'courierId', t('listed in Dispatch', 'indiqué dans les livraisons')) }}</p>
@@ -323,8 +365,10 @@ defineExpose({ busy })
           <p v-else>{{ t('Use Dispatch to assign and offer the final mission. Handoff opens after the rider accepts.', 'Affectez et proposez la mission finale depuis les livraisons. La remise devient disponible après l’acceptation du livreur.') }}</p>
         </template>
       </section>
-      <h4>{{ t('Operator history', 'Historique des opérateurs') }}</h4>
-      <ul><li v-for="(entry, index) in selected.history ?? []" :key="index">{{ entry.action }} · {{ referenceText(entry, 'actorUserId') }} · {{ timestamp(entry.createdAt) }} · {{ entry.metadata }}</li></ul>
+      <h4>{{ t('Grouping history', 'Historique du regroupement') }}</h4>
+      <ul><li v-for="(entry, index) in selected.history ?? []" :key="index">{{ groupingEvent(entry.action) }} · {{ referenceText(entry, 'actorUserId') }} · {{ timestamp(entry.createdAt) }}
+        <p v-if="entry.metadata && entry.action.startsWith('SEQUO_RECEIPT:')">{{ entry.metadata }}</p>
+      </li></ul>
     </article>
   </section>
 </template>

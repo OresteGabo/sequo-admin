@@ -1,4 +1,5 @@
 import { AdminDisplayError } from './adminErrors.ts'
+import { t } from './adminLocale.ts'
 export type FinanceSourceType = 'DeliveryMission' | 'OrderItem'
 export type FinanceRequest = <T>(path: string) => Promise<T>
 export type FinanceLedgerEntry = {
@@ -19,15 +20,15 @@ export type FinanceSourceRead = {
 
 export async function readFinanceSource(sourceType: FinanceSourceType, sourceId: string, request: FinanceRequest): Promise<FinanceSourceRead> {
   const id = sourceId.trim()
-  if (!id || id.length > 128) throw new AdminDisplayError('Enter a persisted source ID of at most 128 characters.')
+  if (!id || id.length > 128) throw new AdminDisplayError(t('Enter a delivery or merchant order reference.', 'Saisissez une référence de livraison ou de commande commerçant.'))
   const [ledger, snapshot] = await Promise.allSettled([
     request<FinanceLedgerEntry[]>(`/api/settlements/ledger?sourceType=${sourceType}&sourceId=${encodeURIComponent(id)}`),
     sourceType === 'OrderItem' ? request<MerchantFinanceSnapshot>(`/api/merchant/sub-orders/${encodeURIComponent(id)}`) : Promise.resolve(null),
   ])
   const result: FinanceSourceRead = { sourceType, sourceId: id, ledger: null, snapshot: null, errors: [] }
   if (ledger.status === 'fulfilled' && Array.isArray(ledger.value) && ledger.value.every(entry => entry.sourceId === id && entry.sourceType === sourceType)) result.ledger = ledger.value
-  else result.errors.push('Posted ledger could not be read. Refresh to verify the recorded amounts.')
+  else result.errors.push(t('Accounting entries could not be loaded. Refresh to check the recorded amounts.', 'Impossible de charger les écritures. Actualisez pour vérifier les montants enregistrés.'))
   if (snapshot.status === 'fulfilled' && (sourceType !== 'OrderItem' || snapshot.value?.id === id)) result.snapshot = snapshot.value
-  else if (sourceType === 'OrderItem') result.errors.push('The frozen merchant sub-order snapshot is unavailable for this source. Any recorded ledger remains visible.')
+  else if (sourceType === 'OrderItem') result.errors.push(t('Commission details for this order are unavailable.', 'Le détail de la commission pour cette commande est indisponible.'))
   return result
 }

@@ -13,7 +13,7 @@ test('only approved local validation and stable business codes become UI message
     message: internalMessage, reason: internalMessage, code: 'access_stale_revision', stack: internalMessage,
   }, { status: 409, headers: { 'X-Request-ID': requestId } })), failure => {
     assert.equal(failure.code, 'access_stale_revision')
-    assert.equal(displayAdminError(failure, fallback), `Account access changed. Refresh the record and review your action. Request ID ${requestId}`)
+    assert.equal(displayAdminError(failure, fallback), `Account access changed. Refresh the record and review your action. Support reference ${requestId}`)
     return true
   })
 })
@@ -26,7 +26,7 @@ test('unexpected API, proxy and malformed JSON failures display a safe fallback'
   ]
   for (const response of responses) {
     await assert.rejects(readAdminJson(response), failure => {
-      assert.equal(displayAdminError(failure, fallback), `${fallback} Request ID ${requestId}`)
+      assert.equal(displayAdminError(failure, fallback), `${fallback} Support reference ${requestId}`)
       return true
     })
   }

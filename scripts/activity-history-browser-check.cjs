@@ -111,10 +111,14 @@ async function run() {
     })
     await page.evaluateOnNewDocument(() => {
       sessionStorage.setItem('sequo_admin_access_token', 'fixture-access')
-      const schedule = window.setInterval
-      window.setInterval = (callback, delay, ...args) => {
-        if (delay === 30_000) window.runWorkspacePoll = () => callback(...args)
-        return schedule.call(window, callback, delay, ...args)
+      const schedule = window.setTimeout
+      window.setTimeout = (callback, delay, ...args) => {
+        const timer = schedule.call(window, callback, delay, ...args)
+        if (delay === 30_000) window.runWorkspacePoll = () => {
+          window.clearTimeout(timer)
+          callback(...args)
+        }
+        return timer
       }
     })
     await page.goto(`${origin}/#audit`)
@@ -207,7 +211,7 @@ async function run() {
     await setField('Actor reference', olderActor.publicReference)
     await page.waitForSelector(`${searchPanel} button[type="submit"]:enabled`)
     assert.equal(await page.$eval(searchPanel, panel => panel.textContent.includes('Target reference')), false)
-    await setField('Operation ID', 'activity-operation-54')
+    await setField('Operation reference', 'activity-operation-54')
     await button('Apply').click()
     await waitForRow(relayEvent)
     assert.equal(await rowCount(), 1)

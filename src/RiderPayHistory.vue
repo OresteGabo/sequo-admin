@@ -49,13 +49,13 @@ onBeforeUnmount(() => { generation++ })
 
 function statusLabel(status: string) {
   const labels: Record<string, [string, string]> = {
-    AVAILABLE: ['Available', 'Disponible'],
+    AVAILABLE: ['Available for payout', 'Disponible pour versement'],
     ON_HOLD: ['On hold', 'En attente'],
     CORRECTED: ['Corrected', 'Corrigé'],
     REVIEW_REQUIRED: ['Needs review', 'À examiner'],
     NOT_APPLICABLE: ['Not applicable', 'Sans objet'],
     PROCESSING: ['Processing', 'En cours'],
-    PAID: ['Paid', 'Payé'],
+    PAID: ['Paid', 'Versé'],
   }
   return t(...(labels[status] ?? ['Unavailable', 'Indisponible']))
 }

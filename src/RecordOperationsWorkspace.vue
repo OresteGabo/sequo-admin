@@ -5,7 +5,7 @@ import type { AdminControlRequest } from './adminControls'
 import { adminLanguage, formatAdminDateTime, t } from './adminLocale'
 import BenefitPolicyPanel from './BenefitPolicyPanel.vue'
 import { referenceText } from './adminReferences'
-import { translateAdminControlCopy } from './adminControlCopy'
+import { formatAdminCode } from './adminControlCopy'
 
 const props = defineProps<{
   category: 'cooperatives' | 'negotiations' | 'benefits'
@@ -36,7 +36,7 @@ const title = computed(() => {
   if (current?.kind === 'record') return current.label
   if (current?.kind === 'create') return t('Add cooperative', 'Ajouter une coopérative')
   if (current?.kind === 'policy') return t('Benefits policy', 'Politique des avantages')
-  return t('Grouped order manifests', 'Manifestes de commandes groupées')
+  return t('Grouped orders and packages', 'Commandes groupées et colis')
 })
 
 function open(next: NonNullable<typeof layer.value>) {
@@ -61,7 +61,9 @@ function rowsOf(value: unknown): Record<string, unknown>[] {
     item !== null && typeof item === 'object' && !Array.isArray(item)) : []
 }
 function labelOf(value: unknown) {
-  return typeof value === 'string' ? translateAdminControlCopy(value, adminLanguage.value) : '—'
+  if (value === 'OWNER') return t('Cooperative owner', 'Responsable de la coopérative')
+  if (value === 'MEMBER') return t('Member', 'Membre')
+  return typeof value === 'string' ? formatAdminCode(value, adminLanguage.value) : '—'
 }
 function eventDate(value: unknown) {
   return typeof value === 'string' && !Number.isNaN(Date.parse(value)) ? formatAdminDateTime(value) : '—'
@@ -124,7 +126,7 @@ function eventDate(value: unknown) {
           <p v-else class="subtle">{{ t('No members are recorded.', 'Aucun membre enregistré.') }}</p>
         </section>
         <section v-if="!benefits && layer.kind === 'record'" class="contract-record-context">
-          <h3>{{ cooperatives ? t('Recorded decisions', 'Décisions enregistrées') : t('Negotiation history', 'Historique de la négociation') }}</h3>
+          <h3>{{ cooperatives ? t('Decisions', 'Décisions') : t('Negotiation history', 'Historique de la négociation') }}</h3>
           <ol v-if="rowsOf(record.history).length">
             <li v-for="(event, index) in rowsOf(record.history)" :key="String(event.id ?? index)">
               <strong>{{ labelOf(cooperatives ? event.action : event.offerType) }}</strong>

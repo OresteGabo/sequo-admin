@@ -115,7 +115,7 @@ function clearSearch() {
             <AdminReferenceInput ref="actorInput" v-model="draft.actorUserId" :field="actorField" :request="request" />
           </label>
           <label>
-            {{ t('Operation ID', 'Identifiant d’opération') }}
+            {{ t('Operation reference', 'Référence de l’opération') }}
             <input v-model="draft.operationId" type="text" />
           </label>
           <label>

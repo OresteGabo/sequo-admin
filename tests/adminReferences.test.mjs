@@ -19,21 +19,21 @@ test("record choices use existing authenticated read routes and return only labe
       },
     ];
   });
-  assert.deepEqual(rows, [{ id: "one", label: "Operator · ACTIVE" }]);
+  assert.deepEqual(rows, [{ id: "one", label: "Operator · Active" }]);
 });
 test("legacy known IDs remain enterable, unsupported fields never issue requests and failures are not empty choices", async () => {
   assert.equal(hasAdminReference("idempotencyKey"), false);
   await assert.rejects(
     readAdminReferences("idempotencyKey", () => assert.fail("No request")),
-    /no record directory/,
+    /No choices are available/,
   );
   await assert.rejects(
     readAdminReferences("merchantId", async () => ({})),
-    /unavailable/,
+    /Could not load choices/,
   );
   await assert.rejects(
     readAdminReferences("merchantId", async () => [{ name: "No ID" }]),
-    /unavailable/,
+    /Could not load choices/,
   );
   await assert.rejects(
     readAdminReferences("merchantId", async () => {
@@ -46,7 +46,7 @@ test("legacy known IDs remain enterable, unsupported fields never issue requests
 
 test("typed references validate checksum and kind offline before the authenticated resolver", async () => {
   for (const value of ["C12-345-6E7", "R98-765-4Q4", "wrong", "C12\u0000-345-6E6"]) {
-    await assert.rejects(resolveAdminReference("orderId", value, () => assert.fail("Invalid input must not reach the server")), /checksum/);
+    await assert.rejects(resolveAdminReference("orderId", value, () => assert.fail("Invalid input must not reach the server")), /nine characters/);
   }
   assert.deepEqual(await resolveAdminReference("orderId", "c12 345 6e6", async (path, retry, method, body) => {
     assert.equal(path, "/api/references/resolve"); assert.equal(retry, true); assert.equal(method, "POST");
@@ -56,14 +56,14 @@ test("typed references validate checksum and kind offline before the authenticat
 });
 test("resolver errors and mismatched replies never become a canonical operation target", async () => {
   for (const value of [{kind:"RETURN",id:"opaque",publicReference:"R98-765-4Q4"}, {kind:"ORDER",id:"opaque",publicReference:"C00-000-000"}, {kind:"ORDER",id:"",publicReference:"C12-345-6E6"}])
-    await assert.rejects(resolveAdminReference("orderId", "C12-345-6E6", async () => value), /different record/);
+    await assert.rejects(resolveAdminReference("orderId", "C12-345-6E6", async () => value), /did not match the record/);
   await assert.rejects(resolveAdminReference("orderId", "C12-345-6E6", async () => { throw Error("expired session"); }), /expired session/);
   assert.equal(adminReferenceKinds.cooperativeId, "COOPERATIVE");
   assert.equal(adminReferenceKinds.subOrderId, "MERCHANT_ORDER");
 });
 test("directory and display labels use only server-issued references while machine IDs stay exact", async () => {
   const rows = await readAdminReferences("orderId", async () => [{id:"opaque-order",publicReference:"C12-345-6E6",status:"DELIVERED"}]);
-  assert.deepEqual(rows, [{id:"opaque-order",publicReference:"C12-345-6E6",label:"C12-345-6E6 · DELIVERED"}]);
+  assert.deepEqual(rows, [{id:"opaque-order",publicReference:"C12-345-6E6",label:"C12-345-6E6 · Delivered"}]);
   const row = {id:"opaque-order",publicReference:"C12-345-6E6",customerId:"opaque-user",customerReference:"A12-345-6BJ",paymentReference:"PROVIDER-EXACT",idempotencyKey:"retry-exact"};
   assert.equal(referenceText(row), "C12-345-6E6"); assert.equal(referenceText(row,"customerId"),"A12-345-6BJ");
   assert.equal(referenceDisplayValue(row,"customerId"),"A12-345-6BJ");
@@ -82,7 +82,7 @@ test("confirmation labels use verified server references and forget prior sessio
   assert.equal(referenceForId("orderId", "opaque-order"), "C12-345-6E6");
   assert.equal(referenceForId("returnId", "opaque-order"), "Reference unavailable");
   rememberLegacyReference("orderId", "old:order");
-  assert.equal(referenceForId("orderId", "old:order"), "Legacy ID: old:order");
+  assert.equal(referenceForId("orderId", "old:order"), "Older reference · old:order");
   clearAdminReferenceCache();
   assert.equal(referenceForId("orderId", "opaque-order"), "Reference unavailable");
   assert.equal(referenceForId("orderId", "old:order"), "Reference unavailable");

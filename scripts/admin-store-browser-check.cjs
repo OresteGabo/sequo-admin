@@ -62,7 +62,7 @@ const server = http.createServer(async (req, res) => {
         assert.equal(input.expectedUpdatedAt, state.updatedAt, 'The exact nested store revision is retained');
         applied++;
         const at = applied === 1 ? '2026-11-08T08:01:00.123456Z' : '2026-11-08T08:02:00.123456Z';
-        operation = { id: `store-change-${applied}`, action: 'SET_STORE_SETTINGS', actorUserId: actorId, reason: input.reason, idempotencyKey: input.idempotencyKey, createdAt: at };
+        operation = { id: `store-change-${applied}`, action: 'SET_STORE_SETTINGS', actorUserId: actorId, actorReference: 'A12-345-6BJ', reason: input.reason, idempotencyKey: input.idempotencyKey, createdAt: at };
         state = { merchantId, configured: true, open: input.open, acceptingOrders: input.acceptingOrders, timezone: input.timezone, openingHours: copy(input.openingHours), temporaryExceptions: copy(input.temporaryExceptions), temporaryClosure: copy(input.temporaryClosure), closureReason: input.closureReason, openStatus: input.open ? 'OPEN' : 'MANUALLY_PAUSED', updatedAt: at, canAcceptOrders: input.open && input.acceptingOrders, history: [operation, ...state.history] };
         canonical.set(input.idempotencyKey, { input: copy(input), operation });
       }
@@ -113,7 +113,7 @@ const server = http.createServer(async (req, res) => {
       });
     });
     await click('.merchant-store-editor form button', 'Review store change');
-    await page.waitForFunction(() => document.querySelector('.merchant-store-editor .error-text')?.textContent.includes('Overnight hours are unsupported'));
+    await page.waitForFunction(() => document.querySelector('.merchant-store-editor .error-text')?.textContent.includes('opening and closing times within the same day'));
     assert.equal(writes, 0);
     await field('Use weekly hours', false); await field('Manually open', false);
     await field('Closure note', 'LOCAL MOCK HTTP maintenance');
@@ -123,20 +123,20 @@ const server = http.createServer(async (req, res) => {
     await click('.merchant-store-editor .change-preview button', 'Continue editing');
     assert.equal(writes, 0, 'Cancelling a review cannot change the server');
     await click('.merchant-store-editor form button', 'Review store change'); await confirm();
-    await page.waitForFunction(() => document.querySelector('.merchant-store-editor')?.textContent.includes('Store change confirmed in server history'));
+    await page.waitForFunction(() => document.querySelector('.merchant-store-editor')?.textContent.includes('Store settings updated.'));
     assert.equal(writes, 1); assert.equal(applied, 1); assert.equal(state.open, false); assert.equal(state.canAcceptOrders, false);
     assert.ok(await page.$eval('.store-readback', node => node.textContent.includes('Accepts new orders now: No')));
-    assert.ok(await page.$eval('.merchant-store-editor', node => node.textContent.includes('store-admin-fixture') && node.textContent.includes('LOCAL MOCK HTTP manual closure')));
+    assert.ok(await page.$eval('.merchant-store-editor', node => node.textContent.includes('A12-345-6BJ') && node.textContent.includes('LOCAL MOCK HTTP manual closure')));
 
     await field('Manually open', true); await field('Reason for this change', 'LOCAL MOCK HTTP reopening');
     await click('.merchant-store-editor form button', 'Review store change'); loseAcknowledgement = true; await confirm();
-    await page.waitForFunction(() => document.querySelector('.merchant-store-editor')?.textContent.includes('A reviewed save is not yet confirmed'));
+    await page.waitForFunction(() => document.querySelector('.merchant-store-editor')?.textContent.includes('The change is awaiting confirmation.'));
     assert.equal(writes, 2); assert.equal(applied, 2);
     assert.equal(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.startsWith('sequo_store_pending:store-admin-fixture:')).length), 1);
     await page.reload(); await page.waitForSelector('.sidebar');
     assert.equal(writes, 2, 'Reload cannot submit a saved store change');
     await openStore();
-    await page.waitForFunction(() => document.querySelector('.merchant-store-editor')?.textContent.includes('Your reviewed change is recorded'));
+    await page.waitForFunction(() => document.querySelector('.merchant-store-editor')?.textContent.includes('Store settings updated.'));
     assert.equal(writes, 2); assert.equal(applied, 2); assert.equal(state.history.length, 2);
     assert.equal(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.startsWith('sequo_store_pending:store-admin-fixture:')).length), 0);
     await page.screenshot({ path: '/tmp/sequo-admin-store-editor-mock-http.png', fullPage: true });

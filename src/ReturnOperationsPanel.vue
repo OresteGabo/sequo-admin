@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { AdminDisplayError, displayAdminError } from './adminErrors'
-import { adminLanguage, formatAdminDateTime, t } from "./adminLocale";
+import { formatAdminDateTime, t } from "./adminLocale";
 import { referenceText, referenceField } from "./adminReferences";
 import { hasAdminRole } from './adminPermissions'
 import AdminReferenceInput from './AdminReferenceInput.vue'
@@ -60,16 +60,21 @@ let disposed = false
 onUnmounted(() => { disposed = true })
 const timestamp = (value: string | null | undefined) => value ? formatAdminDateTime(value) : '—'
 const money = (value: number) => `${value.toLocaleString(t('en-US', 'fr-FR'))} CFA`
-const frenchReturnLabels: Record<string, string> = {
-  Requested: 'Demandé', REQUESTED: 'Demandé', AwaitingRelayDropoff: 'En attente de dépôt au point relais',
-  DroppedAtRelay: 'Déposé au point relais', CollectedBySequo: 'Collecté par SEQUO', ReceivedBySequo: 'Reçu par SEQUO',
-  RefundPending: 'Remboursement en attente', Rejected: 'Refusé', REJECTED: 'Refusé', ACCEPTED: 'Accepté',
-  Merchant: 'Commerçant', Courier: 'Livreur', PENDING: 'En attente', NOT_SUBMITTED: 'Non transmis',
+const returnLabels: Record<string, readonly [string, string]> = {
+  Requested: ['Requested', 'Demandé'], REQUESTED: ['Requested', 'Demandé'],
+  AwaitingRelayDropoff: ['Awaiting relay drop-off', 'En attente de dépôt au point relais'],
+  DroppedAtRelay: ['Dropped off at relay', 'Déposé au point relais'],
+  CollectedBySequo: ['Collected by Sequo', 'Collecté par Sequo'], ReceivedBySequo: ['Received by Sequo', 'Reçu par Sequo'],
+  RefundPending: ['Refund pending', 'Remboursement en attente'], Rejected: ['Declined', 'Refusé'],
+  REJECTED: ['Rejected', 'Refusé'], ACCEPTED: ['Accepted', 'Accepté'],
+  Merchant: ['Merchant', 'Commerçant'], Courier: ['Rider', 'Livreur'], Sequo: ['Sequo', 'Sequo'],
+  PENDING: ['Pending', 'En attente'], NOT_SUBMITTED: ['Not sent', 'Non transmis'],
+  SENT_TO_PROVIDER: ['Sent to provider', 'Transmis au prestataire'],
+  UNCONFIRMED: ['Awaiting confirmation', 'En attente de confirmation'], PAID: ['Paid', 'Versé'], CONFIRMED: ['Confirmed', 'Confirmé'], FAILED: ['Failed', 'Échec'],
 }
 const frenchActions: Record<ReturnAction, string> = { collection: 'de collecte', receipt: 'de réception', inspection: 'd’inspection', refund: 'de remboursement' }
 function label(value: string) {
-  const english = value.replace(/([a-z])([A-Z])/g, '$1 $2').replaceAll('_', ' ').toLowerCase().replace(/^./, first => first.toUpperCase())
-  return t(english, frenchReturnLabels[value] ?? english)
+  return Object.hasOwn(returnLabels, value) ? t(...returnLabels[value]!) : t('Unavailable', 'Indisponible')
 }
 function actionLabel(action: ReturnAction) {
   switch (action) {
@@ -118,12 +123,12 @@ async function run(operation: () => Promise<void>, reading = false) {
   catch (caught) {
     if (!disposed) {
       stale.value = true
-      const readbackWarning = pending.value?.acknowledged ? t('The action was saved, but readback failed. ', 'L’action a été enregistrée. La vérification auprès du serveur a échoué. ') : ''
+      const readbackWarning = pending.value?.acknowledged ? t('Action received. Its result could not be verified. ', 'Action reçue. Son résultat n’a pas pu être vérifié. ') : ''
       const detail = displayAdminError(caught, reading
         ? t('Return records could not be loaded.', 'Impossible de charger les données des retours.')
         : t('Action was not confirmed.', 'L’action reste à confirmer.'))
       const next = pending.value
-        ? t('Refresh the server state or retry the saved action.', 'Actualisez les données du serveur ou relancez l’action enregistrée.')
+        ? t('Refresh the return or retry the same action.', 'Actualisez le retour ou réessayez la même action.')
         : ''
       error.value = `${readbackWarning}${detail} ${next}`.trim()
     }
@@ -146,7 +151,7 @@ async function readback(id = selected.value?.id ?? pending.value?.returnId) {
     id ? props.request<ReturnRecord>(`/api/returns/${encoded(id)}`) : Promise.resolve(null),
   ])
   if (disposed) return
-  if (detail && detail.id !== id) throw new AdminDisplayError(t('The server returned a different return.', 'Le serveur a renvoyé un autre retour.'))
+  if (detail && detail.id !== id) throw new AdminDisplayError(t('A different return was loaded. Check the reference.', 'Un autre retour a été chargé. Vérifiez la référence.'))
   const changedCase = detail?.id !== selected.value?.id
   if (changedCase) {
     collectionNote.value = ''; conditionAssessment.value = ''; responsibility.value = ''
@@ -167,7 +172,7 @@ async function readback(id = selected.value?.id ?? pending.value?.returnId) {
   }
   if (changedCase && detail) void nextTick(() => caseHeading.value?.focus())
 }
-function refresh() { void run(async () => { await readback(); notice.value = t('Server state refreshed.', 'Données du serveur actualisées.') }, true) }
+function refresh() { void run(async () => { await readback(); notice.value = t('Return records updated.', 'Dossiers de retour actualisés.') }, true) }
 function open(id: string) { void run(() => readback(id), true) }
 function closeCase() {
   if (busy.value || pending.value) return
@@ -182,11 +187,11 @@ async function mutate(action: ReturnAction, body?: Record<string, string | numbe
   if (!pending.value && (!detail || stale.value || !body || nextAction.value !== action)) return
   if (!pending.value) {
     const target = `${t('Return', 'Retour')} ${referenceText(detail)} · ${t('Order', 'Commande')} ${referenceText(detail, 'orderId')}`
-    const responsibility = adminLanguage.value === 'fr' ? label(String(body?.responsibility)) : body?.responsibility
+    const responsibility = label(String(body?.responsibility))
     const confirmation = action === 'refund'
       ? t(`Record a refund instruction of ${money(Number(body?.amountCfa))}?\n${target}\nThis records an instruction only; no provider transfer is executed.`, `Enregistrer une instruction de remboursement de ${money(Number(body?.amountCfa))} ?\n${target}\nCette action enregistre une instruction sans déclencher de versement.`)
       : action === 'inspection'
-        ? t(`Record ${body?.decision} condition inspection?\n${target}\nAssessment: ${body?.conditionAssessment}\nResponsibility: ${responsibility}`, `Enregistrer l’inspection de l’état (${label(String(body?.decision))}) ?\n${target}\nÉvaluation : ${body?.conditionAssessment}\nResponsabilité : ${responsibility}`)
+        ? t(`Record inspection result: ${label(String(body?.decision))}?\n${target}\nAssessment: ${body?.conditionAssessment}\nResponsibility: ${responsibility}`, `Enregistrer l’inspection de l’état (${label(String(body?.decision))}) ?\n${target}\nÉvaluation : ${body?.conditionAssessment}\nResponsabilité : ${responsibility}`)
         : action === 'receipt'
           ? t(`Confirm actual SEQUO physical receipt?\n${target}\nReceipt note: ${body?.conditionAssessment}\nResponsibility: ${responsibility}`, `Confirmer la réception physique par SEQUO ?\n${target}\nNote de réception : ${body?.conditionAssessment}\nResponsabilité : ${responsibility}`)
           : t(`Confirm actual SEQUO collection?\n${target}\nCollection note: ${body?.metadata}`, `Confirmer la collecte par SEQUO ?\n${target}\nNote de collecte : ${body?.metadata}`)
@@ -231,9 +236,9 @@ onMounted(() => { void run(() => readback(pending.value?.returnId ?? props.initi
     <p v-if="notice" role="status">{{ notice }}</p>
     <aside v-if="pending" class="return-card">
       <strong>{{ t(`Unconfirmed ${pending.action} action for`, `Action ${frenchActions[pending.action]} à confirmer pour`) }} {{ selected ? referenceText(selected) : t('Saved return', 'Retour enregistré') }}</strong>
-      <p>{{ t('The saved action and its retry key are retained until server readback. Inputs remain unchanged on retry.', 'L’action enregistrée et sa clé de relance sont conservées jusqu’à la vérification auprès du serveur. Les données saisies sont réutilisées lors de la relance.') }}</p>
+      <p>{{ t('Check the return before editing. A retry uses the same details.', 'Vérifiez le retour avant de le modifier. La relance reprend les mêmes informations.') }}</p>
       <button v-if="canOperate" type="button" :disabled="busy" @click="mutate(pending.action)">{{ t('Retry saved action', 'Relancer l’action enregistrée') }}</button>
-      <button v-if="canOperate && mayRevise" class="secondary" type="button" :disabled="busy || stale" @click="revise">{{ t('Revise after server refresh', 'Modifier après actualisation') }}</button>
+      <button v-if="canOperate && mayRevise" class="secondary" type="button" :disabled="busy || stale" @click="revise">{{ t('Edit after refreshing', 'Modifier après actualisation') }}</button>
     </aside>
     <div v-if="!selected">
       <div class="panel-heading">
@@ -331,9 +336,9 @@ onMounted(() => { void run(() => readback(pending.value?.returnId ?? props.initi
         <p v-if="refundInstructionState(selected) === 'REQUESTED' && selected.refundInstruction">
           {{ label(selected.refundInstruction.status) }} · {{ money(selected.refundInstruction.amountCfa) }} · {{ timestamp(selected.refundInstruction.requestedAt) }} · {{ referenceText(selected.refundInstruction, 'requestedByUserId') }} · {{ t('Provider status', 'Statut du prestataire') }} {{ label(selected.refundInstruction.paymentStatus) }}
         </p>
-        <p v-else-if="refundInstructionState(selected) === 'REQUESTED'">{{ t('Instruction recorded. Refresh to check the audit details and provider status.', 'Instruction enregistrée. Actualisez pour vérifier les détails et le statut du prestataire.') }}</p>
+        <p v-else-if="refundInstructionState(selected) === 'REQUESTED'">{{ t('Instruction recorded. Refresh to check the provider status.', 'Instruction enregistrée. Actualisez pour vérifier le statut du prestataire.') }}</p>
         <p v-else-if="refundInstructionState(selected) === 'LEGACY_REVIEW_REQUIRED'">{{ t('An operator must review the legacy refund before any further instruction.', 'Un opérateur doit vérifier cet ancien remboursement avant toute nouvelle instruction.') }}</p>
-        <p v-else-if="refundInstructionState(selected) === 'NOT_INSTRUCTED'">{{ t('Instruction status · Unrecorded', 'Statut de l’instruction · Non enregistrée') }}</p>
+        <p v-else-if="refundInstructionState(selected) === 'NOT_INSTRUCTED'">{{ t('No refund instruction recorded.', 'Aucune instruction de remboursement enregistrée.') }}</p>
         <p v-else>{{ t('Refresh to check the refund instruction status.', 'Actualisez pour vérifier le statut de l’instruction de remboursement.') }}</p>
         <p>{{ t('Refund deadline', 'Date limite de remboursement') }} · {{ selected.refundDueAt ? timestamp(selected.refundDueAt) : t('Pending written clarification', 'En attente de clarification écrite') }}</p>
       </details>

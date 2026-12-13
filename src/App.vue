@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import AdminLanguageSwitch from "./AdminLanguageSwitch.vue";
 import AdminProfileMenu from "./AdminProfileMenu.vue";
+import { formatAdminCode } from "./adminControlCopy";
+import { orderStatusMessage } from "./orderStatusCopy";
 import AdminErrorBoundary from "./AdminErrorBoundary.vue";
 import { AdminNetworkError, AdminRequestError, appendRequestId, browserIsOnline, displayAdminError, isTemporaryAdminFailure, readAdminJson, responseRequestId, withAdminDeadline } from "./adminErrors";
 import { pollDelay } from "./adminPolling";
@@ -598,7 +600,7 @@ const priorityActions = computed(() => [
   {
     label: "Merchant payouts",
     value: dashboardCards.value[5]?.value ?? "—",
-    detail: "Accrued, eligible, or failed merchant payout records",
+    detail: t("Merchant payments due, ready or needing attention", "Versements commerçants dus, prêts ou à vérifier"),
     queue: "merchant-payouts" as const,
     icon: "account_balance_wallet",
   },
@@ -634,7 +636,7 @@ const dashboardCards = computed<DashboardCard[]>(() => {
     {
       label: "Active deliveries",
       value: formatKnownCount(snapshot?.deliveryCapacity?.activeMissions),
-      detail: "Created, offered, accepted, pickup, relay, or problem states",
+      detail: t("Deliveries underway or needing attention", "Livraisons en cours ou à traiter"),
     },
     {
       label: "Relay overdue packages",
@@ -649,7 +651,7 @@ const dashboardCards = computed<DashboardCard[]>(() => {
     {
       label: "Merchant payouts",
       value: formatKnownCount(snapshot?.payoutQueue?.merchantPayoutCandidates),
-      detail: "Accrued, eligible, or failed merchant payout records",
+      detail: t("Merchant payments due, ready or needing attention", "Versements commerçants dus, prêts ou à vérifier"),
     },
     {
       label: "Courier availability issues",
@@ -657,7 +659,7 @@ const dashboardCards = computed<DashboardCard[]>(() => {
         snapshot?.deliveryCapacity?.pausedCouriers,
         snapshot?.deliveryCapacity?.problemMissions?.length,
       ),
-      detail: "Paused couriers plus problem missions",
+      detail: t("Riders on pause and deliveries with reported issues", "Livreurs en pause et livraisons avec incident signalé"),
     },
   ];
 });
@@ -1629,6 +1631,14 @@ function humanize(value?: string | null): string {
   );
 }
 
+function merchantWalletLabel(value?: string | null): string {
+  if (!value) return w("Not configured");
+  const provider = value.toUpperCase();
+  return ["YAS_TOGO", "MOOV_AFRICA", "KKIAPAY"].includes(provider)
+    ? formatAdminCode(provider, adminLanguage.value)
+    : value;
+}
+
 function humanizeRoles(roles: RoleCode[]): string {
   return roles.map(humanize).join(", ");
 }
@@ -1817,7 +1827,7 @@ const workspaceWorking = computed(() => Boolean(
 ));
 const lastUpdatedAt = ref<Date | null>(null);
 const lastSyncLabel = computed(() => {
-  if (!lastUpdatedAt.value) return w("Waiting for server records");
+  if (!lastUpdatedAt.value) return t("Waiting for updates", "En attente de données");
   const time = lastUpdatedAt.value.toLocaleTimeString(adminLanguage.value === "fr" ? "fr-FR" : undefined, {
     hour: "2-digit", minute: "2-digit",
   });
@@ -1907,7 +1917,7 @@ const overviewKpis = computed(() =>
           "Returns awaiting handoff",
         ][index]!,
         value: "—",
-        detail: "Waiting for current server records",
+        detail: t("Loading activity", "Chargement de l’activité"),
       },
   ),
 );
@@ -2079,9 +2089,9 @@ const workspaceLayerTitle = computed(() => {
   if (layer?.kind === "merchant-payouts") return t("Merchant payouts", "Versements aux commerçants");
   if (layer?.kind === "commission-override") return t("Manage commission overrides", "Gérer les dérogations de commission");
   if (layer?.kind === "reports") return activeSection.value === "deliveries"
-    ? t("Delivery reports", "Rapports de livraison") : t("Payment callback history", "Historique des événements de paiement");
+    ? t("Delivery reports", "Rapports de livraison") : t("Payment provider updates", "Mises à jour des prestataires de paiement");
   if (layer?.kind === "controls" && layer.control === "payment-providers")
-    return t("Provider diagnostics", "Diagnostic des prestataires");
+    return t("Payment provider status", "État des prestataires de paiement");
   if (layer?.kind === "controls" && layer.deliveryMission) return t("Delivery details", "Détail de la livraison");
   if (layer?.kind === "controls" && layer.control === "order-detail") return t("Order details", "Détail de la commande");
   if (layer?.kind === "controls" && layer.control === "delivery-price-management") return t("Manage delivery pricing", "Gérer les tarifs de livraison");
@@ -2818,10 +2828,11 @@ function onWorkspaceLocation() {
           <AdminProfileMenu v-if="currentUser" :key="currentUser.id" :account="currentUser"
             :initials="userInitials" @sign-out="signOut">
             <template v-if="releaseId && releaseEnvironment" #release>
-              <div class="release-identity">
-                <span class="status-dot" />{{ w(releaseEnvironmentLabel) }}
+              <details class="release-identity">
+                <summary>{{ t("Technical details", "Détails techniques") }}</summary>
+                <div>{{ w(releaseEnvironmentLabel) }}</div>
                 <span class="build-id" :title="releaseId">{{ releaseId }}</span>
-              </div>
+              </details>
             </template>
             <template v-if="currentUser.active && isOwner(currentUser.roles)" #actions>
               <OwnerAppleLinkDialog :request="() => apiRequest('/api/admin-auth/apple-link', true, 'POST')" />
@@ -2865,14 +2876,14 @@ function onWorkspaceLocation() {
               {{ t('Grouped deliveries', 'Livraisons groupées') }}
             </button>
             <button v-if="active.id === 'deliveries' || active.id === 'payments'" type="button" class="secondary" @click="showWorkspaceLayer({ kind: 'reports' })">
-              {{ active.id === 'deliveries' ? t('Delivery reports', 'Rapports de livraison') : t('Callback history', 'Historique des événements') }}
+              {{ active.id === 'deliveries' ? t('Delivery reports', 'Rapports de livraison') : t('Provider updates', 'Mises à jour des prestataires') }}
             </button>
             <template v-if="active.id === 'payments'">
               <button type="button" class="secondary" @click="showWorkspaceLayer({ kind: 'merchant-payouts', candidatesOnly: false })">
                 {{ t('Merchant payouts', 'Versements aux commerçants') }}
               </button>
               <button type="button" class="secondary" @click="openWorkspaceControl('payment-providers', {})">
-                {{ t('Provider diagnostics', 'Diagnostic des prestataires') }}
+                {{ t('Payment provider status', 'État des prestataires de paiement') }}
               </button>
             </template>
             <button v-if="active.id === 'payments' || active.id === 'commissions'" type="button" class="secondary" @click="showWorkspaceLayer({ kind: 'finance' })">
@@ -2965,7 +2976,7 @@ function onWorkspaceLocation() {
               <div class="panel-heading">
                 <div>
                   <h2>{{ w("Order activity") }}</h2>
-                  <p>{{ w("The last seven days · loaded server records") }}</p>
+                  <p>{{ t("Orders from the last seven days", "Commandes des sept derniers jours") }}</p>
                 </div>
                 <span class="period-chip">{{ w("Last 7 days") }}</span>
               </div>
@@ -3039,11 +3050,6 @@ function onWorkspaceLocation() {
                 ><b>{{ item.value }}</b
                 ><AdminIcon name="chevron_right" :size="15" />
               </button>
-              <div class="attention-footer">
-                <AdminIcon name="shield" :size="16" /><span
-                  >{{ w("Actions are verified by the server.") }}</span
-                >
-              </div>
             </article>
           </section>
           <section class="panel recent-orders">
@@ -3097,8 +3103,8 @@ function onWorkspaceLocation() {
                       ><small>{{ formatTimestamp(order.createdAt) }}</small>
                     </td>
                     <td>
-                      {{ humanize(order.route)
-                      }}<small>{{ humanize(order.serviceLevel) }}</small>
+                      {{ formatAdminCode(order.route, adminLanguage)
+                      }}<small>{{ formatAdminCode(order.serviceLevel, adminLanguage) }}</small>
                     </td>
                     <td class="money-cell">
                       {{ formatAmount(order.totalCfa) }} CFA
@@ -3107,14 +3113,14 @@ function onWorkspaceLocation() {
                       <span
                         class="status-pill"
                         :class="statusTone(order.paymentStatus)"
-                        >{{ humanize(order.paymentStatus) }}</span
+                        >{{ formatAdminCode(order.paymentStatus, adminLanguage) }}</span
                       >
                     </td>
                     <td>
                       <span
                         class="status-pill"
                         :class="statusTone(order.orderStatus)"
-                        >{{ humanize(order.orderStatus) }}</span
+                        >{{ formatAdminCode(order.orderStatus, adminLanguage) }}</span
                       >
                     </td>
                     <td>
@@ -3345,7 +3351,7 @@ function onWorkspaceLocation() {
                   <div>
                     <dt>{{ w("Wallet") }}</dt>
                     <dd>
-                      {{ selectedMerchant.walletProvider || w("Not configured") }}
+                      {{ merchantWalletLabel(selectedMerchant.walletProvider) }}
                     </dd>
                   </div>
                 </dl>
@@ -3388,7 +3394,7 @@ function onWorkspaceLocation() {
                 <tbody>
                   <tr v-for="item in dashboardSnapshot.merchantFulfillment.oldestSellerItems" :key="item.subOrderId">
                     <td>{{ referenceText(adminOrders.find(order => order.id === item.orderId), "id", t("Reference unavailable", "Référence indisponible")) }}</td>
-                    <td>{{ humanize(item.status) }}</td>
+                    <td>{{ formatAdminCode(item.status, adminLanguage) }}</td>
                     <td>{{ formatTimestamp(item.updatedAt) }}</td>
                     <td><button type="button" class="text-button" @click="openWorkspaceControl('merchant-order-detail', { subOrderId: item.subOrderId })">
                       {{ t("Open merchant order", "Ouvrir la commande commerçant") }}
@@ -3453,23 +3459,26 @@ function onWorkspaceLocation() {
                     <strong>{{ referenceText(order) }}</strong>
                     <small
                       >{{ referenceText(order, "customerId") }} ·
-                      {{ humanize(order.route) }}</small
+                      {{ formatAdminCode(order.route, adminLanguage) }}</small
                     >
                   </span>
-                  <span>{{ humanize(order.paymentStatus) }}</span>
+                  <span>{{ formatAdminCode(order.paymentStatus, adminLanguage) }}</span>
                   <span>{{ formatAmount(order.totalCfa, "en-US") }} CFA</span>
-                  <span>{{ humanize(order.orderStatus) }}</span>
+                  <span>{{ formatAdminCode(order.orderStatus, adminLanguage) }}</span>
                 </button>
               </div>
               <aside v-if="selectedOrder" class="detail-card">
                 <p class="eyebrow">{{ w("Order detail") }}</p>
-                <h3>{{ selectedOrder.customerFacingStatus }}</h3>
+                <h3>{{ formatAdminCode(selectedOrder.orderStatus, adminLanguage) }}</h3>
+                <p v-if="orderStatusMessage(selectedOrder.customerFacingStatus, selectedOrder.orderStatus)" class="subtle">
+                  {{ orderStatusMessage(selectedOrder.customerFacingStatus, selectedOrder.orderStatus) }}
+                </p>
                 <button
                   class="text-button"
                   type="button"
                   @click="openOrder(selectedOrder)"
                 >
-                  {{ w("Open recorded order") }}<AdminIcon
+                  {{ t("View order details", "Voir le détail de la commande") }}<AdminIcon
                     name="chevron_right"
                     :size="14"
                   />
@@ -3478,8 +3487,8 @@ function onWorkspaceLocation() {
                   <div>
                     <dt>Service</dt>
                     <dd>
-                      {{ humanize(selectedOrder.serviceLevel) }} ·
-                      {{ humanize(selectedOrder.fulfillmentPriority) }}
+                      {{ formatAdminCode(selectedOrder.serviceLevel, adminLanguage) }} ·
+                      {{ formatAdminCode(selectedOrder.fulfillmentPriority, adminLanguage) }}
                     </dd>
                   </div>
                   <div>
@@ -3500,7 +3509,7 @@ function onWorkspaceLocation() {
                   </div>
                   <div>
                     <dt>{{ w("Provider") }}</dt>
-                    <dd>{{ humanize(selectedOrder.paymentProvider) }}</dd>
+                    <dd>{{ formatAdminCode(selectedOrder.paymentProvider, adminLanguage) }}</dd>
                   </div>
                 </dl>
               </aside>
@@ -3791,7 +3800,7 @@ function onWorkspaceLocation() {
                   </button>
                 </div>
               </div>
-              <p>{{ t('This snapshot shows up to 50 records. Use merchant settlement history to find other records.', 'Cet aperçu affiche jusqu’à 50 dossiers. Consultez l’historique des règlements pour retrouver d’autres dossiers.') }}</p>
+              <p>{{ t('Showing up to 50 records. Open merchant settlement history for more.', 'Jusqu’à 50 dossiers affichés. Consultez l’historique des règlements pour en voir davantage.') }}</p>
               <p v-if="sectionLoading" role="status">{{ t('Loading payouts…', 'Chargement des versements…') }}</p>
               <p v-else-if="sectionError" class="error-text" role="alert">{{ w(sectionError) }}</p>
               <AdminSummaryTables v-else :groups="paymentReportGroups(sectionGroups, 'merchant-payouts', workspaceLayer.candidatesOnly)" />

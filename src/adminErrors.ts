@@ -98,7 +98,7 @@ const businessMessages: Readonly<Record<string, readonly [string, string]>> = {
 
 export function appendRequestId(message: string, cause: unknown): string {
   const requestId = cause instanceof AdminRequestError ? validRequestId(cause.requestId) : undefined
-  return requestId ? `${message} ${t('Request ID', 'Identifiant de requête')} ${requestId}` : message
+  return requestId ? `${message} ${t('Support reference', 'Référence pour l’assistance')} ${requestId}` : message
 }
 
 export function displayAdminError(cause: unknown, fallback: string): string {

@@ -17,10 +17,28 @@ const genericFile = shallowRef<{ file: File; url: string } | null>(null); const 
 const pending = shallowRef<{ path: string; body: unknown } | null>(null)
 let generation = 0
 const preview = computed(() => capture.value?.url ?? genericFile.value?.url ?? state.value?.previewDataUrl ?? (state.value?.product.imageUrl === state.value?.approvedGenericImageUrl ? state.value?.approvedGenericImageUrl : null))
-const frenchMediaLabels: Record<string, string> = {
-  ACTIVE: 'Actif', INACTIVE: 'Inactif', ARCHIVED: 'Archivé', SellerSpecific: 'Produit propre au vendeur', GenericSealedItem: 'Produit standard scellé',
+const mediaLabels: Record<string, readonly [string, string]> = {
+  ACTIVE: ['Published', 'Publié'],
+  INACTIVE: ['Inactive', 'Inactif'],
+  ARCHIVED: ['Archived', 'Archivé'],
+  SellerSpecific: ['Merchant-specific product', 'Produit propre au commerçant'],
+  GenericSealedItem: ['Sealed standard item', 'Article standard scellé'],
+  GENERIC_IMAGE: ['Approved image selected', 'Image approuvée sélectionnée'],
+  GENERIC_UPLOAD: ['Approved image uploaded', 'Image approuvée importée'],
+  CAMERA_IMAGE: ['Camera photo uploaded', 'Photo prise et importée'],
+  PUBLICATION: ['Publication status changed', 'État de publication modifié'],
 }
-const mediaLabel = (value: string) => t(value, frenchMediaLabels[value] ?? value)
+const mediaLabel = (value: string) => Object.hasOwn(mediaLabels, value)
+  ? t(...mediaLabels[value]!)
+  : t('Details unavailable', 'Détails indisponibles')
+
+function captureLabel(value: string) {
+  if (/^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value))) return formatAdminDateTime(value)
+  if (['SEQUO-approved generic image', 'Approved generic catalog image'].includes(value)) {
+    return t('Approved standard image', 'Image standard approuvée')
+  }
+  return value
+}
 function stopCamera() { stream?.getTracks().forEach(track => track.stop()); stream = null; streaming.value = false }
 function clearCapture() { if (capture.value) URL.revokeObjectURL(capture.value.url); if (genericFile.value) URL.revokeObjectURL(genericFile.value.url); capture.value = null; genericFile.value = null; genericApproved.value = false }
 function reset() { generation++; stopCamera(); clearCapture(); state.value = null; pending.value = null; reason.value = ''; error.value = ''; message.value = ''; busy.value = false }
@@ -42,7 +60,7 @@ async function load() {
 async function startCamera() {
   if (!state.value || pending.value || busy.value || cameraStarting.value) return
   const version = generation; error.value = ''; stopCamera(); clearCapture()
-  if (!navigator.mediaDevices?.getUserMedia) { error.value = t('Live camera capture requires camera access on HTTPS or localhost. Use a supported browser and allow the camera.', 'La prise de photo nécessite l’accès à l’appareil photo sur une page HTTPS ou sur localhost. Utilisez un navigateur compatible et autorisez cet accès.'); return }
+  if (!navigator.mediaDevices?.getUserMedia) { error.value = t('Open Sequo Admin in a supported browser and allow camera access.', 'Ouvrez Sequo Admin dans un navigateur compatible et autorisez l’accès à l’appareil photo.'); return }
   cameraStarting.value = true
   try {
     const camera = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false })
@@ -81,9 +99,9 @@ async function submit(intent: { path: string; body: unknown }) {
     await props.request(intent.path, true, 'POST', intent.body)
     if (version !== generation) return
     state.value = null
-    if (await readback(id, version)) { pending.value = null; clearCapture(); message.value = t('Server state read back. Review the recorded photo and publication status below.', 'Données du serveur vérifiées. Vérifiez la photo enregistrée et le statut de publication ci-dessous.'); emit('changed') }
+    if (await readback(id, version)) { pending.value = null; clearCapture(); message.value = t('Change saved. See the current photo and publication status below.', 'Modification enregistrée. Consultez la photo et l’état de publication ci-dessous.'); emit('changed') }
   } catch (e) {
-    if (version === generation) { state.value = null; fail(e); error.value += t(' The change may have reached the server. Retry the identical action or refresh and review; no local success is assumed.', ' La modification a peut-être atteint le serveur. Relancez exactement la même action ou actualisez pour vérifier son résultat.') }
+    if (version === generation) { state.value = null; fail(e); error.value += t(' Refresh to check whether the change was saved, or retry the same action.', ' Actualisez pour vérifier si la modification a été enregistrée, ou relancez la même action.') }
   } finally { if (version === generation) busy.value = false }
 }
 async function act(action: 'generic' | 'generic-file' | 'camera' | 'ACTIVE' | 'INACTIVE') {
@@ -120,7 +138,7 @@ async function retry() {
   try {
     await props.request(intent.path, true, 'POST', intent.body)
     if (version !== generation) return
-    if (await readback(id, version)) { pending.value = null; clearCapture(); message.value = t('Server state read back after retry.', 'Données du serveur vérifiées après la relance.'); emit('changed') }
+    if (await readback(id, version)) { pending.value = null; clearCapture(); message.value = t('Change saved.', 'Modification enregistrée.'); emit('changed') }
   } catch (e) { if (version === generation) { state.value = null; fail(e) } }
   finally { if (version === generation) busy.value = false }
 }
@@ -138,15 +156,15 @@ defineExpose({ working })
     <header><div><h3 id="media-panel-heading">{{ t('Product photos and publication', 'Photos et publication du produit') }}</h3><p>{{ t('Use a live photograph when the product policy requires it, or the SEQUO-approved image for a standard product.', 'Prenez une photo lorsque la règle du produit l’exige, ou utilisez l’image approuvée par SEQUO pour un produit standard.') }}</p></div></header>
     <button class="media-reload" :disabled="working" type="button" @click="load">{{ busy ? t('Reading…', 'Chargement…') : t('Refresh photo and publication', 'Actualiser la photo et la publication') }}</button>
     <p v-if="error" role="alert" class="media-error">{{ error }}</p><p v-if="message" role="status">{{ message }}</p>
-    <div v-if="pending" class="media-warning"><p>{{ t('The result is unconfirmed. Retry keeps your original photo and details. Check the recorded history before leaving this page; reloading clears the pending upload.', 'Le résultat reste à confirmer. La relance conserve la photo et les données d’origine. Vérifiez l’historique avant de quitter la page. Recharger la page efface l’envoi en attente.') }}</p><button :disabled="busy" @click="retry">{{ t('Retry identical action', 'Relancer la même action') }}</button><button :disabled="busy" @click="reviewUncertain">{{ t('Refresh and review server state', 'Actualiser et vérifier les données du serveur') }}</button></div>
+    <div v-if="pending" class="media-warning"><p>{{ t('The result is unconfirmed. Retry keeps your original photo and details. Check the recorded history before leaving this page; reloading clears the pending upload.', 'Le résultat reste à confirmer. La relance conserve la photo et les données d’origine. Vérifiez l’historique avant de quitter la page. Recharger la page efface l’envoi en attente.') }}</p><button :disabled="busy" @click="retry">{{ t('Retry identical action', 'Relancer la même action') }}</button><button :disabled="busy" @click="reviewUncertain">{{ t('Refresh and check the result', 'Actualiser et vérifier le résultat') }}</button></div>
     <div v-if="state" class="media-state">
-      <div><h4>{{ state.product.name }}</h4><p>{{ mediaLabel(state.product.status) }} · {{ mediaLabel(state.product.kind) }} · {{ state.product.photoRequired ? t('Camera photo required', 'Prise de photo requise') : t('Existing product photo policy', 'Règle photo actuelle du produit') }}</p><p>{{ t('Recorded capture:', 'Photo enregistrée :') }} {{ state.product.cameraVerified ? t('Uploaded through camera validation', 'Photo prise et validée via l’appareil photo') : t('No validated camera upload', 'Aucune prise de photo validée') }}<span v-if="state.product.capturedAtLabel"> · {{ state.product.capturedAtLabel }}</span></p></div>
+      <div><h4>{{ state.product.name }}</h4><p>{{ mediaLabel(state.product.status) }} · {{ mediaLabel(state.product.kind) }} · {{ state.product.photoRequired ? t('Camera photo required', 'Prise de photo requise') : t('Standard image allowed', 'Image standard autorisée') }}</p><p>{{ t('Recorded capture:', 'Photo enregistrée :') }} {{ state.product.cameraVerified ? t('Uploaded through camera validation', 'Photo prise et validée via l’appareil photo') : t('No validated camera upload', 'Aucune prise de photo validée') }}<span v-if="state.product.capturedAtLabel"> · {{ captureLabel(state.product.capturedAtLabel) }}</span></p></div>
       <img v-if="preview" :src="preview" :alt="t('Current or newly captured product photograph', 'Photo actuelle ou nouvellement prise du produit')" class="media-preview" /><p v-else>{{ t('No preview is available for this product.', 'Aucun aperçu disponible pour ce produit.') }}</p>
       <div v-if="state.product.kind === 'SellerSpecific'" class="media-camera"><video v-if="streaming" ref="video" autoplay playsinline muted :aria-label="t('Live product camera', 'Aperçu de l’appareil photo')" /><button :disabled="busy || !!pending || streaming || cameraStarting" @click="startCamera">{{ t('Start live camera', 'Ouvrir l’appareil photo') }}</button><button v-if="streaming" :disabled="busy" @click="takePhoto">{{ t('Capture photograph', 'Prendre une photo') }}</button><button v-if="streaming" @click="stopCamera">{{ t('Cancel camera', 'Fermer l’appareil photo') }}</button><p>{{ t('JPEG photos up to 8 MB.', 'Photos JPEG de 8 Mo maximum.') }}</p></div>
       <div v-else><label>{{ t('Standard product image (JPEG, up to 8 MiB)', 'Image du produit standard (JPEG, 8 Mio maximum)') }}<input type="file" accept="image/jpeg,.jpg,.jpeg" :disabled="busy || !!pending" @change="chooseGeneric" /></label><label class="generic-approval"><input v-model="genericApproved" type="checkbox" :disabled="busy || !!pending || !genericFile" />{{ t('I approve this generic image for this standard product on behalf of SEQUO.', 'J’approuve cette image générique pour ce produit standard au nom de SEQUO.') }}</label><p v-if="!state.approvedGenericImageUrl">{{ t('No preset generic image is configured. You can explicitly approve and upload a standard product image here.', 'Aucune image générique prédéfinie. Vous pouvez approuver et importer une image pour ce produit standard ici.') }}</p></div>
       <label>{{ t('Reason for change', 'Motif de la modification') }}<textarea v-model="reason" maxlength="1000" :disabled="busy || !!pending" /></label>
       <div class="media-actions"><button v-if="state.product.kind === 'SellerSpecific'" :disabled="busy || !!pending || !capture || !reason.trim()" @click="act('camera')">{{ t('Upload captured photo', 'Importer la photo prise') }}</button><template v-else><button :disabled="busy || !!pending || !genericFile || !genericApproved || !reason.trim()" @click="act('generic-file')">{{ t('Approve and upload generic image', 'Approuver et importer l’image générique') }}</button><button v-if="state.approvedGenericImageUrl" :disabled="busy || !!pending || !reason.trim()" @click="act('generic')">{{ t('Use preset approved image', 'Utiliser l’image prédéfinie approuvée') }}</button></template><button :disabled="busy || !!pending || !reason.trim() || state.product.status === 'ACTIVE'" @click="act('ACTIVE')">{{ t('Publish product', 'Publier le produit') }}</button><button :disabled="busy || !!pending || !reason.trim() || state.product.status !== 'ACTIVE'" @click="act('INACTIVE')">{{ t('Deactivate product', 'Désactiver le produit') }}</button></div>
-      <details><summary>{{ t('Recorded media and publication history', 'Historique des images et de la publication') }} ({{ state.history.length }})</summary><ul><li v-for="event in state.history" :key="event.id">{{ t(event.createdAt, formatAdminDateTime(event.createdAt)) }} · {{ event.action }} · {{ referenceText(event, 'actorUserId') }} — {{ event.reason }}</li></ul><p v-if="!state.history.length">{{ t('No new media audit events. Existing legacy photos are retained.', 'Aucun nouvel événement lié aux images. Les anciennes photos sont conservées.') }}</p></details>
+      <details><summary>{{ t('Recorded media and publication history', 'Historique des images et de la publication') }} ({{ state.history.length }})</summary><ul><li v-for="event in state.history" :key="event.id">{{ formatAdminDateTime(event.createdAt) }} · {{ mediaLabel(event.action) }} · {{ referenceText(event, 'actorUserId') }} — {{ event.reason }}</li></ul><p v-if="!state.history.length">{{ t('No photo or publication changes recorded.', 'Aucune modification de photo ou de publication enregistrée.') }}</p></details>
     </div>
   </section>
 </template>

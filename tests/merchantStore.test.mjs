@@ -31,7 +31,7 @@ test('Vue reactive drafts produce detached complete retry intent and preserve ex
 
 test('weekly validation rejects incomplete or overnight hours and normalizes explicit closed days', () => {
   const state = current(); const draft = { ...storeDraft(state), reason: 'Weekly schedule', weeklyEnabled: true }
-  assert.throws(() => prepareMerchantStore('merchant-a', state, draft), /HH:mm/)
+  assert.throws(() => prepareMerchantStore('merchant-a', state, draft), /within the same day/)
   draft.openingHours.forEach(d => { d.opensAt = '08:00'; d.closesAt = '18:00' })
   draft.openingHours[0].opensAt = '22:00'; draft.openingHours[0].closesAt = '06:00'
   assert.throws(() => prepareMerchantStore('merchant-a', state, draft), /same day/)
@@ -56,7 +56,7 @@ test('reason, timezone, actual exception dates and temporary closure ranges are 
   assert.throws(() => prepareMerchantStore('merchant-a', state, draft), /one exception/)
   draft.temporaryExceptions = []; draft.closureEnabled = true
   draft.temporaryClosure = { id: null, startsAt: '2026-11-08T12:00:00Z', endsAt: '2026-11-08T10:00:00Z', reason: null }
-  assert.throws(() => prepareMerchantStore('merchant-a', state, draft), /end after start/)
+  assert.throws(() => prepareMerchantStore('merchant-a', state, draft), /end must come after the start/)
 })
 
 test('scope/malformed read fails closed and save keeps exact body then verifies canonical history', async () => {
@@ -81,7 +81,7 @@ test('an acknowledged save with failed or missing-history readback stays uncerta
     throw new Error('Offline after write')
   }, () => { acknowledged = true }), /Offline after write/)
   assert.equal(acknowledged, true)
-  await assert.rejects(writeMerchantStore(pending, async (_, __, method = 'GET') => method === 'PUT' ? { record: current(), operation: { idempotencyKey: pending.body.idempotencyKey } } : current(), () => {}), /history could not be confirmed/)
+  await assert.rejects(writeMerchantStore(pending, async (_, __, method = 'GET') => method === 'PUT' ? { record: current(), operation: { idempotencyKey: pending.body.idempotencyKey } } : current(), () => {}), /Refresh to check the history/)
 })
 
 test('nested malformed legacy rows and extra saved-intent fields are rejected without defaults', async () => {

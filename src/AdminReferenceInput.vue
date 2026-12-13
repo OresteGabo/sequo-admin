@@ -33,10 +33,10 @@ function edit(value: string) {
   skipEmpty = Boolean(props.modelValue); emit("update:modelValue", "");
   if (!value.trim()) return;
   if (legacy.value) {
-    if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value.trim())) { error.value = t("Enter a valid existing legacy ID.", "Saisissez un ancien identifiant valide."); return; }
+    if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value.trim())) { error.value = t("Check the older reference and try again.", "Vérifiez l’ancienne référence puis réessayez."); return; }
     canonicalId.value = value.trim(); rememberLegacyReference(props.field.name, canonicalId.value); emit("update:modelValue", canonicalId.value); return;
   }
-  if (!isValidReference(value, adminReferenceKinds[props.field.name])) { error.value = t("Check the reference: enter the nine letters and numbers shown on the record.", "Vérifiez la référence. Saisissez les neuf lettres et chiffres affichés dans le dossier."); return; }
+  if (!isValidReference(value, adminReferenceKinds[props.field.name])) { error.value = t("Check the nine characters shown on the record.", "Vérifiez les neuf caractères affichés dans le dossier."); return; }
   timer = setTimeout(() => void resolve(value, legacy.value), 250);
 }
 watch(() => props.modelValue, value => {
@@ -61,10 +61,10 @@ async function load() {
 </script>
 <template>
   <span class="reference-input">
-    <input :id="inputId" :value="input" :disabled="disabled" :list="listId" :required="field.required" :maxlength="legacy ? 128 : 64" :placeholder="legacy ? t('Existing internal ID', 'Identifiant interne existant') : 'XXX-XXX-XXX'" autocomplete="off" :aria-invalid="Boolean(error)" @focus="load" @input="edit(($event.target as HTMLInputElement).value)" />
+    <input :id="inputId" :value="input" :disabled="disabled" :list="listId" :required="field.required" :maxlength="legacy ? 128 : 64" :placeholder="legacy ? t('Earlier record identifier', 'Ancien identifiant du dossier') : 'XXX-XXX-XXX'" autocomplete="off" :aria-invalid="Boolean(error)" @focus="load" @input="edit(($event.target as HTMLInputElement).value)" />
     <datalist :id="listId"><option v-for="option in options.filter(row => row.publicReference)" :key="option.id" :value="option.publicReference" :label="option.label" /></datalist>
     <small v-if="resolving || loading" role="status">{{ resolving ? t('Verifying reference…', 'Vérification de la référence…') : t('Loading choices…', 'Chargement des choix…') }}</small><small v-else-if="error" role="status">{{ error }}</small><small v-else-if="selected">{{ selected.label }}</small>
-    <label class="legacy-option"><input type="checkbox" :checked="legacy" :disabled="disabled || resolving" @change="legacy = ($event.target as HTMLInputElement).checked; edit('')" />{{ t("Use an existing legacy ID", "Utiliser un ancien identifiant") }}</label>
+    <label class="legacy-option"><input type="checkbox" :checked="legacy" :disabled="disabled || resolving" @change="legacy = ($event.target as HTMLInputElement).checked; edit('')" />{{ t("Look up by an older identifier", "Rechercher avec un ancien identifiant") }}</label>
   </span>
 </template>
 <style scoped>

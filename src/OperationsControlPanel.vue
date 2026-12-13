@@ -8,7 +8,7 @@ import ActivityHistorySearch from "./ActivityHistorySearch.vue";
 import { activityActionLabel, activityResultLabel, isOperationalActivity } from "./activityHistory";
 import AdminIcon from "./AdminIcon.vue";
 import { adminLanguage, formatAdminDateTime, t } from "./adminLocale";
-import { translateAdminControlCopy } from "./adminControlCopy";
+import { formatAdminCode, translateAdminControlCopy } from "./adminControlCopy";
 import AdminReferenceInput from "./AdminReferenceInput.vue";
 import AdminOrderDetails from "./AdminOrderDetails.vue";
 import { hasAdminReference, referenceText, referenceDisplayValue, referenceDisplayTree, referenceForId, referenceSearchQuery, humanRecordEntries } from "./adminReferences";
@@ -22,6 +22,7 @@ import {
   readAdminControl,
   runAdminControlAction,
   buildAdminControlRequest,
+  hiddenAdminActionFields as hiddenActionFields,
   type AdminControlColumn,
   type AdminControlDescriptor,
   type AdminControlField,
@@ -260,14 +261,8 @@ function readAt(row: Record<string, unknown>, path: string): unknown {
       row,
     );
 }
-function text(value: unknown): string {
-  if (value === null || value === undefined || value === "") return "—";
-  if (Array.isArray(value)) return value.map(text).join(", ");
-  if (typeof value === "object")
-    return humanRecordEntries(value)
-      .map(([key, item]) => `${human(key)}: ${text(referenceDisplayValue(value as Record<string, unknown>, key))}`)
-      .join(" · ");
-  return String(value);
+function rowKey(value: unknown): string {
+  return typeof value === "number" || typeof value === "string" ? String(value) : "";
 }
 function controlCopy(value: string): string {
   return translateAdminControlCopy(value, adminLanguage.value);
@@ -287,40 +282,101 @@ function activityCell(row: Record<string, unknown>, column: AdminControlColumn):
     if (roles.includes('SUPPORT_AGENT')) return t('Support', 'Assistance');
     return t('Actor unavailable', 'Intervenant indisponible');
   }
-  return format(row[column.key], column.format);
+  return format(row[column.key], column.key, column.format);
 }
 function enumLabel(value: string): string {
-  return controlCopy(human(value));
+  return formatAdminCode(value, adminLanguage.value);
 }
-function human(value: string): string {
-  const tiers: Record<string, string> = { ADMIN: "Operations (support included)", STAFF_MANAGER: "Staff manager", SUPER_ADMIN: "Owner", SUPPORT_AGENT: "Legacy support (read only)" };
-  if (tiers[value]) return tiers[value]!;
-  return value
-    .replace(/([a-z])([A-Z])/g, "$1 $2")
-    .replaceAll("_", " ")
-    .replace(/^./, (char) => char.toUpperCase());
+const enumFields = new Set([
+  "action", "actorType", "aggregateType", "afterStatus", "approvalStatus", "beforeStatus", "category",
+  "channel", "configuredReadiness", "decision", "destinationType", "eventType", "fulfillmentPriority",
+  "holder", "inspectionDecision", "integrationStatus", "kind", "mode", "offerType", "orderStatus",
+  "outcome", "paymentProvider", "paymentStatus", "profile", "provider", "providerStatus", "reasonCode",
+  "reconciliationStatus", "refundDeadlineState", "refundProviderStatus", "refundResponsibility", "resolution",
+  "reviewStatus", "role", "roleCode", "roles", "route", "serviceLevel", "severity", "snapshotState",
+  "sourceType", "state", "status", "targetRole", "transferStatus", "vehicleType", "walletProvider", "workforceType",
+]);
+const technicalFields = new Set([
+  "apiRoute", "changeAuthority", "changeProcedure", "databaseTable", "endpoint", "httpMethod", "httpStatus", "metadata",
+  "operationId", "path", "payload", "rawPayload", "requestId", "retryKey", "runtimeSource", "schema", "source", "targetReference", "verification",
+]);
+function fieldLabel(key: string) {
+  const name = hasAdminReference(key) ? key.replace(/Id$/, "Reference") : key;
+  const label = name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replaceAll("_", " ");
+  return controlCopy(label.charAt(0).toUpperCase() + label.slice(1));
 }
-function format(value: unknown, kind?: string): string {
-  if (value === null || value === undefined) return "—";
-  if (kind === "money" && typeof value === "number")
-    return `${value.toLocaleString(adminLanguage.value === "fr" ? "fr-FR" : undefined)} CFA`;
-  if (kind === "date" && typeof value === "string")
-    return Number.isNaN(Date.parse(value))
-      ? value
-      : adminLanguage.value === "fr" ? formatAdminDateTime(value) : new Date(value).toLocaleString();
-  if (kind === "boolean") return value ? t("Yes", "Oui") : t("No", "Non");
-  if (Array.isArray(value)) {
-    if (
-      value.every((item) =>
-        ["string", "number", "boolean"].includes(typeof item),
-      ) &&
-      value.join(", ").length <= 80
-    )
-      return value.join(", ") || t("None", "Aucun");
-    return `${value.length} ${value.length === 1 ? t("entry", "entrée") : t("entries", "entrées")}`;
+function format(value: unknown, path = "", kind?: string): string {
+  if (value === null || value === undefined || value === "") return "—";
+  const key = path.split(".").at(-1) ?? "";
+  if (typeof value === "number") {
+    const locale = adminLanguage.value === "fr" ? "fr-FR" : undefined;
+    if (kind === "money" || key.endsWith("Cfa")) return `${value.toLocaleString(locale)} CFA`;
+    if (key.endsWith("Bps") || key.endsWith("Percent")) {
+      const rate = key.endsWith("Bps") ? value / 10_000 : value / 100;
+      return rate.toLocaleString(locale, { style: "percent", maximumFractionDigits: 2 });
+    }
   }
-  if (typeof value === "object") return `${Object.keys(value).length} ${t("fields", "champs")}`;
-  return text(value);
+  if (typeof value === "string") {
+    if ((kind === "date" || key.endsWith("At")) && Number.isFinite(Date.parse(value))) return formatAdminDateTime(value);
+    if (enumFields.has(key)) return enumLabel(value);
+    return value === "Reference unavailable" ? t("Reference unavailable", "Référence indisponible") : value;
+  }
+  if (typeof value === "boolean") return value ? t("Yes", "Oui") : t("No", "Non");
+  if (Array.isArray(value)) {
+    if (value.every(item => item === null || typeof item !== "object"))
+      return value.map(item => format(item, key)).join(", ") || "—";
+    return `${value.length} ${value.length === 1 ? t("record", "dossier") : t("records", "dossiers")}`;
+  }
+  return typeof value === "object" ? t("See details", "Voir le détail") : String(value);
+}
+function priceChange(value: unknown): string | undefined {
+  if (typeof value !== "string") return;
+  const prices = /^minimum=(\d+);extraKm=(\d+);includedKm=(\d+)$/.exec(value);
+  if (!prices) return;
+  return [
+    `${t("Minimum", "Minimum")} ${format(Number(prices[1]), "minimumDeliveryFeeCfa")}`,
+    `${t("Additional kilometre", "Kilomètre supplémentaire")} ${format(Number(prices[2]), "extraKmFeeCfa")}`,
+    `${t("Included distance", "Distance incluse")} ${Number(prices[3])} km`,
+  ].join(" · ");
+}
+function recordFields(row: unknown) {
+  if (!row || typeof row !== "object" || Array.isArray(row)) return [];
+  const labels = new Set<string>();
+  return humanRecordEntries(row)
+    .filter(([key, value]) => value !== null && value !== undefined && value !== "" && !technicalFields.has(key))
+    .filter(([key]) => selected.value?.id !== "business-parameters" || key === "state")
+    .map(([key, original]) => {
+      const record = row as Record<string, unknown>;
+      const value = (key === "beforeValue" || key === "afterValue") ? priceChange(original) : undefined;
+      return { key, label: fieldLabel(key), value: value ?? referenceDisplayValue(record, key) };
+    })
+    .filter(field => {
+      if (field.value === undefined) return false;
+      if (typeof field.value !== "string") return true;
+      const value = `${field.label} ${field.value}`;
+      if (labels.has(value)) return false;
+      labels.add(value);
+      return true;
+    });
+}
+function recordLine(row: unknown, field: string): string {
+  if (!row || typeof row !== "object" || Array.isArray(row)) return format(row, field);
+  return recordFields(row).map(item => `${item.label} · ${recordLine(item.value, item.key)}`).join(" · ") || "—";
+}
+const operatorDetails = computed(() => recordFields(selectedRecord.value).map(field => {
+  const values = Array.isArray(field.value) && field.value.some(item => item !== null && typeof item === "object")
+    ? field.value.map(item => recordLine(item, field.key))
+    : [recordLine(field.value, field.key)];
+  return { ...field, values: values.length ? values : ["—"] };
+}));
+const operatorActionResult = computed(() => recordFields(result.value).map(field => ({
+  ...field,
+  value: format(field.value, field.key),
+})).filter(field => field.value !== "—" && field.value !== t("See details", "Voir le détail")));
+function columnValue(row: Record<string, unknown>, column: AdminControlColumn) {
+  if (selected.value?.id === "business-parameters" && column.key === "label")
+    return controlCopy(String(row.label ?? ""));
+  return format(referenceDisplayValue(row, column.key), column.key, column.format);
 }
 function reset(
   values: AdminControlValues,
@@ -409,7 +465,6 @@ function canAct(item: AdminControlAction): boolean {
   }
   return true;
 }
-const hiddenActionFields = ['idempotencyKey', 'eventId', 'expectedUpdatedAt', 'expectedRevision', 'expectedRelayPointId', 'expectedStatus'];
 function boundField(name: string) {
   return Object.hasOwn(props.recordValues ?? {}, name);
 }
@@ -434,7 +489,7 @@ function isQuickAccessAction(id: string) {
   return selected.value?.id === 'user-access-management' && (id === 'suspend' || id === 'restore');
 }
 function scopedRows(rows: Record<string, unknown>[], rowId: string) {
-  return props.recordId ? rows.filter((row) => text(readAt(row, rowId)) === props.recordId) : rows;
+  return props.recordId ? rows.filter((row) => rowKey(readAt(row, rowId)) === props.recordId) : rows;
 }
 function showActionField(field: AdminControlField) {
   if (boundField(field.name) || hiddenActionFields.includes(field.name)) return false;
@@ -509,9 +564,9 @@ async function refresh() {
     records.value = scopedRows(response.rows, service.read.rowId);
     const oldId =
       selectedRecord.value &&
-      text(readAt(selectedRecord.value, service.read.rowId));
+      rowKey(readAt(selectedRecord.value, service.read.rowId));
     const sameRecord = records.value.find(
-      (row) => text(readAt(row, service.read!.rowId)) === oldId,
+      (row) => rowKey(readAt(row, service.read!.rowId)) === oldId,
     );
     const singleRecord = service.read.shape === "record" || !!props.recordId;
     selectedRecord.value = sameRecord ?? (singleRecord ? records.value[0] ?? null : null);
@@ -585,7 +640,7 @@ function resolveAfterReview() {
   if (!pending.value || busy.value) return;
   if (
     !window.confirm(
-      t("Have you checked the current server records for this action? Resolving this review will not repeat the request.", "Avez-vous vérifié les données serveur actuelles pour cette action ? Clore cet examen laisse la demande au même état."),
+      t("Have you checked the latest record? Closing this review will keep the current result.", "Avez-vous vérifié le dossier ? Clore cet examen conserve le résultat actuel."),
     )
   )
     return;
@@ -648,18 +703,18 @@ async function confirmAction() {
       uncertain.value = false;
       completed.value = true;
       notice.value = response.readback
-        ? t("Action confirmed and current server records refreshed.", "Action confirmée et données serveur actualisées.")
-        : t("The server acknowledged the action. Review the recorded result below.", "Le serveur a confirmé l’action. Vérifiez le résultat enregistré ci-dessous.");
+        ? t("Action confirmed. This record is up to date.", "Action confirmée. Le dossier est à jour.")
+        : t("Action received.", "Action reçue.");
       if (response.readback?.controlId === selected.value.id) {
         records.value = scopedRows(response.readback.rows, selected.value.read!.rowId);
         const id =
           selectedRecord.value &&
           selected.value.read &&
-          text(readAt(selectedRecord.value, selected.value.read.rowId));
+          rowKey(readAt(selectedRecord.value, selected.value.read.rowId));
         if (id && selected.value.read)
           selectedRecord.value =
             records.value.find(
-              (row) => text(readAt(row, selected.value!.read!.rowId)) === id,
+              (row) => rowKey(readAt(row, selected.value!.read!.rowId)) === id,
             ) ?? null;
       }
       if (action.value.id === 'relay-reroute' || action.value.id === 'resolve-problem') {
@@ -674,7 +729,7 @@ async function confirmAction() {
   } catch (failure) {
     if (requestGeneration !== generation) return;
     uncertain.value = true;
-    error.value = `${displayAdminError(failure, t("The request was not confirmed.", "La demande n’a pas été confirmée."))} ${t("Refresh and inspect the record before trying again.", "Actualisez et examinez le dossier avant de réessayer.")}`;
+    error.value = `${displayAdminError(failure, t("The request was not confirmed.", "La demande n’a pas été confirmée."))} ${t("Refresh and check the record before retrying.", "Actualisez et vérifiez le dossier avant de réessayer.")}`;
   } finally {
     if (requestGeneration === generation) busy.value = false;
   }
@@ -730,11 +785,11 @@ function activateService(service?: AdminControlDescriptor) {
           if (stored.values[field.name] !== undefined)
             readValues[field.name] = stored.values[field.name];
         notice.value =
-          t("A previously submitted action needs review. Its original request has been preserved; inspect the server records before continuing.", "Une action déjà envoyée doit être examinée. Sa demande initiale est conservée. Consultez les données du serveur avant de continuer.");
+          t("Check the record before you retry the previous action.", "Vérifiez le dossier avant de relancer l’action précédente.");
       }
     } catch {
       error.value =
-        t("Could not read the previous action review. Inspect the server records before repeating an action.", "Impossible de lire l’examen précédent. Consultez les données du serveur avant de répéter l’action.");
+        t("Could not verify the previous action. Check the record before trying again.", "Impossible de vérifier l’action précédente. Consultez le dossier avant de réessayer.");
       uncertain.value = true;
     }
   }
@@ -874,7 +929,7 @@ defineExpose({ refresh, openControl, working });
         <h3>{{ t('Not available yet', 'Bientôt disponible') }}</h3>
         <p>
           {{
-            selected.reason ? controlCopy(selected.reason) : t("This capability needs a supported server workflow before it can be controlled here.", "Cette fonctionnalité nécessite un parcours serveur compatible.")
+            selected.reason ? controlCopy(selected.reason) : t("This tool is currently unavailable.", "Cet outil est actuellement indisponible.")
           }}
         </p>
       </div>
@@ -949,6 +1004,12 @@ defineExpose({ refresh, openControl, working });
               v-model="readValues[field.name]"
               :field="field"
               :request="request"
+            /><input
+              v-else-if="field.name === 'page'"
+              :value="Number(readValues.page ?? 0) + 1"
+              type="number" min="1" :max="field.max === undefined ? undefined : field.max + 1" step="1"
+              :required="field.required"
+              @input="readValues.page = ($event.target as HTMLInputElement).valueAsNumber - 1"
             /><input
               v-else
               v-model="readValues[field.name]"
@@ -1051,7 +1112,7 @@ defineExpose({ refresh, openControl, working });
         <dl v-else-if="(deliveryMission || scopedRecord) && selected.read && selectedRecord" class="delivery-record-summary">
           <div v-for="column in selected.read.columns.filter(item => !deliveryMission || item.key !== 'deliveryCode')" :key="column.key">
             <dt>{{ controlCopy(column.label) }}</dt>
-            <dd>{{ format(referenceDisplayValue(selectedRecord, column.key), column.format) }}</dd>
+            <dd>{{ columnValue(selectedRecord, column) }}</dd>
           </div>
         </dl>
         <div
@@ -1070,12 +1131,12 @@ defineExpose({ refresh, openControl, working });
             <tbody>
               <tr
                 v-for="(row, index) in visibleRecords"
-                :key="text(readAt(row, selected.read.rowId)) || index"
+                :key="rowKey(readAt(row, selected.read.rowId)) || index"
                 :class="{ 'row-selected': selectedRecord === row }"
                 :aria-current="selectedRecord === row ? 'true' : undefined"
               >
                 <td v-for="column in selected.read.columns" :key="column.key">
-                  {{ isActivityHistory ? activityCell(row, column) : format(referenceDisplayValue(row, column.key), column.format) }}
+                  {{ isActivityHistory ? activityCell(row, column) : columnValue(row, column) }}
                 </td>
                 <td v-if="!isActivityHistory">
                   <button
@@ -1298,7 +1359,7 @@ defineExpose({ refresh, openControl, working });
               </div>
               <div class="form-footer">
                 <p class="subtle">
-                  {{ t('Changes are checked and recorded by the server.', 'Le serveur vérifie et enregistre les modifications.') }}
+                  {{ t('Check the details before saving.', 'Vérifiez les informations avant d’enregistrer.') }}
                 </p>
                 <button
                   type="submit"
@@ -1319,7 +1380,7 @@ defineExpose({ refresh, openControl, working });
                 :disabled="busy"
                 @click="refresh"
               >
-                {{ t('Refresh server records', 'Actualiser les données du serveur') }}</button
+                {{ t('Refresh record', 'Actualiser le dossier') }}</button
               ><button
                 v-if="
                   pending &&
@@ -1330,7 +1391,7 @@ defineExpose({ refresh, openControl, working });
                 :disabled="busy"
                 @click="reviewRetry"
               >
-                {{ t('Review exact retry', 'Examiner la relance à l’identique') }}</button
+                {{ t('Review and retry the same action', 'Vérifier et relancer la même action') }}</button
               ><button
                 v-if="pending"
                 type="button"
@@ -1338,7 +1399,7 @@ defineExpose({ refresh, openControl, working });
                 :disabled="busy"
                 @click="resolveAfterReview"
               >
-                {{ t('Resolve after review', 'Clore après examen') }}
+                {{ t('Close after checking', 'Clore après vérification') }}
               </button>
             </div>
             <button
@@ -1351,17 +1412,28 @@ defineExpose({ refresh, openControl, working });
             </button>
           </form>
         </div>
-        <details v-if="selectedRecord && !isActivityHistory && !isOrderDetail" class="record-details">
-          <summary>{{ t('Selected record details', 'Détails du dossier sélectionné') }}</summary>
+        <details v-if="operatorDetails.length && !isActivityHistory && !isOrderDetail" class="record-details">
+          <summary>{{ t('Record details', 'Détails du dossier') }}</summary>
           <dl>
-            <div v-for="([key, value]) in humanRecordEntries(selectedRecord)" :key="key">
-              <dt>{{ enumLabel(String(key)) }}</dt>
-              <dd>{{ text(referenceDisplayValue(selectedRecord!, String(key))) }}</dd>
+            <div v-for="field in operatorDetails" :key="field.key">
+              <dt>{{ field.label }}</dt>
+              <dd v-if="field.values.length === 1">{{ field.values[0] }}</dd>
+              <dd v-else>
+                <ul class="record-entry-list">
+                  <li v-for="(value, index) in field.values" :key="index">{{ value }}</li>
+                </ul>
+              </dd>
             </div>
           </dl>
         </details>
+        <dl v-if="operatorActionResult.length" class="record-details">
+          <div v-for="field in operatorActionResult" :key="field.key">
+            <dt>{{ field.label }}</dt>
+            <dd>{{ field.value }}</dd>
+          </div>
+        </dl>
         <details v-if="result !== null" class="record-details">
-          <summary>{{ t('Recorded server result', 'Résultat enregistré sur le serveur') }}</summary>
+          <summary>{{ t('Technical details', 'Détails techniques') }}</summary>
           <pre>{{ JSON.stringify(referenceDisplayTree(result), null, 2) }}</pre>
         </details>
       </template>
@@ -1405,7 +1477,10 @@ defineExpose({ refresh, openControl, working });
               {{ verifiedUserLabel(selectedRecord, reviewedValues?.userId) }}
             </dd>
             <dd v-else-if="hasAdminReference(field.name)">{{ referenceForId(field.name, reviewedValues?.[field.name]) }}</dd>
-            <dd v-else>{{ text(reviewedValues?.[field.name]) }}</dd>
+            <dd v-else-if="field.type === 'enum' && typeof reviewedValues?.[field.name] === 'string'">
+              {{ enumLabel(String(reviewedValues[field.name])) }}
+            </dd>
+            <dd v-else>{{ format(reviewedValues?.[field.name], field.name) }}</dd>
           </div>
         </dl>
         <div class="dialog-actions">
@@ -1426,6 +1501,8 @@ defineExpose({ refresh, openControl, working });
 </template>
 
 <style scoped>
+.record-entry-list { margin: 0; padding-inline-start: 1.15rem; }
+.record-entry-list li + li { margin-top: 6px; }
 .control-action-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .control-action-buttons select { max-width: 270px; font-size: 12px; }
 .control-action-buttons .suspend-access-button { color: var(--red); }

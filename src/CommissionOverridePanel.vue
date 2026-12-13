@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { displayAdminError } from './adminErrors'
-import { formatAdminDateTime, t } from "./adminLocale";
+import { adminLanguage, formatAdminDateTime, t } from "./adminLocale";
 import { referenceText, referenceField } from "./adminReferences";
 import AdminReferenceInput from './AdminReferenceInput.vue'
 import { onMounted, onUnmounted, ref } from 'vue'
@@ -14,7 +14,9 @@ const error = ref(''); const notice = ref(''); const preview = ref<CommissionInt
 const pending = ref<CommissionIntent | null>(restore())
 let disposed = false
 onUnmounted(() => { disposed = true })
-const rate = (bps: number | undefined) => typeof bps === 'number' ? `${(bps / 100).toFixed(2)}%` : t("Unavailable", "Indisponible")
+const rate = (bps: number | undefined) => typeof bps === 'number'
+  ? (bps / 10000).toLocaleString(adminLanguage.value === 'fr' ? 'fr-FR' : 'en-US', { style: 'percent', maximumFractionDigits: 2 })
+  : t("Unavailable", "Indisponible")
 const timestamp = formatAdminDateTime
 function restore(): CommissionIntent | null {
   try {
@@ -42,8 +44,8 @@ async function refresh() {
     const read = await readCommission(pending.value?.merchantId ?? merchantId.value, props.request)
     if (disposed) return
     showRead(read)
-    if (pending.value && commissionIntentRecorded(read, pending.value)) { save(null); reason.value = ''; emit('changed'); notice.value = t("The server audit confirms your saved change. Current effective terms are shown below.", "L’historique du serveur confirme la modification enregistrée. Les conditions actuelles sont affichées ci-dessous.") }
-    else notice.value = pending.value ? t("Server state refreshed. The saved intent remains unconfirmed; review history before retrying or revising.", "Données serveur actualisées. La demande enregistrée reste à confirmer. Consultez l’historique avant de la relancer ou de la modifier.") : t("Current effective terms read from the server.", "Les conditions actuelles ont été lues sur le serveur.")
+    if (pending.value && commissionIntentRecorded(read, pending.value)) { save(null); reason.value = ''; emit('changed'); notice.value = t("Commission change confirmed.", "Modification du taux confirmée.") }
+    else notice.value = pending.value ? t("The change is still unconfirmed. Check the history before trying again.", "La modification reste à confirmer. Consultez l’historique avant de réessayer.") : t("Current rate loaded.", "Taux actuel affiché.")
   } catch (caught) { if (!disposed) error.value = displayAdminError(caught, t("Commission terms could not be read.", "Impossible de lire les conditions de commission.")) }
   finally { if (!disposed) busy.value = false }
 }
@@ -61,14 +63,14 @@ async function submit() {
   try {
     const read = await writeCommissionIntent(intent, props.request, () => { if (!disposed) save({ ...intent, acknowledged: true }) })
     if (disposed) return
-    showRead(read); save(null); reason.value = ''; emit('changed'); notice.value = t("Change confirmed by server audit and readback. Current effective terms are shown below.", "L’historique et la vérification serveur confirment la modification. Les conditions actuelles sont affichées ci-dessous.")
+    showRead(read); save(null); reason.value = ''; emit('changed'); notice.value = t("Commission change confirmed.", "Modification du taux confirmée.")
   } catch (caught) {
-    if (!disposed) error.value = `${pending.value?.acknowledged ? t("Write response received, but readback is unconfirmed. ", "Le serveur a répondu à l’enregistrement. La vérification reste à confirmer. ") : ''}${displayAdminError(caught, t("The change was not confirmed.", "La modification reste à confirmer."))} ${t("Refresh before revising; retries keep the same saved request.", "Actualisez avant de modifier. Les relances conservent la même demande.")}`
+    if (!disposed) error.value = `${pending.value?.acknowledged ? t("Change received. ", "Modification reçue. ") : ''}${displayAdminError(caught, t("The change was not confirmed.", "La modification reste à confirmer."))} ${t("Refresh to check the history before changing these details.", "Actualisez l’historique avant de modifier ces informations.")}`
   } finally { if (!disposed) busy.value = false }
 }
 function revise() {
   if (busy.value || stale.value || !current.value) return
-  save(null); preview.value = null; reason.value = ''; notice.value = t("Local saved intent discarded after server refresh. Review the current terms before preparing another change.", "La demande enregistrée dans ce navigateur a été abandonnée après actualisation du serveur. Vérifiez les conditions en vigueur avant une nouvelle modification.")
+  save(null); preview.value = null; reason.value = ''; notice.value = t("Saved retry discarded. Check the current rate before starting again.", "Relance enregistrée abandonnée. Vérifiez le taux actuel avant de recommencer.")
 }
 onMounted(() => { if (pending.value) { merchantId.value = pending.value.merchantId; void refresh() } })
 
@@ -76,36 +78,36 @@ defineExpose({ busy })
 </script>
 
 <template>
-  <section class="commission-override" :aria-label="t('Merchant commission editor', 'Éditeur de commission commerçant')">
-    <h3>{{ t('Merchant commission editor', 'Éditeur de commission commerçant') }}</h3>
-    <p>{{ t('Changes affect future commission calculations. Existing order and settlement snapshots retain their recorded rates. Category commission rules are not configured here.', 'Les modifications s’appliquent aux futurs calculs de commission. Les commandes et règlements existants conservent leurs taux enregistrés. Les règles par catégorie se configurent séparément.') }}</p>
-    <form class="filter-row" @submit.prevent="refresh"><label>{{ t('Merchant reference', 'Référence du commerçant') }}<AdminReferenceInput v-model="merchantId" :field="referenceField('merchantId', 'Merchant reference')" :request="request" :disabled="busy || Boolean(pending) || Boolean(preview)" /></label><button class="secondary" type="submit" :disabled="busy || !merchantId.trim() || Boolean(preview)">{{ busy ? t('Reading or saving…', 'Lecture ou enregistrement…') : t('Read current commission', 'Lire la commission actuelle') }}</button></form>
+  <section class="commission-override" :aria-label="t('Merchant commission rate', 'Taux de commission du commerçant')">
+    <h3>{{ t('Merchant commission rate', 'Taux de commission du commerçant') }}</h3>
+    <p>{{ t('A new rate applies to future orders. Existing orders and payouts keep their recorded rates.', 'Le nouveau taux s’applique aux prochaines commandes. Les commandes et versements existants gardent leur taux.') }}</p>
+    <form class="filter-row" @submit.prevent="refresh"><label>{{ t('Merchant reference', 'Référence du commerçant') }}<AdminReferenceInput v-model="merchantId" :field="referenceField('merchantId', 'Merchant reference')" :request="request" :disabled="busy || Boolean(pending) || Boolean(preview)" /></label><button class="secondary" type="submit" :disabled="busy || !merchantId.trim() || Boolean(preview)">{{ busy ? t('Please wait…', 'Veuillez patienter…') : t('Find current rate', 'Rechercher le taux actuel') }}</button></form>
     <p v-if="error" class="error-text" role="alert">{{ error }}</p><p v-if="notice" role="status">{{ notice }}</p>
     <aside v-if="pending" class="commission-card">
-      <h4>{{ pending.action === 'SET' ? t('Saved override intent for', 'Dérogation proposée enregistrée pour') : t('Saved reset intent for', 'Rétablissement proposé enregistré pour') }} {{ current ? referenceText(current, 'merchantId') : t('Saved merchant', 'Commerçant enregistré') }}</h4>
+      <h4>{{ pending.action === 'SET' ? t('Custom rate awaiting confirmation for', 'Taux personnalisé à confirmer pour') : t('Standard rate restoration awaiting confirmation for', 'Rétablissement du taux standard à confirmer pour') }} {{ current ? referenceText(current, 'merchantId') : t('Saved merchant', 'Commerçant enregistré') }}</h4>
       <p>{{ rate(pending.beforeRateBps) }} → {{ rate(pending.afterRateBps) }} · {{ pending.body.reason }}</p>
-      <p>{{ t('The saved request and retry key remain unchanged until the server audit confirms this operation.', 'La demande enregistrée et la clé de relance restent identiques jusqu’à confirmation dans l’historique serveur.') }}</p>
+      <p>{{ t('Check the history before retrying. A retry sends the same change.', 'Consultez l’historique avant de réessayer. La relance envoie la même modification.') }}</p>
       <button type="button" :disabled="busy" @click="submit">{{ t('Retry saved commission change', 'Relancer la modification de commission enregistrée') }}</button>
-      <button v-if="current && !stale" class="secondary" type="button" :disabled="busy" @click="revise">{{ t('Discard saved intent after review', 'Abandonner la demande enregistrée après examen') }}</button>
+      <button v-if="current && !stale" class="secondary" type="button" :disabled="busy" @click="revise">{{ t('Discard saved retry', 'Abandonner la relance enregistrée') }}</button>
     </aside>
     <article v-if="current" class="commission-card">
       <h4>{{ referenceText(current, 'merchantId') }} · {{ t('Effective', 'En vigueur') }} {{ rate(current.commissionRateBps) }}</h4>
-      <p>{{ t('Source:', 'Source :') }} {{ current.override ? t('Merchant override', 'Dérogation commerçant') : t('Server default', 'Taux par défaut du serveur') }} · {{ t('Default', 'Par défaut') }} {{ rate(current.defaultRateBps) }} · {{ t('Allowed', 'Autorisé') }} {{ rate(current.minRateBps) }}–{{ rate(current.maxRateBps) }}</p>
-      <p v-if="current.override">{{ t('Last override:', 'Dernière dérogation :') }} {{ referenceText(current.override, 'updatedByUserId') }} · {{ timestamp(current.override.updatedAt) }} · {{ current.override.reason ?? t('No reason recorded', 'Aucun motif enregistré') }}</p>
-      <p v-if="!commissionWritesSupported(current)" class="error-text">{{ t('Policy, revision or history metadata is unavailable. This record remains read-only.', 'Les règles, la version ou l’historique sont indisponibles. Ce dossier reste en lecture seule.') }}</p>
+      <p>{{ t('Source:', 'Source :') }} {{ current.override ? t('Custom rate', 'Taux personnalisé') : t('Standard rate', 'Taux standard') }} · {{ t('Default', 'Par défaut') }} {{ rate(current.defaultRateBps) }} · {{ t('Allowed', 'Autorisé') }} {{ rate(current.minRateBps) }}–{{ rate(current.maxRateBps) }}</p>
+      <p v-if="current.override">{{ t('Last change:', 'Dernière modification :') }} {{ referenceText(current.override, 'updatedByUserId') }} · {{ timestamp(current.override.updatedAt) }} · {{ current.override.reason ?? t('No reason recorded', 'Aucun motif enregistré') }}</p>
+      <p v-if="!commissionWritesSupported(current)" class="error-text">{{ t('Changes are unavailable. Refresh to check the current rate and history.', 'La modification est indisponible. Actualisez pour vérifier le taux et l’historique.') }}</p>
       <form @submit.prevent="prepare('SET')">
         <label>{{ t('Proposed commission (%)', 'Commission proposée (%)') }}<input v-model="percent" inputmode="decimal" required :disabled="busy || stale || Boolean(pending) || Boolean(preview) || !commissionWritesSupported(current)" /></label>
         <label>{{ t('Reason', 'Motif') }}<textarea v-model="reason" required maxlength="255" :disabled="busy || stale || Boolean(pending) || Boolean(preview) || !commissionWritesSupported(current)" /></label>
-        <button type="submit" :disabled="busy || stale || Boolean(pending) || Boolean(preview) || !commissionWritesSupported(current) || !reason.trim()">{{ t('Review override change', 'Examiner la dérogation proposée') }}</button>
+        <button type="submit" :disabled="busy || stale || Boolean(pending) || Boolean(preview) || !commissionWritesSupported(current) || !reason.trim()">{{ t('Review custom rate', 'Vérifier le taux personnalisé') }}</button>
         <button class="secondary" type="button" :disabled="busy || stale || Boolean(pending) || Boolean(preview) || !current.override || !commissionWritesSupported(current) || !reason.trim()" @click="prepare('RESET')">{{ t('Review reset to default', 'Examiner le rétablissement du taux par défaut') }}</button>
       </form>
-      <h4>{{ t('Server commission history', 'Historique des commissions enregistré') }}</h4><p v-if="!current.history?.length">{{ t('No historical changes recorded. Older override details do not imply a complete audit history.', 'Aucune modification enregistrée dans l’historique. Une ancienne dérogation ne garantit pas un historique complet.') }}</p>
-      <ul><li v-for="entry in current.history ?? []" :key="entry.id"><strong>{{ entry.action === 'SET' ? t('SET', 'Dérogation') : entry.action === 'RESET' ? t('RESET', 'Rétablissement') : entry.action }} · {{ rate(entry.beforeRateBps) }} → {{ rate(entry.afterRateBps) }}</strong><p>{{ referenceText(entry, 'actorUserId') }} · {{ timestamp(entry.createdAt) }} · {{ entry.reason ?? t('No reason recorded', 'Aucun motif enregistré') }}</p></li></ul>
+      <h4>{{ t('Commission history', 'Historique des commissions') }}</h4><p v-if="!current.history?.length">{{ t('No changes are recorded in the available history.', 'Aucune modification dans l’historique disponible.') }}</p>
+      <ul><li v-for="entry in current.history ?? []" :key="entry.id"><strong>{{ entry.action === 'SET' ? t('Custom rate set', 'Taux personnalisé défini') : entry.action === 'RESET' ? t('Standard rate restored', 'Taux standard rétabli') : t('Rate changed', 'Taux modifié') }} · {{ rate(entry.beforeRateBps) }} → {{ rate(entry.afterRateBps) }}</strong><p>{{ referenceText(entry, 'actorUserId') }} · {{ timestamp(entry.createdAt) }} · {{ entry.reason ?? t('No reason recorded', 'Aucun motif enregistré') }}</p></li></ul>
     </article>
     <aside v-if="preview" class="commission-card" role="region" :aria-label="t('Confirm commission change', 'Confirmer la modification de la commission')">
-      <h4>{{ preview.action === 'SET' ? t('Confirm merchant override', 'Confirmer la dérogation commerçant') : t('Confirm reset to server default', 'Confirmer le rétablissement du taux serveur par défaut') }}</h4>
+      <h4>{{ preview.action === 'SET' ? t('Confirm custom rate', 'Confirmer le taux personnalisé') : t('Confirm standard rate restoration', 'Confirmer le rétablissement du taux standard') }}</h4>
       <p>{{ t('Merchant', 'Commerçant') }} {{ referenceText(current, 'merchantId') }} · {{ rate(preview.beforeRateBps) }} → {{ rate(preview.afterRateBps) }}</p><p>{{ t('Reason:', 'Motif :') }} {{ preview.body.reason }}</p>
-      <p>{{ t('The server will reject a stale revision. Existing order snapshots retain their recorded rates.', 'Le serveur refusera une demande fondée sur une ancienne version. Les commandes existantes conservent leurs taux enregistrés.') }}</p>
+      <p>{{ t('If the rate has changed since you opened this record, refresh before confirming. Past orders keep their rates.', 'Si le taux a changé depuis l’ouverture du dossier, actualisez avant de confirmer. Les anciennes commandes gardent leur taux.') }}</p>
       <button type="button" :disabled="busy" @click="submit">{{ t('Confirm commission change', 'Confirmer la modification de la commission') }}</button><button class="secondary" type="button" :disabled="busy" @click="preview = null">{{ t('Cancel change', 'Annuler la modification') }}</button>
     </aside>
   </section>

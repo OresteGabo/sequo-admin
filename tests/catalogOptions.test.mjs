@@ -56,7 +56,7 @@ test('validation rejects impossible required choices, negative/fractional supple
 test('unknown or moved identities and duplicate new names cannot replace existing option data', () => {
   const before = stored(); const draft = catalogOptionDrafts(before)
   draft[0].options[0].id = 'foreign'
-  assert.throws(() => prepareCatalogOptions('p-food', before, draft), /identities/)
+  assert.throws(() => prepareCatalogOptions('p-food', before, draft), /changed or moved to another group/)
   draft[0].options[0].id = 'o-regular'
   draft.push({ clientId: 'new', name: 'Extras', minChoices: 0, maxChoices: 1, active: true, options: [{ clientId: 'moved', id: 'o-regular', name: 'Moved', priceDeltaCfa: 0, active: true }] })
   assert.throws(() => prepareCatalogOptions('p-food', before, draft), /another group/)
@@ -90,7 +90,7 @@ test('a changed server baseline denies replacement before any PUT', async () => 
   const intent = prepareCatalogOptions('p-food', before, drafts)
   const changed = stored(); changed[0].name = 'Another operator update'
   let calls = 0
-  await assert.rejects(writeCatalogOptions(intent, async () => { calls++; return changed }), /changed after this review/)
+  await assert.rejects(writeCatalogOptions(intent, async () => { calls++; return changed }), /changed since your review/)
   assert.equal(calls, 1)
 })
 
@@ -112,14 +112,14 @@ test('mutation rejection and acknowledged-but-unconfirmed readback remain errors
   await assert.rejects(writeCatalogOptions(intent, async (_p, _r, method) => { calls++; if (method === 'PUT') return saved(intent.body); if (calls === 1) return before; throw new Error('Offline') }, () => { acknowledged = true }), /Offline/)
   assert.equal(acknowledged, true); assert.equal(calls, 3)
   calls = 0
-  await assert.rejects(writeCatalogOptions(intent, async (_p, _r, method) => { calls++; return method === 'PUT' ? saved(intent.body) : before }), /not confirmed by readback/)
+  await assert.rejects(writeCatalogOptions(intent, async (_p, _r, method) => { calls++; return method === 'PUT' ? saved(intent.body) : before }), /save is not confirmed/)
 })
 
 test('wrong product, missing inactive states, duplicate identities and failed reads cannot become empty menus', async () => {
   const foreign = stored(); foreign[0].productId = 'other'
   const missing = stored(); delete missing[0].active
   const duplicate = stored(); duplicate[0].options[1].id = 'o-regular'
-  for (const malformed of [null, {}, foreign, missing, duplicate]) await assert.rejects(readCatalogOptions('p-food', async () => malformed), /could not be read|incomplete|identities/)
+  for (const malformed of [null, {}, foreign, missing, duplicate]) await assert.rejects(readCatalogOptions('p-food', async () => malformed), /could not be read|incomplete|could not be verified/)
   await assert.rejects(readCatalogOptions('..', async () => []), /valid product/)
   await assert.rejects(readCatalogOptions('p-food', async () => { throw new Error('401') }), /401/)
   assert.deepEqual(await readCatalogOptions('p-food', async () => []), [])

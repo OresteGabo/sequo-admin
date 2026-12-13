@@ -1,3 +1,4 @@
+import { t } from './adminLocale.ts'
 import { AdminDisplayError } from './adminErrors.ts'
 import type { AdminControlRequest } from './adminControls'
 
@@ -16,7 +17,7 @@ const integer = (value: unknown, label: string, max = 2147483647): number => {
   return number
 }
 const order = (value: unknown): number => {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < -2147483648 || value > 2147483647) throw new AdminDisplayError('The server option order is invalid. Refresh before editing.')
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < -2147483648 || value > 2147483647) throw new AdminDisplayError(t('The option list could not be verified. Refresh before editing.', 'Impossible de vérifier les options. Actualisez avant de les modifier.'))
   return value
 }
 const name = (value: unknown, label: string, max: number): string => {
@@ -36,11 +37,11 @@ function parseCatalogOptions(productId: string, data: unknown): CatalogOptionGro
   if (!Array.isArray(data) || data.length > 20) throw new AdminDisplayError('The full option menu could not be read. Refresh before editing.')
   const groupIds = new Set<string>(); const optionIds = new Set<string>()
   return data.map(group => {
-    if (!object(group) || typeof group.id !== 'string' || !identifier.test(group.id) || group.productId !== productId || groupIds.has(group.id) || typeof group.active !== 'boolean' || !Array.isArray(group.options) || !group.options.length || group.options.length > 50) throw new AdminDisplayError('The server option menu is incomplete or belongs to another product. No changes were prepared.')
+    if (!object(group) || typeof group.id !== 'string' || !identifier.test(group.id) || group.productId !== productId || groupIds.has(group.id) || typeof group.active !== 'boolean' || !Array.isArray(group.options) || !group.options.length || group.options.length > 50) throw new AdminDisplayError(t('The option list is incomplete or belongs to another product. Refresh before editing.', 'La liste est incomplète ou correspond à un autre produit. Actualisez avant de la modifier.'))
     groupIds.add(group.id)
     return { id: group.id, productId, name: name(group.name, 'Group name', 120), minChoices: integer(group.minChoices, 'Minimum choices', 50), maxChoices: integer(group.maxChoices, 'Maximum choices', 50), sortOrder: order(group.sortOrder), active: group.active,
       options: group.options.map(option => {
-        if (!object(option) || typeof option.id !== 'string' || !identifier.test(option.id) || optionIds.has(option.id) || typeof option.active !== 'boolean') throw new AdminDisplayError('The server option menu contains invalid option identities. Refresh before editing.')
+        if (!object(option) || typeof option.id !== 'string' || !identifier.test(option.id) || optionIds.has(option.id) || typeof option.active !== 'boolean') throw new AdminDisplayError(t('Some saved options could not be verified. Refresh before editing.', 'Impossible de vérifier certaines options. Actualisez avant de les modifier.'))
         optionIds.add(option.id)
         return { id: option.id, name: name(option.name, 'Option name', 140), priceDeltaCfa: integer(option.priceDeltaCfa, 'Supplement price'), sortOrder: order(option.sortOrder), active: option.active }
       }),
@@ -58,7 +59,7 @@ export function prepareCatalogOptions(productId: string, before: readonly Catalo
   const groups = drafts.map((group, groupIndex) => {
     const groupName = name(group.name, `Group ${groupIndex + 1} name`, 120)
     const old = group.id ? before.find(record => record.id === group.id) : undefined
-    if (group.id && (!old || retainedGroups.has(group.id))) throw new AdminDisplayError('Group identities changed. Reload before editing.')
+    if (group.id && (!old || retainedGroups.has(group.id))) throw new AdminDisplayError(t('The option groups changed. Refresh before editing.', 'Les groupes d’options ont changé. Actualisez avant de les modifier.'))
     if (group.id) retainedGroups.add(group.id)
     else if (newGroupNames.has(groupName)) throw new AdminDisplayError('New option group names must be distinct.')
     else newGroupNames.add(groupName)
@@ -69,7 +70,7 @@ export function prepareCatalogOptions(productId: string, before: readonly Catalo
     const newNames = new Set<string>()
     const options = group.options.map((option, optionIndex) => {
       const optionName = name(option.name, `${groupName}: option name`, 140)
-      if (option.id && (!old?.options.some(record => record.id === option.id) || retainedOptions.has(option.id))) throw new AdminDisplayError('Option identities changed or moved to another group. Reload before editing.')
+      if (option.id && (!old?.options.some(record => record.id === option.id) || retainedOptions.has(option.id))) throw new AdminDisplayError(t('Some options changed or moved to another group. Refresh before editing.', 'Des options ont changé ou ont été déplacées. Actualisez avant de les modifier.'))
       if (option.id) retainedOptions.add(option.id)
       else if (newNames.has(optionName)) throw new AdminDisplayError(`${groupName}: new option names must be distinct.`)
       else newNames.add(optionName)
@@ -98,11 +99,11 @@ export function catalogOptionsMatch(groups: readonly CatalogOptionGroup[], body:
 export async function writeCatalogOptions(intent: CatalogOptionsIntent, request: AdminControlRequest, acknowledged?: () => void): Promise<CatalogOptionGroup[]> {
   const current = await readCatalogOptions(intent.productId, request)
   if (catalogOptionsMatch(current, intent.body)) return current
-  if (JSON.stringify(current) !== JSON.stringify(intent.before)) throw new AdminDisplayError('The server menu changed after this review. Reload and review the current options before saving.')
+  if (JSON.stringify(current) !== JSON.stringify(intent.before)) throw new AdminDisplayError(t('The options changed since your review. Refresh and check them before saving.', 'Les options ont changé depuis votre vérification. Actualisez-les avant d’enregistrer.'))
   await request<unknown>(productPath(intent.productId), false, 'PUT', intent.body)
   acknowledged?.()
   const readback = await readCatalogOptions(intent.productId, request)
-  if (!catalogOptionsMatch(readback, intent.body)) throw new AdminDisplayError('The saved menu is not confirmed by readback. Refresh and inspect it before repeating.')
+  if (!catalogOptionsMatch(readback, intent.body)) throw new AdminDisplayError(t('The save is not confirmed. Refresh the options before retrying.', 'L’enregistrement reste à confirmer. Actualisez les options avant de réessayer.'))
   return readback
 }
 
