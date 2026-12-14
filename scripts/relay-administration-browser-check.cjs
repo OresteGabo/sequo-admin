@@ -12,14 +12,62 @@ const site = {
   operatorUserId: "operator-A", operatorDisplayName: "Fixture operator", operatorReference: "A00-012-3AR",
   latitude: 6.18, longitude: 1.22, city: "Lomé", neighborhood: "Central", landmark: null, updatedAt: now,
 };
-const slots = [{ id: "slot-B", relayPointId: site.id, lockerCode: "B1", status: "OCCUPIED", updatedAt: now }];
+const grids = [
+  { id: "grid-A", relayPointId: site.id, gridCode: "A", label: "Main locker bank", active: true, updatedAt: now },
+  { id: "grid-B", relayPointId: site.id, gridCode: "B", label: "Side locker bank", active: true, updatedAt: now },
+];
+const parcelReference = require("../src/humanReference.ts").encodeReference("PARCEL", "000001");
+const locker = (id, lockerCode, gridId = "grid-A", status = "AVAILABLE") => ({
+  id, lockerCode, relayPointId: site.id, relayLockerGridId: gridId, status, updatedAt: now,
+  hasRecordedCustody: status === "OCCUPIED", availabilityReason: null, parcelReference: status === "OCCUPIED" ? parcelReference : null,
+});
+const slots = [
+  locker("slot-B", "B1", "grid-A", "OCCUPIED"),
+  ...["A2", "A3", "A4", "A5", "B2", "B3", "B4", "B5", "C1", "C2", "C3", "C4", "C5"]
+    .map(code => locker(`slot-${code}`, code)),
+  locker("slot-C", "X1", "grid-B"),
+  locker("slot-D", "X2", "grid-B"),
+];
+const secondSite = {
+  ...site, id: "site-B", name: "Harbor relay", neighborhood: "Bè-Kpota",
+  operatorUserId: "operator-B", operatorDisplayName: "Harbor operator", publicReference: null,
+};
+const secondGrids = [
+  { id: "harbor-main", relayPointId: secondSite.id, gridCode: "A", label: "Harbor lockers", active: true, updatedAt: now },
+  { id: "harbor-paused", relayPointId: secondSite.id, gridCode: "B", label: "Harbor spare lockers", active: false, updatedAt: now },
+];
+const secondLocker = (id, code, status, gridId = secondGrids[0].id) => ({
+  ...locker(id, code, gridId, status), relayPointId: secondSite.id,
+});
+const secondSlots = [
+  secondLocker("harbor-free-1", "D1", "AVAILABLE"), secondLocker("harbor-free-2", "D2", "AVAILABLE"),
+  secondLocker("harbor-occupied-1", "D3", "OCCUPIED"), secondLocker("harbor-occupied-2", "D4", "OCCUPIED"),
+  { ...secondLocker("harbor-broken", "D5", "MAINTENANCE"), availabilityReason: "JAMMED_LOCK", hasRecordedCustody: true },
+  secondLocker("harbor-paused", "E1", "AVAILABLE", secondGrids[1].id),
+];
 const mission = {
   id: "mission-A", publicReference: "D00-012-3YB", orderId: "order-A", relayPointId: site.id,
   status: "PICKED_UP_FROM_SELLER", destinationType: "RELAY_POINT", pickupAt: now, courierId: "courier-A", updatedAt: now,
 };
 const history = [], claims = new Map(), writes = [], errors = [], parcelSiteReads = [];
 let revision = 0, failReadback = false, loseDeposit = false, expired = false;
-const snapshot = () => ({ site, slots, history });
+const depositReady = (slot, banks) => slot.status === "AVAILABLE" && !slot.hasRecordedCustody &&
+  banks.find(grid => grid.id === slot.relayLockerGridId)?.active === true;
+function withCounts(row, lockers, banks) {
+  return { ...row, lockerCounts: {
+    available: lockers.filter(slot => depositReady(slot, banks)).length,
+    occupied: lockers.filter(slot => slot.status === "OCCUPIED" || slot.hasRecordedCustody).length,
+    broken: lockers.filter(slot => slot.status === "MAINTENANCE" && ["BROKEN_DOOR", "JAMMED_LOCK"].includes(slot.availabilityReason)).length,
+    paused: lockers.filter(slot => slot.status === "AVAILABLE" && !slot.hasRecordedCustody &&
+      banks.find(grid => grid.id === slot.relayLockerGridId)?.active === false).length,
+  } };
+}
+const snapshot = (row = site, lockers = slots, banks = grids, events = history) => ({
+  site: row, grids: banks, history: events,
+  slots: lockers.map(slot => ({ ...slot, acceptsDeposits: depositReady(slot, banks) })),
+});
+const setupReads = [];
+let directoryReads = 0;
 const stamp = () => new Date(Date.parse(now) + ++revision * 1000).toISOString();
 
 function reply(request) {
@@ -39,9 +87,17 @@ function reply(request) {
     parcelSiteReads.push(searchParams.get("relayPointId"));
     return json([]);
   }
-  if (route === "/api/admin/web/relay-sites" && method === "GET") return json([site]);
+  if (route === "/api/admin/web/relay-sites" && method === "GET") {
+    directoryReads++;
+    return json([withCounts(site, slots, grids), withCounts(secondSite, secondSlots, secondGrids)]);
+  }
   if (route === "/api/admin/web/relay-sites/site-A" && method === "GET") return json({ site, history: [] });
+  if (route === "/api/admin/web/relay-sites/site-B/setup") {
+    setupReads.push(secondSite.id);
+    return json(snapshot(secondSite, secondSlots, secondGrids, []));
+  }
   if (route === "/api/admin/web/relay-sites/site-A/setup") {
+    setupReads.push(site.id);
     if (failReadback && writes.length > 0) {
       failReadback = false;
       return json({ message: "Fixture readback unavailable" }, 503);
@@ -80,8 +136,30 @@ function reply(request) {
         assert.equal(body.expectedUpdatedAt, site.updatedAt);
         action = "CREATE_SLOT";
         site.updatedAt = stamp();
-        slots.push({ id: "slot-A", relayPointId: site.id, lockerCode: body.lockerCode, status: "AVAILABLE", updatedAt: site.updatedAt });
+        assert.equal(body.gridId, "grid-A");
+        slots.push({ ...locker("slot-A", body.lockerCode, body.gridId), updatedAt: site.updatedAt });
         after = { lockerId: "slot-A", lockerCode: body.lockerCode };
+      } else if (route.includes("/grids/") && route.endsWith("/availability")) {
+        const grid = grids.find(item => route.endsWith(`/grids/${item.id}/availability`));
+        assert.equal(method, "PUT");
+        assert.equal(body.expectedUpdatedAt, grid.updatedAt);
+        assert.equal(typeof body.active, "boolean");
+        action = "SET_GRID_AVAILABILITY";
+        before = { gridId: grid.id, gridCode: grid.gridCode, active: String(grid.active) };
+        grid.active = body.active;
+        grid.updatedAt = stamp();
+        after = { ...before, active: String(grid.active) };
+      } else if (route.includes("/slots/") && route.endsWith("/availability")) {
+        const slot = slots.find(item => route.endsWith(`/slots/${item.id}/availability`));
+        assert.equal(method, "PUT");
+        assert.equal(body.expectedUpdatedAt, slot.updatedAt);
+        assert.equal(body.maintenanceReason, body.status === "MAINTENANCE" ? "BROKEN_DOOR" : undefined);
+        action = "SET_SLOT_AVAILABILITY";
+        before = { lockerId: slot.id, lockerCode: slot.lockerCode, status: slot.status, availabilityReason: slot.availabilityReason };
+        slot.status = body.status;
+        slot.availabilityReason = body.maintenanceReason ?? null;
+        slot.updatedAt = stamp();
+        after = { ...before, status: slot.status, availabilityReason: slot.availabilityReason };
       } else if (route.endsWith("/deposits")) {
         assert.equal(method, "POST");
         assert.equal(body.physicalReceiptConfirmed, true);
@@ -92,6 +170,7 @@ function reply(request) {
         action = "SEQUO_DEPOSIT";
         before = { missionId: mission.id, lockerId: slot.id, status: mission.status };
         slot.status = "OCCUPIED";
+        slot.hasRecordedCustody = true;
         slot.updatedAt = stamp();
         mission.status = "DEPOSITED_AT_RELAY";
         mission.updatedAt = slot.updatedAt;
@@ -194,7 +273,7 @@ const server = http.createServer((request, response) => {
         assert.ok(parcelSiteReads.includes(site.id), "Opening a site fetches its custody records");
         assert.ok(parcelSiteReads.every(id => id === site.id), "Parcel custody reads are scoped to the selected site");
       }
-      await click("Slots");
+      await click("Lockers");
       await page.waitForSelector("#relay-panel-slots", { visible: true });
       await idle();
     };
@@ -202,7 +281,21 @@ const server = http.createServer((request, response) => {
     await page.goto(origin);
     await nav();
     assert.equal(await page.$eval("#relay-tab-slots", node => node.getAttribute("aria-selected")), "true");
-    assert.equal(await page.$('#relay-panel-slots button[aria-label="Manage slot B1"]'), null);
+    const lockerBoard = "#relay-panel-slots";
+    const mainGrid = `${lockerBoard} .locker-group:first-child`;
+    const sideGrid = `${lockerBoard} .locker-group:last-child`;
+    const inspector = "#relay-locker-details";
+    const openLocker = async (code, group = mainGrid) => page.evaluate((name, root) => {
+      const tile = [...document.querySelectorAll(`${root} .locker-door`)].find(node => node.querySelector("strong").textContent === name);
+      assertVisible(tile);
+      tile.click();
+      function assertVisible(node) { if (!node?.getClientRects().length) throw Error(`Missing locker ${name}`); }
+    }, code, group);
+    const lockerStatus = async (code, group = mainGrid) => page.evaluate((name, root) =>
+      [...document.querySelectorAll(`${root} .locker-door`)].find(node => node.querySelector("strong").textContent === name)?.dataset.state, code, group);
+    assert.equal(await lockerStatus("B1"), "OCCUPIED");
+    const position = await page.$eval(`${mainGrid} li:has([data-state="OCCUPIED"])`, node => [node.style.gridRow, node.style.gridColumn]);
+    assert.deepEqual(position, ["2", "1"], "The B1 door preserves its physical position");
     await click("Site & operator");
     await click("Edit site details");
     await field("Name", "Synthetic updated relay");
@@ -227,15 +320,16 @@ const server = http.createServer((request, response) => {
     await page.waitForSelector("#relay-operational-controls", { visible: true });
     await page.waitForFunction(() => document.querySelector("#relay-operational-controls h3")?.textContent === "Relay assignment and history");
 
-    await click("Slots");
-    await click("+ Add slot");
+    await click("Lockers");
+    await click("+ Add locker");
     const slotDialog = "dialog[open]";
-    await field("Location code", "A1", slotDialog);
+    await field("Locker code", "A1", slotDialog);
+    await page.select(`${slotDialog} select`, "grid-A");
     await field("Reason for the next action", "Physical shelf verified and labelled", slotDialog);
-    await click("Review new location", slotDialog);
+    await click("Review change", slotDialog);
     await idle();
     assert.equal(claims.size, 2);
-    assert.match(await page.$eval("#relay-panel-slots tbody", node => node.textContent), /A1\s*Available/);
+    assert.equal(await lockerStatus("A1"), "AVAILABLE");
 
     await click("Receive parcel");
     const receive = "#relay-panel-receive";
@@ -270,21 +364,115 @@ const server = http.createServer((request, response) => {
     await idle();
     assert.equal(claims.size, 3);
     assert.equal(await pending(), null);
-    assert.match(await page.$eval("#relay-panel-slots tbody", node => node.textContent), /A1\s*Occupied/);
+    assert.equal(await lockerStatus("A1"), "OCCUPIED");
     await click("Activity");
     const activityText = await page.$eval("#relay-panel-activity", node => node.textContent);
     assert.match(activityText, /Parcel received/);
     assert.match(activityText, /A00-012-3AR/);
-    assert.match(activityText, /Storage location · A1/);
+    assert.match(activityText, /Locker · A1/);
     assert.match(activityText, /Collected from merchant → Deposited at relay/);
     assert.doesNotMatch(activityText, /lockerId|missionId|parcelId|mission-A|parcel-A|PICKED_UP_FROM_SELLER/);
+
+    await click("Lockers");
+    await idle();
+    await openLocker("B1");
+    assert.match(await page.$eval(inspector, node => node.textContent), new RegExp(parcelReference));
+    await click("Report an issue", inspector);
+    await page.select(`${slotDialog} select`, "BROKEN_DOOR");
+    await field("Reason for the next action", "Door hinge damaged during pickup", slotDialog);
+    await click("Review change", slotDialog);
+    await idle();
+    assert.equal(await lockerStatus("B1"), "BROKEN");
+    assert.match(await page.$eval(inspector, node => node.textContent), /Parcel stored/);
+    assert.doesNotMatch(await page.$eval(inspector, node => node.textContent), /Restore locker/);
     if (process.env.RELAY_SCREENSHOT) await page.screenshot({ path: process.env.RELAY_SCREENSHOT, fullPage: true });
+
+    await click("Pause grid", mainGrid);
+    await field("Reason for the next action", "Safety check across the cabinet", slotDialog);
+    await click("Review change", slotDialog);
+    await idle();
+    assert.equal(await lockerStatus("A2"), "GRID_INACTIVE");
+    assert.equal(await lockerStatus("X1", sideGrid), "AVAILABLE");
+    assert.equal(await lockerStatus("B1"), "BROKEN");
+    assert.match(await page.$eval(mainGrid, node => node.textContent), /Parcels already stored can still be collected/);
+    await click("Resume grid", mainGrid);
+    await field("Reason for the next action", "Cabinet cleared after safety check", slotDialog);
+    await click("Review change", slotDialog);
+    await idle();
+    assert.equal(await lockerStatus("A2"), "AVAILABLE");
+    assert.equal(await lockerStatus("B1"), "BROKEN");
+
+    const stored = slots.find(slot => slot.id === "slot-B");
+    stored.hasRecordedCustody = false;
+    stored.parcelReference = null;
+    stored.updatedAt = stamp();
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await page.waitForFunction(() => document.querySelector("#relay-locker-details")?.textContent.includes("Restore locker"));
+    assert.match(await page.$eval(inspector, node => node.textContent), /Locker B1/);
+    await click("Restore locker", inspector);
+    await field("Reason for the next action", "Door repaired and empty locker checked", slotDialog);
+    await click("Review change", slotDialog);
+    await idle();
+    assert.equal(await lockerStatus("B1"), "AVAILABLE");
+    await page.click('.admin-language-switch button[aria-label="Français"]');
+    await page.waitForFunction(() => document.querySelector("#relay-tab-slots")?.textContent.includes("Casiers"));
+    assert.match(await page.$eval(inspector, node => node.textContent), /Casier B1.*Disponible/s);
+    await page.click('.admin-language-switch button[aria-label="English"]');
+
+    const switcherTrigger = ".relay-site-switcher-trigger";
+    const switcherPopup = ".relay-site-switcher-popup";
+    const switcherSearch = "#relay-site-switcher-search";
+    const switcherOptions = `${switcherPopup} .relay-site-switcher-option`;
+    const beforeOpen = directoryReads;
+    const secondSiteReadsBefore = setupReads.filter(id => id === secondSite.id).length;
+    // Simulate a deposit at another hub after its directory row was last loaded.
+    secondSlots[0].status = "OCCUPIED";
+    secondSlots[0].hasRecordedCustody = true;
+    const countsRefreshed = page.waitForResponse(response => new URL(response.url()).pathname === "/api/admin/web/relay-sites" && response.ok());
+    await page.click(switcherTrigger);
+    await page.waitForSelector(switcherSearch, { visible: true });
+    await countsRefreshed;
+    assert.equal(await page.$eval(switcherTrigger, node => node.getAttribute("aria-expanded")), "true");
+    assert.equal(await page.$$eval(switcherOptions, options => options.length), 2);
+    const harborOption = `${switcherOptions}[data-site-id="site-B"]`;
+    const harborChips = `${harborOption} .relay-site-switcher-counts`;
+    await page.waitForFunction(selector => /4\s+occupied/i.test(document.querySelector(selector)?.textContent ?? ""), {}, harborChips);
+    const harborCounts = await page.$eval(harborChips, node => node.textContent);
+    for (const chip of [/1\s+available/i, /4\s+occupied/i, /1\s+broken/i, /1\s+paused/i]) assert.match(harborCounts, chip);
+    assert.ok(directoryReads > beforeOpen, "The switcher refreshes the batched counts when opened");
+    assert.equal(setupReads.filter(id => id === secondSite.id).length, secondSiteReadsBefore, "Opening the switcher does not fetch another hub's setup");
+
+    if (process.env.RELAY_SWITCHER_SCREENSHOT) await page.screenshot({ path: process.env.RELAY_SWITCHER_SCREENSHOT, fullPage: true });
+
+    await page.type(switcherSearch, "be-kpota");
+    await page.waitForFunction(selector => document.querySelectorAll(selector).length === 1, {}, switcherOptions);
+    await page.keyboard.press("Tab");
+    assert.equal(await page.evaluate(() => document.activeElement?.dataset.siteId), secondSite.id);
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.querySelector(".relay-site-switcher-trigger")?.textContent.includes("Harbor relay"));
+    await page.waitForFunction(() => document.querySelector("#relay-panel-slots")?.textContent.includes("Harbor lockers"));
+    assert.equal(await page.$eval("#relay-tab-slots", node => node.getAttribute("aria-selected")), "true");
+    assert.doesNotMatch(await page.$eval("#relay-panel-slots", node => node.textContent), /Main locker bank|Locker B1/);
+
+    await page.click(switcherTrigger);
+    await page.waitForSelector(switcherSearch, { visible: true });
+    await page.keyboard.press("Escape");
+    assert.equal(await page.$eval(switcherTrigger, node => node.getAttribute("aria-expanded")), "false");
+    assert.equal(await page.evaluate(selector => document.activeElement?.matches(selector), switcherTrigger), true);
+
+    await page.click('.admin-language-switch button[aria-label="Français"]');
+    await page.waitForFunction(selector => document.querySelector(selector)?.getAttribute("aria-label")?.includes("Changer de point relais"), {}, switcherTrigger);
+    await page.click(switcherTrigger);
+    await page.waitForSelector(switcherSearch, { visible: true });
+    assert.match(await page.$eval(harborChips, node => node.textContent), /1 libre.*4 occupés.*1 en panne.*1 en pause/s);
+    await page.keyboard.press("Escape");
+    await page.click('.admin-language-switch button[aria-label="English"]');
 
     expired = true;
     await click("Refresh relay point");
     await page.waitForFunction(() => !document.querySelector(".relay-administration"));
     assert.deepEqual(errors, []);
-    console.log("PASS: Relay tabs, operator workspace, site update cancellation and history retry, slot setup, site-matched receipt, physical proof and reason, frozen retry after reload, actor history, and expired-session clearing.");
+    console.log("PASS: Relay workspace, hub switching and live counts, real status on the locker grid, site-scoped pause and resume, reasons, occupied locker issue, preserved parcel, automatic refresh, repair, bilingual labels, physical receipt retry, activity and expired-session clearing.");
 
   } finally {
     await browser.close();

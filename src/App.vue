@@ -2043,6 +2043,10 @@ async function openWorkspaceControl(controlId: string, values: Record<string, un
     return;
   }
   if (activeSection.value === "relay") {
+    if (controlId === "relay-logical-slots" && typeof values.relayPointId === "string") {
+      relayAdministration.value?.openLockers(values.relayPointId);
+      return;
+    }
     relayAdministration.value?.showOperations(controlId);
     await nextTick();
     if (activeSection.value !== "relay") return;
@@ -3533,6 +3537,7 @@ function onWorkspaceLocation() {
             :actor-id="currentUser.id"
             :roles="currentUser.roles"
             :operations-working="workspaceWorking"
+            :refresh-key="controlRefreshKey"
             @changed="onControlChanged"
             @open-control="openWorkspaceControl"
             @open-account="openUserAccount"

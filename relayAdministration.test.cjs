@@ -54,3 +54,42 @@ test('malformed or foreign response identities never become current site or miss
   assert.throws(() => contract.parseRelayMission(m, 'mission-B'));
   assert.throws(() => contract.parseRelayMission({ ...m, updatedAt: null }, 'mission-A'));
 });
+test('a grid change scopes the frozen retry to the selected grid and its exact revision', () => {
+  const expectedUpdatedAt = '2026-11-08T09:00:00.123456Z';
+  const intent = relayIntent('SET_GRID_AVAILABILITY', 'admin-A', 'site-A', {
+    active: false, reason: 'Safety inspection', expectedUpdatedAt,
+  }, 'grid A');
+  assert.equal(intent.path, '/api/admin/web/relay-sites/site-A/grids/grid%20A/availability');
+  assert.equal(intent.method, 'PUT');
+  assert.equal(intent.body.expectedUpdatedAt, expectedUpdatedAt);
+  assert.equal(validRelayIntent(JSON.parse(JSON.stringify(intent)), 'admin-A'), true);
+  assert.equal(validRelayIntent({ ...intent, path: intent.path.replace('/grids/', '/slots/') }, 'admin-A'), false);
+  assert.throws(() => relayIntent('SET_GRID_AVAILABILITY', 'admin-A', 'site-A', { reason: 'Safety inspection' }));
+});
+test('locker health, recorded custody, and grid availability remain independent', () => {
+  const free = { status: 'AVAILABLE', acceptsDeposits: true, hasRecordedCustody: false };
+  const staleFree = { ...free, hasRecordedCustody: true };
+  const brokenWithParcel = { status: 'MAINTENANCE', availabilityReason: 'BROKEN_DOOR', hasRecordedCustody: true };
+  assert.equal(contract.lockerState(free, { active: true }), 'AVAILABLE');
+  assert.equal(contract.lockerState(free, { active: false }), 'GRID_INACTIVE');
+  assert.equal(contract.lockerAcceptsDeposit(free, { active: false }), false);
+  assert.equal(contract.lockerState({ ...free, acceptsDeposits: false }), 'UNAVAILABLE');
+  assert.equal(contract.lockerState(staleFree, { active: true }), 'OCCUPIED');
+  assert.equal(contract.lockerAcceptsDeposit(staleFree, { active: true }), false);
+  assert.equal(contract.lockerState(brokenWithParcel, { active: false }), 'BROKEN');
+  assert.equal(contract.lockerHasParcel(brokenWithParcel), true);
+  assert.equal(contract.lockerAcceptsDeposit(brokenWithParcel, { active: true }), false);
+  assert.equal(contract.lockerState({ status: 'MAINTENANCE', availabilityReason: 'WRONG_CONTENTS' }), 'MAINTENANCE');
+  assert.equal(contract.canChangeLockerAvailability({ status: 'OCCUPIED' }), false);
+  assert.equal(contract.canChangeLockerAvailability({ status: 'OCCUPIED', hasRecordedCustody: true }), true);
+});
+test('grid responses require a site-owned grid and recorded slot eligibility flags', () => {
+  const updatedAt = '2026-11-08T09:00:00.123456Z';
+  const site = { id: 'site-A', name: 'Relay', status: 'ACTIVE', operatorUserId: null, city: null, neighborhood: null, landmark: null, latitude: null, longitude: null, updatedAt };
+  const grid = { id: 'grid-A', relayPointId: site.id, gridCode: 'G1', label: 'East cabinet', active: true, updatedAt };
+  const slot = { id: 'slot-A', relayPointId: site.id, relayLockerGridId: grid.id, lockerCode: 'A01', status: 'AVAILABLE', updatedAt, acceptsDeposits: true, hasRecordedCustody: false };
+  const setup = { site, grids: [grid], slots: [slot], history: [] };
+  assert.equal(contract.parseRelaySetup(setup, site.id).grids[0].updatedAt, updatedAt);
+  assert.throws(() => contract.parseRelaySetup({ ...setup, grids: [{ ...grid, relayPointId: 'site-B' }] }, site.id));
+  assert.throws(() => contract.parseRelaySetup({ ...setup, slots: [{ ...slot, acceptsDeposits: undefined }] }, site.id));
+});

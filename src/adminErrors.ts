@@ -105,6 +105,8 @@ const businessMessages: Readonly<Record<string, readonly [string, string]>> = {
   partner_application_changed: ['This application changed. Refresh its current review.', 'Cette candidature a changé. Actualisez le dossier.'],
   partner_identity_conflict: ['These contact details belong to different accounts. Review them before continuing.', 'Ces coordonnées correspondent à des comptes différents. Vérifiez-les avant de poursuivre.'],
   partner_retry_conflict: ['This retry differs from the saved action. Review its history before continuing.', 'Cette relance diffère de l’action enregistrée. Consultez son historique avant de poursuivre.'],
+  relay_locker_custody_active: ['This locker still has a parcel. Complete its recorded pickup before restoring it.', 'Ce casier contient encore un colis. Terminez son retrait enregistré avant de le remettre en service.'],
+  relay_locker_custody_unverified: ['Check this locker’s parcel records before changing its availability.', 'Vérifiez le registre des colis de ce casier avant de modifier sa disponibilité.'],
 }
 
 export function appendRequestId(message: string, cause: unknown): string {
