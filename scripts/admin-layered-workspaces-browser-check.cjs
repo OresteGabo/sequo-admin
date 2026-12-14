@@ -17,6 +17,7 @@ const workforceHistory = [
   { id: 'hidden-workforce-event-1', action: 'SET_WORKFORCE', beforeValue: 'Freelancer', afterValue: 'SequoSalaried',
     reason: 'Prior work arrangement', createdAt: '2026-03-01T10:00:00Z' },
 ]
+const availabilityPath = `/api/delivery/missions/couriers/${courier.id}/availability`
 const staff = { id: 'fixture-staff', publicReference: 'A12-345-6BJ', displayName: 'Fixture staff', active: true, roles: ['ADMIN'], status: 'ACTIVE', updatedAt: '2026-03-05T13:10:00Z' }
 const missionBase = {
   orderId: 'fixture-order', orderReference: 'C12-345-6E6', deliveryMode: 'STANDARD', destinationType: 'CUSTOMER_ADDRESS',
@@ -90,8 +91,9 @@ const server = http.createServer(async (request, response) => {
     return json(status ? missions.filter(mission => mission.status === status) : missions)
   }
   if (pathname === '/api/admin/web/rider-roster') return json({ riders: [
-    { ...courier, vehicleType: 'Moto', dispatchStatus: 'AVAILABLE', paused: false, missions: [], completedMissionCount: 2 },
+    { ...courier, userId: staff.id, vehicleType: 'Moto', dispatchStatus: 'AVAILABLE', paused: false, missions: [], completedMissionCount: 2 },
   ] })
+  if (pathname === availabilityPath) return json({ courierId: courier.id, status: 'ACTIVE', paused: false, updatedAt: staff.updatedAt })
   if (pathname === '/api/admin/web/couriers') return json([courier])
   if (pathname === `/api/admin/web/couriers/${courier.id}`) return json({
     courier: { ...courier, vehicleType: 'Moto', activeMissionCount: 0, rawWorkforceType: 'HIDDEN_RAW_WORKFORCE' },
@@ -331,6 +333,56 @@ async function run() {
     await waitForText(page, 'Modifications du contrat')
     await page.click('.admin-language-switch button[aria-label="English"]')
 
+    const riderTabs = '.record-pane-nav [role="tab"]'
+    const selectedRiderTab = `${riderTabs}[aria-selected="true"]`
+    const tabSummary = await page.$$eval(riderTabs, tabs => tabs.map(tab => {
+      const panel = document.getElementById(tab.getAttribute('aria-controls'))
+      return { label: tab.textContent.trim(), selected: tab.getAttribute('aria-selected') === 'true',
+        tabIndex: tab.tabIndex, inTablist: Boolean(tab.closest('[role="tablist"]')),
+        panelLinked: panel?.getAttribute('role') === 'tabpanel' && panel?.getAttribute('aria-labelledby') === tab.id,
+        panelVisible: Boolean(panel?.getClientRects().length) }
+    }))
+    assert.deepEqual(tabSummary.map(tab => tab.label), [
+      'Rider details', 'Availability', 'Delivery history', 'Recorded pay', 'Edit profile', 'Enrollment history',
+    ])
+    assert.ok(tabSummary.every(tab => tab.inTablist && tab.panelLinked))
+    assert.deepEqual(tabSummary.filter(tab => tab.selected && tab.panelVisible && tab.tabIndex === 0).map(tab => tab.label), ['Rider details'])
+    assert.ok(tabSummary.slice(1).every(tab => !tab.selected && !tab.panelVisible && tab.tabIndex === -1))
+
+    const focusedLabel = () => page.evaluate(() => document.activeElement?.textContent.trim())
+    const availabilityReads = requestLog.filter(item => item.pathname === availabilityPath).length
+    await page.focus(selectedRiderTab)
+    await page.keyboard.press('End')
+    assert.equal(await focusedLabel(), 'Enrollment history')
+    await page.keyboard.press('ArrowRight')
+    assert.equal(await focusedLabel(), 'Rider details')
+    await page.keyboard.press('ArrowLeft')
+    assert.equal(await focusedLabel(), 'Enrollment history')
+    await page.keyboard.press('Home')
+    await page.keyboard.press('ArrowRight')
+    assert.equal(await focusedLabel(), 'Availability')
+    assert.equal(await page.$eval(selectedRiderTab, tab => tab.textContent.trim()), 'Rider details')
+    assert.equal(requestLog.filter(item => item.pathname === availabilityPath).length, availabilityReads)
+    await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname === availabilityPath && response.ok()),
+      page.keyboard.press('Enter'),
+    ])
+    await waitForText(page, 'Dispatch availability')
+    assert.equal(await page.$eval(selectedRiderTab, tab => tab.textContent.trim()), 'Availability')
+    assert.equal(await visibleCount(page, '.workspace-layer [role="tabpanel"]'), 1)
+    await page.keyboard.press('Home')
+    await page.keyboard.press('Space')
+    await waitForText(page, 'Employment type')
+    assert.equal(await page.$eval(selectedRiderTab, tab => tab.textContent.trim()), 'Rider details')
+
+    const linkedAccount = await page.waitForSelector('::-p-aria(View linked account[role="button"])', { visible: true })
+    assert.equal(await linkedAccount.evaluate(link => link.closest('[role="tablist"]') === null), true)
+    await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname === '/api/admin/web/users/fixture-staff/access' && response.ok()),
+      linkedAccount.click(),
+    ])
+    await waitForText(page, 'User account details')
+
     await page.goto(`${origin}/#users`)
     await waitForText(page, 'Fixture staff')
     assert.equal(await visibleCount(page, '.action-form'), 0)
@@ -352,6 +404,14 @@ async function run() {
     await operator.waitForSelector('.workspace-tool-picker select', { visible: true })
     assert.equal(await operator.$eval('.workspace-tool-picker select', select => select.textContent.includes('Add personnel account')), false)
 
+    await operator.goto(`${origin}/#riders`)
+    await waitForText(operator, 'Fixture courier')
+    await button(operator, 'Rider details').click()
+    await operator.waitForSelector(selectedRiderTab, { visible: true })
+    const operatorTabs = await operator.$$eval(riderTabs, tabs => tabs.map(tab => tab.textContent.trim()))
+    assert.ok(operatorTabs.includes('Enrollment history'))
+    assert.ok(!operatorTabs.includes('Edit profile'))
+
     const outsider = await newFixturePage(browser, origin, 'fixture-customer', errors)
     await outsider.goto(`${origin}/#deliveries`)
     await waitForText(outsider, 'This account is not allowed to use SEQUO Admin.')
@@ -359,7 +419,7 @@ async function run() {
     assert.equal(requestLog.some(item => item.method !== 'GET' && item.pathname !== '/api/references/resolve'), false)
 
     assert.deepEqual(errors, [])
-    console.log('PASS layered Deliveries, Riders and Accounts, reports and curated rider history, isolated role controls, and zero operational writes')
+    console.log('PASS layered Deliveries, Riders and Accounts, reports, curated rider history and keyboard tabs, isolated role controls, and zero operational writes')
   } finally {
     await browser?.close()
     server.close()

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, useId } from 'vue'
 import AdminProductMediaPanel from './AdminProductMediaPanel.vue'
 import CatalogOptionsEditor from './CatalogOptionsEditor.vue'
 import OperationsControlPanel from './OperationsControlPanel.vue'
@@ -21,7 +21,11 @@ const props = defineProps<{
   initialPane?: 'options' | RiderRosterPane
 }>()
 const emit = defineEmits<{ changed: []; openMission: [missionId: string]; openAccount: [userId: string] }>()
-const pane = ref<string>(props.initialPane ?? 'details')
+const requestedPane = ref<string>(props.initialPane ?? 'details')
+const focusedTab = ref<string>()
+const tabGroupId = useId()
+const tabId = (id: string) => `${tabGroupId}-tab-${id}`
+const panelId = (id: string) => `${tabGroupId}-panel-${id}`
 const controls = ref<InstanceType<typeof OperationsControlPanel>>()
 const media = ref<InstanceType<typeof AdminProductMediaPanel>>()
 const options = ref<InstanceType<typeof CatalogOptionsEditor>>()
@@ -39,6 +43,29 @@ const panes = computed(() => isProduct.value ? [
   ...(isOwner(props.roles) ? [{ id: 'profile', label: t('Edit profile', 'Modifier le profil') }] : []),
   ...(props.linkedUserId ? [{ id: 'enrollment', label: t('Enrollment history', 'Historique d’inscription') }] : []),
 ])
+const pane = computed(() => panes.value.some(item => item.id === requestedPane.value) ? requestedPane.value : 'details')
+const inactivePanes = computed(() => panes.value.filter(item => item.id !== pane.value))
+
+function resetTabFocus(event: FocusEvent) {
+  const tablist = event.currentTarget as HTMLElement
+  if (!(event.relatedTarget instanceof Node) || !tablist.contains(event.relatedTarget)) focusedTab.value = undefined
+}
+
+function moveTabFocus(event: KeyboardEvent, index: number) {
+  if (working.value) return
+  const last = panes.value.length - 1
+  const positions: Record<string, number> = {
+    ArrowLeft: index === 0 ? last : index - 1,
+    ArrowRight: index === last ? 0 : index + 1,
+    Home: 0,
+    End: last,
+  }
+  if (!Object.hasOwn(positions, event.key)) return
+  event.preventDefault()
+  const next = panes.value[positions[event.key]!]
+  if (next) document.getElementById(tabId(next.id))?.focus()
+}
+
 const controlId = computed(() => {
   if (isProduct.value) return 'catalog-products'
   if (pane.value === 'availability') return 'courier-availability'
@@ -65,33 +92,76 @@ defineExpose({ working })
   <p v-if="isProduct && merchantName" class="subtle">
     {{ t('Shop', 'Boutique') }} · <strong>{{ merchantName }}</strong>
   </p>
-  <nav class="record-pane-nav" :aria-label="t('Selected record tools', 'Outils du dossier sélectionné')">
-    <button v-for="item in panes" :key="item.id" class="secondary" type="button"
-      :aria-current="pane === item.id ? 'page' : undefined"
-      :disabled="working && pane !== item.id" @click="pane = item.id">
-      {{ item.label }}
-    </button>
+  <div class="record-pane-nav">
+    <div class="record-tablist" role="tablist"
+      :aria-label="isProduct ? t('Product sections', 'Sections du produit') : t('Rider sections', 'Sections du livreur')"
+      @focusout="resetTabFocus">
+      <button v-for="(item, index) in panes" :id="tabId(item.id)" :key="item.id" class="record-tab" type="button" role="tab"
+        :aria-controls="panelId(item.id)" :aria-selected="pane === item.id" :tabindex="(focusedTab ?? pane) === item.id ? 0 : -1"
+        :disabled="working && pane !== item.id" @click="requestedPane = item.id"
+        @focus="focusedTab = item.id" @keydown="moveTabFocus($event, index)">
+        {{ item.label }}
+      </button>
+    </div>
     <button v-if="!isProduct && pane === 'details' && linkedUserId" class="text-button" type="button" :disabled="working"
       @click="emit('openAccount', linkedUserId)">
       {{ t('View linked account', 'Voir le compte associé') }}
     </button>
-  </nav>
-  <AdminProductMediaPanel v-if="isProduct && pane === 'photos'" ref="media"
-    :request="request" :actor-id="actorId" :product-id="recordId" @changed="emit('changed')" />
-  <CatalogOptionsEditor v-else-if="isProduct && pane === 'options'" ref="options"
-    :request="request" :actor-id="actorId" :product-id="recordId" @changed="emit('changed')" />
-  <template v-else>
-    <OperationsControlPanel ref="controls" :key="controlId" :category="category" :actor-id="actorId"
-      :roles="roles" :request="request" :refresh-key="refreshKey" :control-ids="[controlId]"
-      :initial-control="controlId" :record-id="isProduct ? recordId : undefined"
-      :initial-values="isProduct ? { includeArchived: true } : undefined" :record-values="recordValues"
-      :action-ids="isProduct ? ['edit', 'archive'] : undefined" :open-records="pane === 'deliveries'"
-      tool-layer @changed="emit('changed')" @record-opened="openHistoryMission" />
-    <RiderPayHistory v-if="pane === 'pay'" :courier-id="recordId" :request="request" />
-  </template>
+  </div>
+  <div v-for="item in inactivePanes" :id="panelId(item.id)" :key="item.id" role="tabpanel"
+    :aria-labelledby="tabId(item.id)" hidden />
+  <section :id="panelId(pane)" role="tabpanel" :aria-labelledby="tabId(pane)" tabindex="0">
+    <AdminProductMediaPanel v-if="isProduct && pane === 'photos'" ref="media"
+      :request="request" :actor-id="actorId" :product-id="recordId" @changed="emit('changed')" />
+    <CatalogOptionsEditor v-else-if="isProduct && pane === 'options'" ref="options"
+      :request="request" :actor-id="actorId" :product-id="recordId" @changed="emit('changed')" />
+    <template v-else>
+      <OperationsControlPanel ref="controls" :key="controlId" :category="category" :actor-id="actorId"
+        :roles="roles" :request="request" :refresh-key="refreshKey" :control-ids="[controlId]"
+        :initial-control="controlId" :record-id="isProduct ? recordId : undefined"
+        :initial-values="isProduct ? { includeArchived: true } : undefined" :record-values="recordValues"
+        :action-ids="isProduct ? ['edit', 'archive'] : undefined" :open-records="pane === 'deliveries'"
+        tool-layer @changed="emit('changed')" @record-opened="openHistoryMission" />
+      <RiderPayHistory v-if="pane === 'pay'" :courier-id="recordId" :request="request" />
+    </template>
+  </section>
 </template>
 
 <style scoped>
-.record-pane-nav { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
-.record-pane-nav [aria-current] { border-color: var(--accent, #8b6225); background: var(--surface-dim, #efede5); }
+.record-pane-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .3rem .9rem;
+  margin-bottom: 1rem;
+  border-bottom: 1px solid var(--line);
+}
+.record-pane-nav > .text-button { margin-inline-start: auto; }
+.record-tablist {
+  display: flex;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+}
+.record-tablist .record-tab {
+  flex: 0 0 auto;
+  min-height: 42px;
+  padding: .5rem .85rem;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+.record-tablist .record-tab:not(:disabled):hover { background: var(--dispatch-tint); color: var(--ink); }
+.record-tablist .record-tab[aria-selected="true"] {
+  border-bottom-color: var(--dispatch-row-marker);
+  color: var(--ink);
+  font-weight: 700;
+}
+.record-tablist .record-tab:focus-visible {
+  outline: 2px solid var(--dispatch-focus);
+  outline-offset: -4px;
+}
 </style>

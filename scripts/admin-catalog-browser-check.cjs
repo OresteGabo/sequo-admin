@@ -214,11 +214,11 @@ async function verify() {
       assert.deepEqual(await page.$eval(actionSelector, element => [...element.options].map(option => option.value).filter(Boolean)), ['edit', 'archive'])
       await Promise.all([
         waitForApi(page, `/api/admin/web/catalog/products/${product.id}/media`, () => true),
-        button(page, 'Photos and publication').click(),
+        page.locator('::-p-aria(Photos and publication[role="tab"])').click(),
       ])
       await Promise.all([
         waitForApi(page, `${productPath}/${product.id}/customizations`, query => query.get('includeInactive') === 'true'),
-        button(page, 'Product options').click(),
+        page.locator('::-p-aria(Product options[role="tab"])').click(),
       ])
       await page.keyboard.press('Escape')
       await page.waitForSelector('.workspace-layer', { hidden: true })
