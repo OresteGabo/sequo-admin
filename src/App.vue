@@ -1718,7 +1718,8 @@ function clearSession() {
         key.startsWith("sequo_catalog_options_pending:") ||
         key.startsWith("sequo_store_pending:") ||
         key.startsWith("sequo_admin_enrollment_pending:") ||
-        key.startsWith("sequo_relay_admin_pending:"),
+        key.startsWith("sequo_relay_admin_pending:") ||
+        key.startsWith("sequo_cooperative_pending:"),
     )
     .forEach((key) => sessionStorage.removeItem(key));
 }

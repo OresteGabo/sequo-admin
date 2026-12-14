@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
 import OperationsControlPanel from './OperationsControlPanel.vue'
+import AdminCooperativeForm from './AdminCooperativeForm.vue'
 import type { AdminControlRequest } from './adminControls'
+import { hasAdminAccess } from './adminPermissions'
 import { t } from './adminLocale'
 import BenefitPolicyPanel from './BenefitPolicyPanel.vue'
+import { asCooperative, type CooperativeRecord } from './cooperativeForm'
 
 const props = defineProps<{
   category: 'cooperatives' | 'negotiations' | 'benefits'
@@ -16,9 +19,16 @@ const emit = defineEmits<{ changed: [] }>()
 const cooperatives = computed(() => props.category === 'cooperatives')
 const benefits = computed(() => props.category === 'benefits')
 const directoryControl = computed(() => cooperatives.value ? 'cooperative-directory' : benefits.value ? 'subscription-plans' : 'negotiation-oversight')
-const layer = ref<{ kind: 'record'; id: string; label?: string } | { kind: 'create' | 'grouped' | 'policy' } | null>(null)
+
+type WorkspaceLayer = { kind: 'record'; id: string; label?: string } |
+  { kind: 'members'; cooperative: CooperativeRecord } | { kind: 'create' | 'grouped' | 'policy' }
+const layer = ref<WorkspaceLayer | null>(null)
+const canWriteCooperative = computed(() => cooperatives.value && hasAdminAccess(props.roles))
+const form = ref<InstanceType<typeof AdminCooperativeForm> | null>(null)
+const notice = ref<(() => string)>()
 const detail = ref<InstanceType<typeof OperationsControlPanel> | null>(null)
 const heading = ref<HTMLElement | null>(null)
+const working = computed(() => Boolean(form.value?.busy || detail.value?.working))
 let returnFocus: HTMLElement | null = null
 
 const detailControl = computed(() => layer.value?.kind === 'grouped' ? 'consolidations' :
@@ -27,8 +37,7 @@ const recordValues = computed(() => {
   if (layer.value?.kind !== 'record' || benefits.value) return
   return cooperatives.value ? { cooperativeId: layer.value.id } : { threadId: layer.value.id }
 })
-const actionIds = computed(() => layer.value?.kind === 'create' ? ['create'] :
-  layer.value?.kind === 'record' && cooperatives.value ? ['add-member', 'review'] : [])
+const actionIds = computed(() => layer.value?.kind === 'record' && canWriteCooperative.value ? ['review'] : [])
 const title = computed(() => {
   const current = layer.value
   if (current?.kind === 'record') {
@@ -37,12 +46,15 @@ const title = computed(() => {
     return benefits.value ? t('Subscription plan', 'Abonnement') : t('Negotiation history', 'Historique de la négociation')
   }
   if (current?.kind === 'create') return t('Add cooperative', 'Ajouter une coopérative')
+  if (current?.kind === 'members') return t('Add merchants', 'Ajouter des commerçants')
   if (current?.kind === 'policy') return t('Benefits policy', 'Politique des avantages')
   return t('Grouped orders and packages', 'Commandes groupées et colis')
 })
 
-function open(next: NonNullable<typeof layer.value>) {
-  returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+function open(next: WorkspaceLayer) {
+  if (working.value) return
+  if (!layer.value) returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  notice.value = undefined
   layer.value = next
   void nextTick(() => heading.value?.focus())
 }
@@ -51,9 +63,27 @@ function openRecord(row: Record<string, unknown>) {
   const label = cooperatives.value || benefits.value ? row.name : row.productName
   open({ kind: 'record', id: row.id, label: typeof label === 'string' ? label : undefined })
 }
+function addMerchants(row: Record<string, unknown>) {
+  const cooperative = asCooperative(row)
+  if (cooperative && canWriteCooperative.value) open({ kind: 'members', cooperative })
+}
+function savedCooperative(record: CooperativeRecord) {
+  const isNew = layer.value?.kind === 'create'
+  layer.value = { kind: 'record', id: record.id, label: record.name }
+  notice.value = isNew
+    ? () => t('Cooperative created.', 'Coopérative créée.')
+    : () => t('Merchant membership saved.', 'Commerçants enregistrés.')
+  emit('changed')
+  void nextTick(() => heading.value?.focus())
+}
 function close() {
-  if (detail.value?.working) return
+  if (working.value) return
+  if (layer.value?.kind === 'members') {
+    openRecord(layer.value.cooperative)
+    return
+  }
   layer.value = null
+  notice.value = undefined
   void nextTick(() => returnFocus?.focus())
 }
 </script>
@@ -62,7 +92,7 @@ function close() {
   <div v-show="!layer">
     <div v-if="cooperatives" class="record-workspace-actions">
       <button class="secondary" type="button" @click="open({ kind: 'grouped' })">{{ t('Grouped orders', 'Commandes groupées') }}</button>
-      <button type="button" @click="open({ kind: 'create' })">{{ t('+ Add cooperative', '+ Ajouter une coopérative') }}</button>
+      <button v-if="canWriteCooperative" type="button" @click="open({ kind: 'create' })">{{ t('+ Add cooperative', '+ Ajouter une coopérative') }}</button>
     </div>
     <div v-else-if="benefits" class="record-workspace-actions">
       <button class="secondary" type="button" @click="open({ kind: 'policy' })">{{ t('Subscription and referral policy', 'Politique d’abonnement et de parrainage') }}</button>
@@ -83,11 +113,26 @@ function close() {
   </div>
   <section v-if="layer" class="workspace-layer" aria-labelledby="selected-contract-record">
     <header class="workspace-layer-header">
-      <button class="secondary" type="button" :disabled="detail?.working" @click="close">{{ cooperatives ? t('Back to cooperatives', 'Retour aux coopératives') : benefits ? t('Back to benefits', 'Retour aux avantages') : t('Back to negotiations', 'Retour aux négociations') }}</button>
+      <button class="secondary" type="button" :disabled="working" @click="close">
+        {{ layer.kind === 'members' ? t('Back to cooperative', 'Retour à la coopérative')
+          : cooperatives ? t('Back to cooperatives', 'Retour aux coopératives')
+            : benefits ? t('Back to benefits', 'Retour aux avantages') : t('Back to negotiations', 'Retour aux négociations') }}
+      </button>
       <h2 id="selected-contract-record" ref="heading" tabindex="-1">{{ title }}</h2>
     </header>
+    <p v-if="notice" class="notice-text" role="status">{{ notice() }}</p>
+    <p v-if="layer.kind === 'members'" class="subtle">{{ layer.cooperative.name }}</p>
+    <AdminCooperativeForm
+      v-if="layer.kind === 'create' || layer.kind === 'members'"
+      ref="form"
+      :actor-id="actorId"
+      :request="request"
+      :cooperative="layer.kind === 'members' ? layer.cooperative : undefined"
+      @saved="savedCooperative"
+      @cancel="close"
+    />
     <OperationsControlPanel
-      v-if="layer.kind !== 'policy'"
+      v-else-if="layer.kind !== 'policy'"
       ref="detail"
       :category="category"
       :control-ids="[detailControl]"
@@ -95,14 +140,19 @@ function close() {
       :record-id="(cooperatives || benefits) && layer.kind === 'record' ? layer.id : undefined"
       :record-values="recordValues"
       :initial-control="detailControl"
-      :initial-action="layer.kind === 'create' ? 'create' : undefined"
       :request="request"
       :actor-id="actorId"
       :roles="roles"
       :refresh-key="refreshKey"
       tool-layer
       @changed="emit('changed')"
-    />
+    >
+      <template v-if="canWriteCooperative && layer.kind === 'record'" #record-context="{ record }">
+        <button type="button" class="secondary" :disabled="detail?.working" @click="addMerchants(record)">
+          {{ t('Add merchants', 'Ajouter des commerçants') }}
+        </button>
+      </template>
+    </OperationsControlPanel>
     <BenefitPolicyPanel
       v-if="benefits"
       :request="request"

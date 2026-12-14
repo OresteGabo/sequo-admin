@@ -146,7 +146,8 @@ export const adminRecordDetails: Record<string, readonly RecordSection[]> = {
     },
     {
       title: ['Merchant members', 'Commerçants membres'], path: 'members',
-      fields: [['merchantId', 'Merchant reference', 'Référence du commerçant'], ['role', 'Role', 'Rôle', 'code']],
+      fields: [['merchantName', 'Merchant', 'Commerçant'], ['merchantId', 'Merchant reference', 'Référence du commerçant'],
+        ['role', 'Role', 'Rôle', 'code']],
     },
     {
       title: ['Decisions', 'Décisions'], path: 'history', timeline: true,
