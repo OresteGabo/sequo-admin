@@ -799,6 +799,10 @@ defineExpose({ openSite, openLockers, showOperations, handoffWorking });
 .relay-tabs button:hover, .relay-tabs button[aria-selected="true"] { color: var(--ink); background: transparent; }
 .relay-tabs button[aria-selected="true"] { border-color: var(--green); font-weight: 700; }
 .relay-panel { padding: 0; overflow: hidden; }
+@media (min-width: 1120px) and (min-height: 480px) {
+  /* Keep the viewport as the locker inspector’s scroll container. */
+  #relay-panel-slots { overflow: visible; overflow: clip; }
+}
 .relay-panel-heading {
   display: flex;
   flex-wrap: wrap;

@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { formatAdminDateTime, t } from './adminLocale'
 import { isValidReference, normalizeReference } from './humanReference'
+import { revealStackedRecord } from './recordPreview'
 import {
   canChangeLockerAvailability, lockerAcceptsDeposit, lockerDoorPositions, lockerGridLabels, lockerHasParcel,
   lockerState, maintenanceOptions, maintenanceReasons,
@@ -68,6 +69,7 @@ function slotStatus(slot: RelaySlot, grid?: RelayGrid) {
 function selectLocker(id: string, event: MouseEvent) {
   selectedId.value = selectedId.value === id ? null : id
   lastTile = event.currentTarget as HTMLButtonElement
+  if (selectedId.value) revealStackedRecord(event)
 }
 function closeDetails() {
   selectedId.value = null
@@ -76,7 +78,7 @@ function closeDetails() {
 </script>
 
 <template>
-  <div class="locker-workspace" :class="{ 'has-selection': selected }">
+  <div class="locker-workspace record-split-view" :class="{ 'has-selection': selected }">
     <div class="locker-groups">
       <section v-for="group in lockerGroups" :key="group.key" class="locker-group">
         <header class="locker-group-heading">
@@ -110,7 +112,7 @@ function closeDetails() {
         </ul>
       </section>
     </div>
-    <aside v-show="selected" id="relay-locker-details" class="locker-inspector" aria-labelledby="relay-locker-heading">
+    <aside v-show="selected" id="relay-locker-details" class="locker-inspector record-preview" tabindex="-1" aria-labelledby="relay-locker-heading">
       <template v-if="selected && selectedState">
         <header class="locker-group-heading">
           <h3 id="relay-locker-heading">{{ t('Locker', 'Casier') }} {{ selected.lockerCode }}</h3>
@@ -230,6 +232,13 @@ function closeDetails() {
 .locker-actions { display: grid; justify-items: start; gap: 8px; margin-top: 12px; }
 @media (min-width: 1120px) {
   .locker-workspace.has-selection { grid-template-columns: minmax(0, 1fr) minmax(210px, 250px); }
+}
+@media (min-width: 1120px) and (min-height: 480px) {
+  .locker-inspector {
+    position: sticky;
+    max-height: var(--workspace-preview-height);
+    overflow-y: auto;
+  }
 }
 @media (max-width: 640px) {
   .locker-doors:not(.has-positions) { grid-template-columns: repeat(3, minmax(0, 1fr)); }

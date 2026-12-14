@@ -1,6 +1,7 @@
 /* Dispatch desk theme for the authenticated operations workspace. */
 .admin-shell {
   --dispatch-bar: #26261f;
+  --dispatch-topbar-height: 58px;
   --dispatch-bar-line: #4b4a3f;
   --dispatch-rail: #f3f0e9;
   --dispatch-paper: #fffdf9;
@@ -75,7 +76,7 @@
   background: transparent;
 }
 .admin-shell .topbar {
-  height: 58px;
+  height: var(--dispatch-topbar-height);
   padding-inline: clamp(16px, 2.1vw, 32px);
   background: var(--dispatch-bar);
   border-color: var(--dispatch-bar-line);
@@ -108,6 +109,44 @@
   padding-bottom: 12px;
   border-bottom: 1px solid var(--line-strong);
   margin-bottom: 15px;
+}
+.admin-shell .workspace-content {
+  --workspace-preview-top: calc(var(--dispatch-topbar-height) + 10px);
+  --workspace-preview-height: calc(100dvh - var(--workspace-preview-top) - 16px);
+}
+.admin-shell .record-preview {
+  align-self: start;
+  min-width: 0;
+  inset-block-start: var(--workspace-preview-top);
+  scroll-margin-block-start: var(--workspace-preview-top);
+}
+.admin-shell .record-split-view :is(.selectable-row, .user-row-select, .roster-rider-button) {
+  scroll-margin-block-start: var(--workspace-preview-top);
+}
+.admin-shell .record-preview:focus-visible { outline: 2px solid var(--dispatch-focus); outline-offset: -2px; }
+@media (min-width: 921px) and (min-height: 480px) {
+  .admin-shell .sticky-record-workspace {
+    --workspace-preview-top: calc(var(--dispatch-topbar-height) + var(--workspace-heading-height, 0px) + 10px);
+  }
+  .admin-shell .sticky-workspace-heading {
+    position: sticky;
+    inset-block-start: var(--dispatch-topbar-height);
+    z-index: 20;
+    background: var(--paper);
+    padding-block-start: 10px;
+  }
+  .admin-shell :is(.merchants-split-panel, .orders-split-panel) > .record-preview {
+    position: sticky;
+    max-height: var(--workspace-preview-height);
+    overflow-y: auto;
+  }
+}
+@media (min-width: 1140px) and (min-height: 480px) {
+  .admin-shell .users-split-panel > .record-preview {
+    position: sticky;
+    max-height: var(--workspace-preview-height);
+    overflow-y: auto;
+  }
 }
 .admin-shell .page-heading h1 { font-size: 30px; line-height: 1.15; font-weight: 680; letter-spacing: -.8px }
 .admin-shell .page-heading p { color: var(--muted); font-size: 13px; margin-top: 5px }

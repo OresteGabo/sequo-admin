@@ -45,6 +45,7 @@ import RiderRoster from "./RiderRoster.vue";
 import type { RiderRosterPane } from "./riderRoster";
 import AccountProviderCard from "./AccountProviderCard.vue";
 import SelectedUserPreview from "./SelectedUserPreview.vue";
+import { revealStackedRecord } from "./recordPreview";
 import OwnerAppleLinkDialog from "./OwnerAppleLinkDialog.vue";
 import { canManagePersonnel, hasAdminRole, isOwner } from "./adminPermissions";
 import PartnerOnboardingPanel from "./PartnerOnboardingPanel.vue";
@@ -88,6 +89,7 @@ type WorkspaceLayer =
   | { kind: "merchant-payouts"; candidatesOnly: boolean }
   | { kind: "grouped-deliveries" | "reports" | "finance" | "commission-override" | "rider-directory" };
 
+const stickyRecordSections = new Set<SectionId>(["orders", "merchants", "riders", "users", "relay"]);
 const layeredSections = new Set<SectionId>(["deliveries", "orders", "merchants", "users", "payments", "commissions", "returns", "notifications", "audit"]);
 type DashboardQueue = "merchant-preparation" | "return-inspection" | "merchant-payouts";
 
@@ -366,6 +368,16 @@ const paymentInvestigation = ref<InstanceType<typeof PaymentInvestigationPanel> 
 const workspaceLayer = ref<WorkspaceLayer | null>(null);
 const workspaceLayerKey = ref(0);
 const workspaceHeading = ref<HTMLElement>();
+const pageHeadingBar = ref<HTMLElement>();
+const pageHeadingHeight = ref(0);
+watch(pageHeadingBar, (bar, _, onCleanup) => {
+  const measure = () => { pageHeadingHeight.value = Math.ceil(bar?.getBoundingClientRect().height ?? 0); };
+  measure();
+  if (!bar || typeof ResizeObserver === "undefined") return;
+  const observer = new ResizeObserver(measure);
+  observer.observe(bar, { box: "border-box" });
+  onCleanup(() => observer.disconnect());
+}, { flush: "post" });
 const workspaceLayerHeading = ref<HTMLElement>();
 let workspaceReturnFocus: HTMLElement | null = null;
 const localFixtureTarget = ref<{
@@ -2867,8 +2879,11 @@ function onWorkspaceLocation() {
           </AdminProfileMenu>
         </div>
       </header>
-      <div class="workspace-content" :class="{ 'dispatch-overview': active.id === 'dashboard' }">
-        <div v-if="!workspaceLayer" class="page-heading">
+      <div class="workspace-content"
+        :class="{ 'dispatch-overview': active.id === 'dashboard', 'sticky-record-workspace': stickyRecordSections.has(active.id) }"
+        :style="{ '--workspace-heading-height': `${pageHeadingHeight}px` }">
+        <div v-if="!workspaceLayer" ref="pageHeadingBar" class="page-heading"
+          :class="{ 'sticky-workspace-heading': stickyRecordSections.has(active.id) }">
           <div class="workspace-heading-copy">
             <span v-if="partnerEntry" class="workspace-sticker" :data-kind="partnerEntry.kind" aria-hidden="true">
               <AdminIcon :name="partnerEntry.icon" :size="26" />
@@ -3238,7 +3253,7 @@ function onWorkspaceLocation() {
             </div>
             <div
               v-if="adminUsers.length"
-              class="split-panel users-split-panel"
+              class="split-panel users-split-panel record-split-view"
             >
               <div class="resource-table-wrap users-table">
                 <table class="resource-table" :aria-label="w('Users and roles')">
@@ -3253,10 +3268,10 @@ function onWorkspaceLocation() {
                   <tbody>
                     <tr v-for="user in adminUsers" :key="user.id"
                       :class="{ 'row-selected': selectedUser?.id === user.id }"
-                      @click="selectedUserId = user.id">
+                      @click="selectedUserId = user.id; revealStackedRecord($event)">
                       <td>
                         <button class="text-button user-row-select" type="button" :aria-pressed="selectedUser?.id === user.id"
-                          @click.stop="selectedUserId = user.id">
+                          @click.stop="selectedUserId = user.id; revealStackedRecord($event)">
                           <strong>{{ user.displayName || user.email || user.phoneNumber || t("Unnamed user", "Utilisateur sans nom") }}</strong>
                           <small>{{ user.displayName && (user.email || user.phoneNumber) || referenceText(user) }}</small>
                         </button>
@@ -3268,7 +3283,7 @@ function onWorkspaceLocation() {
                   </tbody>
                 </table>
               </div>
-              <SelectedUserPreview v-if="selectedUser" :user="selectedUser" @open-details="openUserAccount" />
+              <SelectedUserPreview v-if="selectedUser" class="record-preview" tabindex="-1" :user="selectedUser" @open-details="openUserAccount" />
             </div>
             <nav v-if="userPage || moreUsers" class="filters directory-pages" :aria-label="w('User pages')">
               <button type="button" class="secondary" :disabled="usersLoading || userPage === 0" @click="loadUsers(userPage - 1)">{{ w("Previous") }}</button>
@@ -3315,7 +3330,7 @@ function onWorkspaceLocation() {
             </nav>
             <div
               v-if="adminMerchants.length"
-              class="split-panel"
+              class="split-panel merchants-split-panel record-split-view"
             >
               <div class="table" role="table" :aria-label="w('Merchant list')">
                 <div class="table-row merchant-row table-head" role="row">
@@ -3330,7 +3345,7 @@ function onWorkspaceLocation() {
                   :class="{ 'row-selected': selectedMerchant?.id === merchant.id }"
                   :aria-current="selectedMerchant?.id === merchant.id ? 'true' : undefined"
                   type="button"
-                  @click="selectedMerchantId = merchant.id"
+                  @click="selectedMerchantId = merchant.id; revealStackedRecord($event)"
                 >
                   <span>
                     <strong>{{ merchant.name }}</strong>
@@ -3342,7 +3357,7 @@ function onWorkspaceLocation() {
                   <span>{{ humanize(merchant.status) }}</span>
                 </button>
               </div>
-              <aside v-if="selectedMerchant" class="detail-card">
+              <aside v-if="selectedMerchant" class="detail-card record-preview" tabindex="-1" :aria-label="w('Merchant detail')">
                 <p class="eyebrow">{{ w("Merchant detail") }}</p>
                 <h3>{{ selectedMerchant.name }}</h3>
                 <button
@@ -3465,7 +3480,7 @@ function onWorkspaceLocation() {
             />
             <div
               v-if="displayedOrders.length"
-              class="split-panel orders-split-panel"
+              class="split-panel orders-split-panel record-split-view"
             >
               <div class="table" role="table" :aria-label="w('Order list')">
                 <div class="table-row order-row table-head" role="row">
@@ -3481,7 +3496,7 @@ function onWorkspaceLocation() {
                   :class="{ 'row-selected': selectedOrder?.id === order.id }"
                   :aria-current="selectedOrder?.id === order.id ? 'true' : undefined"
                   type="button"
-                  @click="selectedOrderId = order.id"
+                  @click="selectedOrderId = order.id; revealStackedRecord($event)"
                 >
                   <span>
                     <strong>{{ referenceText(order) }}</strong>
@@ -3495,7 +3510,7 @@ function onWorkspaceLocation() {
                   <span>{{ formatAdminCode(order.orderStatus, adminLanguage) }}</span>
                 </button>
               </div>
-              <aside v-if="selectedOrder" class="detail-card">
+              <aside v-if="selectedOrder" class="detail-card record-preview" tabindex="-1" :aria-label="w('Order detail')">
                 <p class="eyebrow">{{ w("Order detail") }}</p>
                 <h3>{{ formatAdminCode(selectedOrder.orderStatus, adminLanguage) }}</h3>
                 <p v-if="orderStatusMessage(selectedOrder.customerFacingStatus, selectedOrder.orderStatus)" class="subtle">

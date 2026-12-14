@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { revealStackedRecord } from './recordPreview'
 import { displayAdminError } from './adminErrors'
 import { computed, onBeforeUnmount, reactive, ref, useId, watch } from 'vue'
 import AdminIcon from './AdminIcon.vue'
@@ -230,7 +231,7 @@ onBeforeUnmount(() => { requestVersion++ })
       </button>
     </div>
 
-    <div class="roster-layout">
+    <div class="roster-layout record-split-view">
       <section class="panel roster-directory" :aria-labelledby="rosterHeadingId">
         <header class="panel-heading">
           <h2 :id="rosterHeadingId">{{ t('Rider roster', 'Liste des livreurs') }}</h2>
@@ -272,7 +273,7 @@ onBeforeUnmount(() => { requestVersion++ })
                     class="text-button roster-rider-button"
                     type="button"
                     :aria-pressed="selectedRider?.id === rider.id"
-                    @click="selectedId = rider.id"
+                    @click="selectedId = rider.id; revealStackedRecord($event)"
                   >
                     <strong>{{ riderName(rider) }}</strong>
                     <small>{{ riderReference(rider) }}</small>
@@ -300,7 +301,7 @@ onBeforeUnmount(() => { requestVersion++ })
         </div>
       </section>
 
-      <aside v-if="selectedRider" class="panel roster-profile" :aria-labelledby="selectedHeadingId">
+      <aside v-if="selectedRider" class="panel roster-profile record-preview" tabindex="-1" :aria-labelledby="selectedHeadingId">
         <header class="panel-heading">
           <div>
             <h2 :id="selectedHeadingId">{{ riderName(selectedRider) }}</h2>
@@ -410,5 +411,14 @@ onBeforeUnmount(() => { requestVersion++ })
 }
 @container (min-width: 875px) {
   .roster-layout { grid-template-columns: minmax(0, 1fr) minmax(280px, 30%); }
+}
+@media (min-height: 480px) {
+  @container (min-width: 875px) {
+    .roster-profile {
+      position: sticky;
+      max-height: var(--workspace-preview-height);
+      overflow-y: auto;
+    }
+  }
 }
 </style>
