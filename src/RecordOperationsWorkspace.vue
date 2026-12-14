@@ -2,10 +2,8 @@
 import { computed, nextTick, ref } from 'vue'
 import OperationsControlPanel from './OperationsControlPanel.vue'
 import type { AdminControlRequest } from './adminControls'
-import { adminLanguage, formatAdminDateTime, t } from './adminLocale'
+import { t } from './adminLocale'
 import BenefitPolicyPanel from './BenefitPolicyPanel.vue'
-import { referenceText } from './adminReferences'
-import { formatAdminCode } from './adminControlCopy'
 
 const props = defineProps<{
   category: 'cooperatives' | 'negotiations' | 'benefits'
@@ -58,18 +56,6 @@ function close() {
   layer.value = null
   void nextTick(() => returnFocus?.focus())
 }
-function rowsOf(value: unknown): Record<string, unknown>[] {
-  return Array.isArray(value) ? value.filter((item): item is Record<string, unknown> =>
-    item !== null && typeof item === 'object' && !Array.isArray(item)) : []
-}
-function labelOf(value: unknown) {
-  if (value === 'OWNER') return t('Cooperative owner', 'Responsable de la coopérative')
-  if (value === 'MEMBER') return t('Member', 'Membre')
-  return typeof value === 'string' ? formatAdminCode(value, adminLanguage.value) : '—'
-}
-function eventDate(value: unknown) {
-  return typeof value === 'string' && !Number.isNaN(Date.parse(value)) ? formatAdminDateTime(value) : '—'
-}
 </script>
 
 <template>
@@ -116,32 +102,7 @@ function eventDate(value: unknown) {
       :refresh-key="refreshKey"
       tool-layer
       @changed="emit('changed')"
-    >
-      <template #record-context="{ record }">
-        <section v-if="cooperatives && layer.kind === 'record'" class="contract-record-context">
-          <h3>{{ t('Merchant members', 'Commerçants membres') }}</h3>
-          <ul v-if="rowsOf(record.members).length">
-            <li v-for="(member, index) in rowsOf(record.members)" :key="String(member.id ?? index)">
-              {{ referenceText(member, 'merchantId') }} · {{ labelOf(member.role) }}
-            </li>
-          </ul>
-          <p v-else class="subtle">{{ t('No members are recorded.', 'Aucun membre enregistré.') }}</p>
-        </section>
-        <section v-if="!benefits && layer.kind === 'record'" class="contract-record-context">
-          <h3>{{ cooperatives ? t('Decisions', 'Décisions') : t('Negotiation history', 'Historique de la négociation') }}</h3>
-          <ol v-if="rowsOf(record.history).length">
-            <li v-for="(event, index) in rowsOf(record.history)" :key="String(event.id ?? index)">
-              <strong>{{ labelOf(cooperatives ? event.action : event.offerType) }}</strong>
-              <span v-if="!cooperatives"> · {{ labelOf(event.actorType) }}</span>
-              <span v-if="typeof event.amountCfa === 'number'"> · {{ event.amountCfa.toLocaleString(adminLanguage === 'fr' ? 'fr-FR' : undefined) }} CFA</span>
-              <small> · {{ eventDate(event.createdAt) }}</small>
-              <p v-if="cooperatives && typeof event.metadata === 'string'">{{ event.metadata }}</p>
-            </li>
-          </ol>
-          <p v-else class="subtle">{{ t('No history was recorded.', 'Aucun historique enregistré.') }}</p>
-        </section>
-      </template>
-    </OperationsControlPanel>
+    />
     <BenefitPolicyPanel
       v-if="benefits"
       :request="request"
@@ -153,8 +114,4 @@ function eventDate(value: unknown) {
 
 <style scoped>
 .record-workspace-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-bottom: 12px; }
-.contract-record-context { border-top: 1px solid var(--line); padding-block: 12px; }
-.contract-record-context h3, .contract-record-context p { margin: 0 0 6px; }
-.contract-record-context :is(ul, ol) { display: grid; gap: 8px; margin: 0; padding-left: 22px; }
-.contract-record-context small { color: var(--muted); }
 </style>

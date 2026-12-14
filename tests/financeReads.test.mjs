@@ -52,20 +52,26 @@ test('deliveries expose recorded amounts including salaried zero without asserti
   const groups = await readAdminSection('deliveries', async () => ({ missions: [{id:'mission-salary',deliveryCode:'delivery-salary',orderId:'order-1',courierId:'courier-salary',deliveryMode:'STANDARD',destinationType:'CUSTOMER_ADDRESS',status:'CREATED',updatedAt:'2026-11-08T12:00:00Z',assignmentWorkforceType:'SequoSalaried',customerDeliveryFeeCfa:320,courierFeeCfa:0,shortfallCfa:0}],merchantSubOrderCounts:{} }))
   const finance = groups.find(group => group.title === 'Recorded delivery amounts')
   assert.match(finance.summary, /an estimate/)
-  assert.match(finance.rows[0].cells[1], /Customer 320 CFA/)
-  assert.match(finance.rows[0].cells[1], /Rider estimate 0 CFA/)
-  assert.match(finance.rows[0].cells[2], /0 CFA/)
-  assert.match(finance.rows[0].cells[2], /Sequo employee/)
+  assert.deepEqual(finance.rows[0].cells.slice(1), ['320 CFA', '0 CFA', '0 CFA'])
+  assert.ok(finance.rows[0].details.some(detail => detail.label === 'Employment type' && detail.value === 'Sequo employee'))
 })
 
 test('stored accrual split and frozen commission remain distinct from a later merchant override', async () => {
   const payments = await readAdminSection('payments', async () => ({merchantPayouts:[{id:'payout-1',merchantId:'merchant-1',orderId:'order-1',sourceOrderItemId:'sub-1',publicReference:'F00-000-09J',merchantReference:'VAB-CDE-FVD',orderReference:'C12-345-6E6',merchantOrderReference:'MAB-CDE-FJZ',merchantNetCfa:3400,commissionCfa:600,platformMarginCfa:0,status:'HeldReturnWindow',activeReturnHold:true,activeDisputeHold:false}],webhookEvents:[]}))
-  assert.match(payments[0].rows[0].cells[0], /Merchant order MAB-CDE-FJZ/)
-  assert.match(payments[0].rows[0].cells[1], /Net 3,400 CFA · Commission 600 CFA · Margin 0 CFA/)
-  assert.match(payments[0].rows[0].cells[2], /On hold for return/)
+  const payout = payments[0].rows[0]
+  assert.deepEqual(payout.cells.slice(0, 4), ['VAB-CDE-FVD', 'C12-345-6E6', '3,400 CFA', 'On hold during return period'])
+  assert.deepEqual(payout.details, [
+    { label: 'Merchant order', value: 'MAB-CDE-FJZ' },
+    { label: 'Commission', value: '600 CFA' },
+    { label: 'Margin', value: '0 CFA' },
+    { label: 'Hold for return', value: 'Active' },
+  ])
+  assert.doesNotMatch(JSON.stringify([payout.cells, payout.details]), /payout-1|merchant-1|order-1|sub-1/)
   const current = await readAdminSection('commissions', async () => ({defaultRateBps:1500,overrides:[{merchantId:'merchant-1',commissionRateBps:1000,reason:'Later approved override',updatedByUserId:'admin-1',actorReference:'A12-345-6BJ',updatedAt:'2026-11-08T13:00:00Z'}]}))
   assert.equal(current[0].rows[0].cells[1], '10%')
-  assert.match(current[0].rows[0].cells[2], /A12-345-6BJ/)
+  assert.deepEqual(current[0].rows[0].details, [
+    { label: 'Reason', value: 'Later approved override' }, { label: 'Changed by', value: 'A12-345-6BJ' },
+  ])
   const frozen = await readFinanceSource('OrderItem','sub-1',async path => path.startsWith('/api/merchant/') ? snapshot : [])
   assert.equal(frozen.snapshot.commissionRateBps,1500)
   assert.equal(frozen.snapshot.commissionCfa,600)
@@ -73,5 +79,7 @@ test('stored accrual split and frozen commission remain distinct from a later me
 
 test('older responses with missing finance amounts show unavailable instead of manufactured zero', async () => {
   const groups = await readAdminSection('payments',async()=>({merchantPayouts:[{id:'legacy-payout',merchantId:'merchant-1',orderId:'order-1',merchantNetCfa:3400,status:'Accrued',activeReturnHold:false,activeDisputeHold:false}],webhookEvents:[]}))
-  assert.match(groups[0].rows[0].cells[1], /Commission Unavailable · Margin Unavailable/)
+  assert.deepEqual(groups[0].rows[0].details, [
+    { label: 'Commission', value: 'Unavailable' }, { label: 'Margin', value: 'Unavailable' },
+  ])
 })

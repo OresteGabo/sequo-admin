@@ -2,7 +2,9 @@
 import { AdminDisplayError, displayAdminError } from './adminErrors'
 import { referenceText } from "./adminReferences";
 import AdminReferenceInput from './AdminReferenceInput.vue'
+import RelayCustomerReturns from './RelayCustomerReturns.vue'
 import RelayLockerGrid from './RelayLockerGrid.vue'
+import RelayParcelHandoff from './RelayParcelHandoff.vue'
 import RelaySiteSwitcher from './RelaySiteSwitcher.vue'
 import type { AdminControlField } from './adminControls'
 import { formatAdminDateTime, t } from './adminLocale'
@@ -19,7 +21,7 @@ type Mission = { id: string; orderId: string; relayPointId: string | null; statu
 const missionField = computed<AdminControlField>(() => ({ name: 'missionId', label: t('Delivery mission', 'Mission de livraison'), type: 'string', location: 'path', required: true, maxLength: 128 }))
 const props = defineProps<{ request: Request; actorId: string; roles: readonly string[]; managedOnboarding?: boolean; operationsWorking?: boolean; refreshKey?: number }>()
 const canManageSite = computed(() => canManagePersonnel(props.roles))
-const canManageLockers = computed(() => hasAdminRole(props.roles, 'ADMIN'))
+const canOperateHandoffs = computed(() => hasAdminRole(props.roles, 'ADMIN'))
 const emit = defineEmits<{ changed: []; openControl: [id: string, values: Record<string, unknown>]; openAccount: [userId: string] }>()
 const storageKey = `sequo_relay_admin_pending:${props.actorId}`
 const rows = ref<RelaySite[]>([]), selected = ref<RelaySetup | null>(null), siteId = ref(''), error = ref<(() => string) | null>(null), notice = ref(false), busy = ref(false), stale = ref(true)
@@ -34,6 +36,7 @@ const missionId = ref(''), mission = ref<Mission | null>(null), depositSlotId = 
 const pending = ref<RelayIntent | null>(restore())
 const tabs = [
   { id: 'parcels', label: 'Parcels', french: 'Colis' },
+  { id: 'handoffs', label: 'Pickups and returns', french: 'Retraits et retours' },
   { id: 'site', label: 'Site & operator', french: 'Site et opérateur' },
   { id: 'slots', label: 'Lockers', french: 'Casiers' },
   { id: 'receive', label: 'Receive parcel', french: 'Réceptionner un colis' },
@@ -41,6 +44,15 @@ const tabs = [
 ] as const
 type RelayTab = (typeof tabs)[number]['id']
 const tab = ref<RelayTab>('parcels')
+const visibleTabs = computed(() => canOperateHandoffs.value ? tabs : tabs.filter(item => item.id !== 'handoffs'))
+const handoffModes = [
+  { id: 'pickup', label: 'Customer pickup', french: 'Retrait client' },
+  { id: 'customer-return', label: 'Receive customer return', french: 'Recevoir un retour client' },
+  { id: 'seller-return', label: 'Return to merchant', french: 'Retour au commerçant' },
+] as const
+const handoffMode = ref<(typeof handoffModes)[number]['id']>('pickup')
+const handoffWorking = ref(false)
+const navigationLocked = computed(() => !!props.operationsWorking || handoffWorking.value)
 const operationsTab = ref<RelayTab | null>(null)
 const operationsControl = ref('relay-parcels')
 const siteEditorOpen = ref(false)
@@ -69,7 +81,7 @@ const depositSlot = computed(() => availableSlots.value.find(slot => slot.id ===
 const missionEligible = computed(() => mission.value?.status === 'PICKED_UP_FROM_SELLER' &&
   mission.value.destinationType === 'RELAY_POINT' && mission.value.relayPointId === siteId.value)
 const canWriteSelected = computed(() => Boolean(selected.value && !busy.value && !stale.value && !pending.value))
-const canWriteLocker = computed(() => canManageLockers.value && canWriteSelected.value && !props.operationsWorking)
+const canWriteLocker = computed(() => canOperateHandoffs.value && canWriteSelected.value && !navigationLocked.value)
 const slotDialogTitle = computed(() => {
   const editor = lockerEditor.value
   if (editor.kind === 'add') return t('Add a locker', 'Ajouter un casier')
@@ -160,22 +172,24 @@ const operationTabs: Record<string, RelayTab> = {
   'relay-overdue': 'parcels', 'relay-fees': 'activity', 'relay-pickup-proof': 'parcels',
 }
 function selectTab(next: RelayTab) {
-  if (props.operationsWorking) return
+  if (navigationLocked.value) return
   const reopenLockers = next === 'slots' && tab.value !== next
   tab.value = next
   if (next === 'parcels' && selected.value) openControl('relay-parcels')
   if (reopenLockers) refreshLockerInventory()
 }
 function keyTab(event: KeyboardEvent, index: number) {
-  const keys = { ArrowRight: (index + 1) % tabs.length, ArrowLeft: (index + tabs.length - 1) % tabs.length,
-    Home: 0, End: tabs.length - 1 } as const
+  const currentTabs = visibleTabs.value
+  const keys = { ArrowRight: (index + 1) % currentTabs.length, ArrowLeft: (index + currentTabs.length - 1) % currentTabs.length,
+    Home: 0, End: currentTabs.length - 1 } as const
   if (!(event.key in keys)) return
   event.preventDefault()
-  const next = tabs[keys[event.key as keyof typeof keys]]!
+  const next = currentTabs[keys[event.key as keyof typeof keys]]!
   selectTab(next.id)
   document.getElementById(`relay-tab-${next.id}`)?.focus()
 }
 function showOperations(controlId = 'relay-site-management') {
+  if (handoffWorking.value) return
   const next = operationTabs[controlId] ?? 'site'
   tab.value = next
   operationsTab.value = next
@@ -183,7 +197,7 @@ function showOperations(controlId = 'relay-site-management') {
   if (!inSiteWorkspace.value) directoryView.value = 'controls'
 }
 function openControl(id: string) {
-  if (props.operationsWorking) return
+  if (navigationLocked.value) return
   if (id === 'relay-logical-slots' && selected.value) {
     operationsTab.value = null
     selectTab('slots')
@@ -193,7 +207,7 @@ function openControl(id: string) {
   emit('openControl', id, selected.value ? { relayPointId: selected.value.site.id } : {})
 }
 function backToSites() {
-  if (busy.value || pending.value || props.operationsWorking) return
+  if (busy.value || pending.value || navigationLocked.value) return
   clearDrafts()
   selected.value = null
   siteId.value = ''
@@ -281,7 +295,7 @@ function setSwitcherOpen(open: boolean) {
 }
 function refreshLockerInventory() {
   const id = selected.value?.site.id
-  if (!id || tab.value !== 'slots' || slotDialog.value?.open || pending.value || props.operationsWorking) return
+  if (!id || tab.value !== 'slots' || slotDialog.value?.open || pending.value || navigationLocked.value) return
   void run(async () => {
     const snapshot = await props.request<RelaySetup>(`/api/admin/web/relay-sites/${encodeURIComponent(id)}/setup`)
     if (disposed || selected.value?.site.id !== id) return
@@ -293,18 +307,23 @@ watch(() => props.refreshKey, () => {
   if (switcherOpen.value) void refreshSwitcher()
   else refreshLockerInventory()
 })
+function handoffChanged() {
+  refresh()
+  emit('changed')
+}
 function newSite() {
   if (pending.value || busy.value) return
   selected.value = null; siteId.value = ''; name.value = ''; latitude.value = ''; longitude.value = ''; city.value = ''; neighborhood.value = ''; landmark.value = ''; reason.value = ''
   clearReceipt(); operationsTab.value = null; selectTab('site'); siteEditorOpen.value = true
 }
 function clearDrafts() {
+  handoffMode.value = 'pickup'
   reason.value = ''; slotReason.value = ''; receiptReason.value = ''; slotCode.value = ''
   missionId.value = ''; clearReceipt(); siteEditorOpen.value = false
 }
 async function write(action: RelayAction, body?: Record<string, unknown>, targetId?: string) {
   if (['CREATE_SITE', 'UPDATE_SITE'].includes(action) && !canManageSite.value) throw new AdminDisplayError('Staff manager or owner access is required to manage relay sites.', 'La gestion des points relais est réservée au responsable du personnel et au propriétaire.')
-  if (['CREATE_SLOT', 'SET_SLOT_AVAILABILITY', 'SET_GRID_AVAILABILITY'].includes(action) && !canManageLockers.value) {
+  if (['CREATE_SLOT', 'SET_SLOT_AVAILABILITY', 'SET_GRID_AVAILABILITY'].includes(action) && !canOperateHandoffs.value) {
     throw new AdminDisplayError('Your account does not have access to manage lockers.', 'Votre compte ne permet pas de gérer les casiers.')
   }
   if (!pending.value) {
@@ -408,7 +427,7 @@ onMounted(() => {
   refresh()
 })
 async function enterSite(id: string, showView: () => void) {
-  if (busy.value || pending.value || props.operationsWorking || slotDialog.value?.open) return
+  if (busy.value || pending.value || navigationLocked.value || slotDialog.value?.open) return
   clearDrafts()
   operationsTab.value = null
   siteId.value = id
@@ -432,7 +451,7 @@ function openLockers(id: string) {
   if (selected.value?.site.id === id) openControl('relay-logical-slots')
   else void openSite(id, 'relay-logical-slots')
 }
-defineExpose({ openSite, openLockers, showOperations });
+defineExpose({ openSite, openLockers, showOperations, handoffWorking });
 </script>
 <template>
   <section class="relay-administration">
@@ -468,6 +487,7 @@ defineExpose({ openSite, openLockers, showOperations });
       <footer class="relay-footer">
         <button class="text-button" type="button" @click="directoryView = 'parcels'">{{ t('Parcels across all sites', 'Colis de tous les points relais') }}</button>
         <button class="text-button" type="button" @click="openControl('relay-sites')">{{ t('Relay operator tools', 'Outils opérateur du point relais') }}</button>
+        <slot name="operator-link" />
       </footer>
     </article>
 
@@ -480,9 +500,9 @@ defineExpose({ openSite, openLockers, showOperations });
 
     <section v-if="inSiteWorkspace" class="relay-site-context" :aria-label="t('Selected relay point', 'Point relais sélectionné')">
       <div class="relay-site-picker">
-        <button type="button" class="text-button" :disabled="busy || !!pending || operationsWorking" @click="backToSites">{{ t('‹ Relay points', '‹ Points relais') }}</button>
+        <button type="button" class="text-button" :disabled="busy || !!pending || navigationLocked" @click="backToSites">{{ t('‹ Relay points', '‹ Points relais') }}</button>
         <RelaySiteSwitcher v-if="switcherSite" ref="siteSwitcher"
-          :current="switcherSite" :sites="rows" :disabled="busy || !!pending || operationsWorking"
+          :current="switcherSite" :sites="rows" :disabled="busy || !!pending || navigationLocked"
           :refreshing="directoryRefreshing" :refresh-failed="directoryRefreshFailed" :site-status="statusLabel"
           @select="switchSite" @visibility="setSwitcherOpen" />
         <h2 v-else ref="siteHeading" tabindex="-1">{{ siteId ? t('Relay point', 'Point relais') : t('New relay point', 'Nouveau point relais') }}</h2>
@@ -492,18 +512,18 @@ defineExpose({ openSite, openLockers, showOperations });
         <div><dt>{{ t('Operator', 'Opérateur') }}</dt><dd>{{ selected ? operator : '—' }}</dd></div>
         <div><dt>{{ t('Site status', 'Statut du site') }}</dt><dd>{{ selected ? statusLabel(selected.site.status) : '—' }}</dd></div>
       </dl>
-      <button class="secondary relay-site-refresh" type="button" :disabled="busy" @click="refresh">{{ t('Refresh relay point', 'Actualiser le point relais') }}</button>
+      <button class="secondary relay-site-refresh" type="button" :disabled="busy || handoffWorking" @click="refresh">{{ t('Refresh relay point', 'Actualiser le point relais') }}</button>
     </section>
 
     <div v-if="inSiteWorkspace" class="relay-tabs" role="tablist" :aria-label="t('Relay workflows', 'Gestion des points relais')">
       <button
-        v-for="(item, index) in tabs"
+        v-for="(item, index) in visibleTabs"
         :id="`relay-tab-${item.id}`"
         :key="item.id"
         :aria-controls="`relay-panel-${item.id}`"
         :aria-selected="tab === item.id"
         :tabindex="tab === item.id ? 0 : -1"
-        :disabled="operationsWorking"
+        :disabled="navigationLocked"
         role="tab"
         type="button"
         @click="selectTab(item.id)"
@@ -532,12 +552,12 @@ defineExpose({ openSite, openLockers, showOperations });
           <h2>{{ t('Locker grids', 'Ensembles de casiers') }}</h2>
           <p v-if="selected">{{ t('Select a locker to see its status and recorded parcel.', 'Sélectionnez un casier pour voir son état et le colis enregistré.') }}</p>
         </div>
-        <button v-if="canManageLockers" type="button" :disabled="!canWriteLocker" @click="openLockerEditor({ kind: 'add' })">{{ t('+ Add locker', '+ Ajouter un casier') }}</button>
+        <button v-if="canOperateHandoffs" type="button" :disabled="!canWriteLocker" @click="openLockerEditor({ kind: 'add' })">{{ t('+ Add locker', '+ Ajouter un casier') }}</button>
       </header>
       <p v-if="!selected && !busy" class="relay-empty">{{ t('Select a relay point to view its lockers.', 'Sélectionnez un point relais pour voir ses casiers.') }}</p>
       <p v-else-if="selected && !selected.slots.length && !selected.grids?.length" class="relay-empty">{{ t('No lockers have been recorded for this point.', 'Aucun casier n’est enregistré pour ce point relais.') }}</p>
       <RelayLockerGrid v-else-if="selected" :key="selected.site.id" :grids="selected.grids" :slots="selected.slots"
-        :editable="canManageLockers" :busy="!canWriteLocker"
+        :editable="canOperateHandoffs" :busy="!canWriteLocker"
         @manage-grid="grid => openLockerEditor({ kind: 'grid', grid })"
         @manage-slot="(slot, mode) => openLockerEditor({ kind: mode, slot })"
         @show-parcels="openControl('relay-parcels')" />
@@ -548,8 +568,34 @@ defineExpose({ openSite, openLockers, showOperations });
       <div class="relay-tools relay-section-tools">
         <button class="text-button" type="button" :disabled="operationsWorking || !selected" @click="openControl('relay-parcels')">{{ t('Parcels at this site', 'Colis de ce point relais') }}</button>
         <button class="text-button" type="button" :disabled="operationsWorking || !selected" @click="openControl('relay-overdue')">{{ t('Overdue queue', 'Colis en retard') }}</button>
-        <slot name="operator-link" />
       </div>
+    </section>
+
+    <section v-if="canOperateHandoffs && inSiteWorkspace" v-show="tab === 'handoffs'"
+      id="relay-panel-handoffs" class="relay-panel panel" role="tabpanel" aria-labelledby="relay-tab-handoffs">
+      <header class="relay-panel-heading">
+        <h2>{{ t('Pickups and returns', 'Retraits et retours') }}</h2>
+      </header>
+      <p v-if="!selected && busy" role="status">{{ t('Loading relay point…', 'Chargement du point relais…') }}</p>
+      <p v-else-if="!selected">{{ t('Load this relay point to continue.', 'Chargez ce point relais pour continuer.') }}</p>
+      <template v-else>
+        <div class="relay-tools relay-section-tools" role="group"
+          :aria-label="t('Pickup and return actions', 'Actions de retrait et de retour')">
+          <button v-for="mode in handoffModes" :key="mode.id" class="secondary" type="button"
+            :disabled="navigationLocked" :aria-pressed="handoffMode === mode.id" @click="handoffMode = mode.id">
+            {{ t(mode.label, mode.french) }}
+          </button>
+        </div>
+        <template v-if="tab === 'handoffs'">
+          <RelayCustomerReturns v-if="handoffMode === 'customer-return'" :key="selected.site.id"
+            :site-id="selected.site.id" :site-name="selected.site.name" :request="request"
+            :disabled="busy || stale || !!pending" @changed="handoffChanged" @working="handoffWorking = $event" />
+          <RelayParcelHandoff v-else :key="`${selected.site.id}:${handoffMode}`"
+            :mode="handoffMode" :site-id="selected.site.id" :site-name="selected.site.name"
+            :can-return-to-seller="canOperateHandoffs" :request="request" :disabled="busy || stale || !!pending"
+            @changed="handoffChanged" @working="handoffWorking = $event" />
+        </template>
+      </template>
     </section>
 
     <section v-show="inSiteWorkspace && tab === 'site'" id="relay-panel-site" class="relay-panel panel" role="tabpanel" aria-labelledby="relay-tab-site">
@@ -702,6 +748,7 @@ defineExpose({ openSite, openLockers, showOperations });
 <style scoped>
 .relay-administration { display: grid; gap: 14px; min-width: 0; }
 .relay-administration :is(h2, p, dl) { margin: 0; }
+#relay-panel-handoffs [aria-pressed="true"] { background: var(--surface-soft); border-color: var(--muted); }
 .relay-administration label { display: grid; gap: 5px; font-size: 13px; font-weight: 600; }
 .relay-site-context {
   display: grid;

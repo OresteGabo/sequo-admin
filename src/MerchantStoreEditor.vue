@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdminRecordHistory from './AdminRecordHistory.vue'
 import { displayAdminError } from './adminErrors'
 import { formatAdminDateTime, t } from "./adminLocale";
 import { referenceText } from "./adminReferences";
@@ -126,9 +127,30 @@ watch(() => [props.merchantId, props.actorId], () => {
       </fieldset>
       <label>{{ t('Reason for this change', 'Motif du changement') }}<textarea v-model="draft.reason" :disabled="locked" maxlength="1000" required /></label><button type="submit" :disabled="locked">{{ t('Review store change', 'Vérifier la modification') }}</button>
     </form>
-    <section v-if="preview" class="change-preview"><h4>{{ t('Review new-order policy', 'Vérifier la règle pour les nouvelles commandes') }}</h4><p>{{ t('Merchant', 'Commerçant') }} {{ referenceText(current, 'merchantId') }} · {{ preview.body.open ? t('Manually open', 'Ouverture manuelle') : t('Paused', 'En pause') }} · {{ preview.body.acceptingOrders ? t('Accept orders within hours', 'Accepter les commandes pendant l’ouverture') : t('Reject new orders', 'Refuser les nouvelles commandes') }} · {{ timezoneLabel(preview.body.timezone) }}</p><p>{{ preview.body.openingHours.length ? t('Weekly hours configured', 'Horaires hebdomadaires configurés') : t('Manual hours', 'Horaires manuels') }}; {{ preview.body.temporaryExceptions.length }} {{ t('dated exceptions;', 'exceptions datées ;') }} {{ preview.body.temporaryClosure ? t('temporary closure configured', 'fermeture temporaire configurée') : t('no timed closure', 'aucune fermeture programmée') }}.</p><p>{{ t('Reason:', 'Motif :') }} {{ preview.body.reason }}</p><label><input v-model="consent" type="checkbox"> {{ t('I reviewed these changes and their effect on new orders.', 'J’ai vérifié ces changements et leurs effets sur les nouvelles commandes.') }}</label><button type="button" :disabled="!consent || busy" @click="save">{{ t('Confirm store change', 'Confirmer la modification') }}</button><button type="button" :disabled="busy" @click="preview=null">{{ t('Continue editing', 'Reprendre la modification') }}</button></section>
+    <section v-if="preview" class="change-preview">
+      <h4>{{ t('Review new-order policy', 'Vérifier la règle pour les nouvelles commandes') }}</h4>
+      <dl class="operational-facts">
+        <div><dt>{{ t('Shop', 'Boutique') }}</dt><dd>{{ referenceText(current, 'merchantId') }}</dd></div>
+        <div><dt>{{ t('Availability', 'Disponibilité') }}</dt><dd>{{ preview.body.open ? t('Manually open', 'Ouverture manuelle') : t('Paused', 'En pause') }}</dd></div>
+        <div><dt>{{ t('New orders', 'Nouvelles commandes') }}</dt><dd>{{ preview.body.acceptingOrders ? t('Accept during opening hours', 'Accepter pendant l’ouverture') : t('Reject new orders', 'Refuser les nouvelles commandes') }}</dd></div>
+        <div><dt>{{ t('Store timezone', 'Fuseau horaire de la boutique') }}</dt><dd>{{ timezoneLabel(preview.body.timezone) }}</dd></div>
+        <div><dt>{{ t('Opening hours', 'Horaires d’ouverture') }}</dt><dd>{{ preview.body.openingHours.length ? t('Weekly schedule', 'Horaires hebdomadaires') : t('Manual hours', 'Horaires manuels') }}</dd></div>
+        <div><dt>{{ t('Dated exceptions', 'Exceptions datées') }}</dt><dd>{{ preview.body.temporaryExceptions.length }}</dd></div>
+        <div v-if="preview.body.temporaryClosure"><dt>{{ t('Temporary closure', 'Fermeture temporaire') }}</dt><dd>{{ t('Scheduled', 'Programmée') }}</dd></div>
+      </dl>
+      <p><strong>{{ t('Reason', 'Motif') }}</strong> {{ preview.body.reason }}</p>
+      <label><input v-model="consent" type="checkbox"> {{ t('I reviewed these changes and their effect on new orders.', 'J’ai vérifié ces changements et leurs effets sur les nouvelles commandes.') }}</label>
+      <button type="button" :disabled="!consent || busy" @click="save">{{ t('Confirm store change', 'Confirmer la modification') }}</button>
+      <button type="button" :disabled="busy" @click="preview = null">{{ t('Continue editing', 'Reprendre la modification') }}</button>
+    </section>
     <section v-if="pending" class="change-preview"><p>{{ t('The change is awaiting confirmation. Retrying sends the same change.', 'La modification reste à confirmer. La relance renvoie la même modification.') }}</p><button type="button" :disabled="busy" @click="save">{{ t('Retry reviewed change', 'Relancer la modification vérifiée') }}</button><button type="button" :disabled="busy || !current" @click="discard">{{ t('Discard retry after refresh', 'Abandonner la relance après actualisation') }}</button></section>
-    <section v-if="current?.history.length"><h4>{{ t('Store change history', 'Historique des modifications') }}</h4><ul><li v-for="change in current.history" :key="change.id">{{ formatAdminDateTime(change.createdAt) }} · {{ referenceText(change, 'actorUserId') }} · {{ change.reason }}</li></ul></section>
+    <details v-if="current?.history.length">
+      <summary>{{ t('Store change history', 'Historique des modifications') }}</summary>
+      <AdminRecordHistory :entries="current.history.map(change => ({
+        id: change.id, title: t('Store settings changed', 'Paramètres de la boutique modifiés'), at: change.createdAt,
+        actor: referenceText(change, 'actorUserId', ''), note: change.reason,
+      }))" />
+    </details>
   </section>
 </template>
 

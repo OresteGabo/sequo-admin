@@ -22,9 +22,11 @@ test('delivery view renders the refreshed API state for the same order', async (
     })
     const row = groups[0].rows[0]
     assert.equal(row.id, 'mission-1')
-    assert.match(row.cells[0], /C12-345-6E6/)
-    assert.match(row.cells[1], /TZ9-X8W-791/)
-    assert.ok(row.cells[2].startsWith(caption), row.cells[2])
+    assert.equal(row.cells[0], 'DZ9-X8W-7P3')
+    assert.equal(row.cells[1], 'C12-345-6E6')
+    assert.equal(row.cells[2], 'TZ9-X8W-791')
+    assert.equal(row.cells[4], caption)
+    assert.ok(row.cells[5] !== '—')
   }
 })
 
@@ -42,10 +44,36 @@ test('operations renders the persisted choice ETA price and workforce priority',
       assignmentWorkforceType:'SequoSalaried',subscriberPriority:true,assignmentReason:'Subscriber order assigned to salaried Sequo delivery capacity.'}],
     merchantSubOrderCounts:{ACCEPTED_BY_SELLER:1},
   }))
-  const assignment = groups[0].rows[0].cells[1]
-  for (const value of ['Classic','120–240 min','400 CFA','Sequo employee','Subscriber priority']) assert.ok(assignment.includes(value),assignment)
-  assert.doesNotMatch(assignment, /LOCAL_FIXTURE_ONLY/)
-  const french = localizeAdminReadGroup(groups[0], 'fr').rows[0].cells[1]
-  assert.match(french, /Salarié Sequo/)
-  assert.match(french, /400 CFA/)
+  const row = groups[0].rows[0]
+  assert.equal(row.cells[3], 'Classic')
+  assert.deepEqual(row.details, [
+    { label: 'Destination', value: 'Home delivery' },
+    { label: 'Employment type', value: 'Sequo employee' },
+    { label: 'Subscriber priority', value: 'Yes' },
+    { label: 'Estimated delivery time', value: '120–240 min' },
+    { label: 'Quoted delivery fee', value: '400 CFA' },
+    { label: 'Assignment reason', value: 'Subscriber order assigned to a Sequo employee' },
+  ])
+  const rendered = JSON.stringify([row.cells, row.details])
+  assert.doesNotMatch(rendered, /LOCAL_FIXTURE_ONLY|salary-rider|mode-mission/)
+  const french = localizeAdminReadGroup(groups[0], 'fr').rows[0].details
+  assert.ok(french.some(item => item.label === 'Statut professionnel' && item.value === 'Salarié Sequo'))
+  assert.ok(french.some(item => item.label === 'Tarif de livraison annoncé' && item.value === '400 CFA'))
+})
+
+test('relay reports distinguish a customer pickup, rider collection, and return to merchant', async () => {
+  const common = { depositedAt: '2026-11-07T10:00:00Z', relayPointId: 'private-hub-id', lockerId: 'private-locker-id' }
+  const time = '2026-11-07T12:00:00Z'
+  const groups = await readAdminSection('relay', async () => ({
+    storageFeeAssessmentCount: 0,
+    parcels: [
+      { ...common, id: 'private-1', status: 'PickedUp', pickedUpAt: time },
+      { ...common, id: 'private-2', status: 'CollectedByCourier', collectedAt: time },
+      { ...common, id: 'private-3', status: 'ReturnedToSeller', collectedAt: time },
+    ],
+  }))
+  const rows = groups[0].rows
+  assert.deepEqual(rows.map(row => row.details[0]?.label), ['Customer collection', 'Collected by the rider', 'Returned to merchant'])
+  assert.deepEqual(rows.map(row => row.details.length), [1, 1, 1])
+  assert.doesNotMatch(JSON.stringify(rows.map(row => [row.cells, row.details])), /private-/)
 })

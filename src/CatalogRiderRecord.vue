@@ -13,6 +13,7 @@ const props = defineProps<{
   category: 'catalog' | 'riders'
   recordId: string
   linkedUserId?: string
+  merchantName?: string
   actorId: string
   roles: readonly string[]
   request: AdminControlRequest
@@ -61,6 +62,9 @@ defineExpose({ working })
 </script>
 
 <template>
+  <p v-if="isProduct && merchantName" class="subtle">
+    {{ t('Shop', 'Boutique') }} · <strong>{{ merchantName }}</strong>
+  </p>
   <nav class="record-pane-nav" :aria-label="t('Selected record tools', 'Outils du dossier sélectionné')">
     <button v-for="item in panes" :key="item.id" class="secondary" type="button"
       :aria-current="pane === item.id ? 'page' : undefined"

@@ -4,6 +4,7 @@ import { formatAdminDateTime, t } from "./adminLocale";
 import { referenceText, referenceField } from "./adminReferences";
 import { hasAdminRole } from './adminPermissions'
 import AdminReferenceInput from './AdminReferenceInput.vue'
+import AdminRecordHistory, { type AdminHistoryEntry } from './AdminRecordHistory.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { refundInstructionConfirmed, refundInstructionState } from './refundInstructionState'
 import { awaitsReturnInspection, nextReturnAction, returnTimeline, type ReturnAction, type ReturnHistoryEvent } from './returnWorkflow'
@@ -45,7 +46,6 @@ const mayRevise = ref(false)
 const pending = ref<Intent | null>(restoreIntent())
 const canOperate = computed(() => hasAdminRole(props.roles, 'ADMIN'))
 const nextAction = computed(() => selected.value ? nextReturnAction(selected.value, canOperate.value) : null)
-const timeline = computed(() => selected.value ? returnTimeline(selected.value) : [])
 const actionOpen = ref(false)
 const caseHeading = ref<HTMLElement | null>(null)
 const queueHeading = ref<HTMLElement | null>(null)
@@ -95,6 +95,32 @@ function eventLabel(action: string) {
     default: return label(action)
   }
 }
+const timeline = computed<AdminHistoryEntry[]>(() => {
+  const record = selected.value
+  if (!record) return []
+  return returnTimeline(record).map((entry, index) => {
+    const facts: { label: string; value: string }[] = []
+    const dropoff = entry.action === 'RELAY_DROPOFF' && record.relayPointId ? referenceText(record, 'relayPointId', '') : ''
+    if (dropoff) facts.push({ label: t('Relay point', 'Point relais'), value: dropoff })
+    if (entry.action === 'PHYSICAL_RECEIPT' && record.receiptResponsibility) {
+      facts.push({ label: t('Responsible party', 'Responsable'), value: label(record.receiptResponsibility) })
+    }
+    if (entry.action === 'CONDITION_INSPECTION') {
+      if (record.inspectionDecision) facts.push({ label: t('Decision', 'Décision'), value: label(record.inspectionDecision) })
+      if (record.responsibility) facts.push({ label: t('Responsible party', 'Responsable'), value: label(record.responsibility) })
+    }
+    const note = ['SEQUO_COLLECTION', 'PHYSICAL_RECEIPT', 'CONDITION_INSPECTION'].includes(entry.action)
+      ? entry.metadata?.trim() : undefined
+    return {
+      id: `${entry.action}:${entry.createdAt}:${index}`,
+      title: eventLabel(entry.action),
+      at: entry.createdAt,
+      actor: entry.actorUserId ? referenceText(entry, 'actorUserId', '') : '',
+      note,
+      facts,
+    }
+  })
+})
 const encoded = encodeURIComponent
 
 function restoreIntent(): Intent | null {
@@ -290,7 +316,11 @@ onMounted(() => { void run(() => readback(pending.value?.returnId ?? props.initi
         </div>
         <button class="secondary" type="button" :disabled="busy" @click="refresh">{{ t('Refresh case', 'Actualiser le dossier') }}</button>
       </div>
-      <p>{{ t('Order', 'Commande') }} {{ referenceText(selected, 'orderId') }} · {{ selected.reason }}</p>
+      <dl class="operational-facts">
+        <div><dt>{{ t('Order', 'Commande') }}</dt><dd>{{ referenceText(selected, 'orderId') }}</dd></div>
+        <div><dt>{{ t('Requested refund', 'Remboursement demandé') }}</dt><dd>{{ money(selected.requestedRefundCfa) }}</dd></div>
+      </dl>
+      <p v-if="selected.reason"><strong>{{ t('Return reason', 'Motif du retour') }}</strong> {{ selected.reason }}</p>
       <div v-if="nextAction && !pending" class="return-next-action">
         <button type="button" :aria-expanded="actionOpen" :disabled="busy || stale" @click="actionOpen = !actionOpen">
           {{ actionOpen ? t('Close action', 'Fermer l’action') : actionLabel(nextAction) }}
@@ -317,32 +347,23 @@ onMounted(() => { void run(() => readback(pending.value?.returnId ?? props.initi
         <button type="submit" :disabled="busy || stale || !Number.isSafeInteger(Number(refundAmount)) || Number(refundAmount) <= 0 || Number(refundAmount) > selected.requestedRefundCfa">{{ t('Record refund instruction', 'Enregistrer l’instruction de remboursement') }}</button>
       </form>
       <h4>{{ t('Case timeline', 'Chronologie du dossier') }}</h4>
-      <ol class="return-timeline">
-        <li v-for="(entry, index) in timeline" :key="`${entry.action}:${entry.createdAt}:${index}`">
-          <div class="return-event-heading">
-            <strong>{{ eventLabel(entry.action) }}</strong>
-            <time :datetime="entry.createdAt">{{ timestamp(entry.createdAt) }}</time>
-          </div>
-          <p v-if="entry.actorUserId">{{ t('Recorded by', 'Enregistré par') }} {{ referenceText(entry, 'actorUserId') }}</p>
-          <p v-if="entry.action === 'RELAY_DROPOFF' && selected.relayPointId">{{ referenceText(selected, 'relayPointId') }}</p>
-          <p v-if="entry.action === 'PHYSICAL_RECEIPT' && selected.receiptResponsibility">{{ t('Responsibility', 'Responsabilité') }} · {{ label(selected.receiptResponsibility) }}</p>
-          <p v-if="entry.action === 'CONDITION_INSPECTION' && selected.inspectionDecision">
-            {{ label(selected.inspectionDecision) }}
-            <template v-if="selected.responsibility"> · {{ t('Responsibility', 'Responsabilité') }} · {{ label(selected.responsibility) }}</template>
-          </p>
-          <p v-if="entry.metadata">{{ entry.metadata }}</p>
-        </li>
-      </ol>
+      <AdminRecordHistory class="return-timeline" :entries="timeline" />
       <details class="return-history">
         <summary>{{ t('Refund history and deadline', 'Historique et échéance du remboursement') }}</summary>
-        <p v-if="refundInstructionState(selected) === 'REQUESTED' && selected.refundInstruction">
-          {{ label(selected.refundInstruction.status) }} · {{ money(selected.refundInstruction.amountCfa) }} · {{ timestamp(selected.refundInstruction.requestedAt) }} · {{ referenceText(selected.refundInstruction, 'requestedByUserId') }} · {{ t('Provider status', 'Statut du prestataire') }} {{ label(selected.refundInstruction.paymentStatus) }}
-        </p>
+        <dl v-if="refundInstructionState(selected) === 'REQUESTED' && selected.refundInstruction" class="operational-facts">
+          <div><dt>{{ t('Instruction status', 'État de l’instruction') }}</dt><dd>{{ label(selected.refundInstruction.status) }}</dd></div>
+          <div><dt>{{ t('Amount requested', 'Montant demandé') }}</dt><dd>{{ money(selected.refundInstruction.amountCfa) }}</dd></div>
+          <div><dt>{{ t('Requested on', 'Date de la demande') }}</dt><dd>{{ timestamp(selected.refundInstruction.requestedAt) }}</dd></div>
+          <div><dt>{{ t('Provider status', 'Statut du prestataire') }}</dt><dd>{{ label(selected.refundInstruction.paymentStatus) }}</dd></div>
+        </dl>
         <p v-else-if="refundInstructionState(selected) === 'REQUESTED'">{{ t('Instruction recorded. Refresh to check the provider status.', 'Instruction enregistrée. Actualisez pour vérifier le statut du prestataire.') }}</p>
         <p v-else-if="refundInstructionState(selected) === 'LEGACY_REVIEW_REQUIRED'">{{ t('An operator must review the legacy refund before any further instruction.', 'Un opérateur doit vérifier cet ancien remboursement avant toute nouvelle instruction.') }}</p>
         <p v-else-if="refundInstructionState(selected) === 'NOT_INSTRUCTED'">{{ t('No refund instruction recorded.', 'Aucune instruction de remboursement enregistrée.') }}</p>
         <p v-else>{{ t('Refresh to check the refund instruction status.', 'Actualisez pour vérifier le statut de l’instruction de remboursement.') }}</p>
-        <p>{{ t('Refund deadline', 'Date limite de remboursement') }} · {{ selected.refundDueAt ? timestamp(selected.refundDueAt) : t('Pending written clarification', 'En attente de clarification écrite') }}</p>
+        <dl class="operational-facts">
+          <div><dt>{{ t('Refund deadline', 'Date limite de remboursement') }}</dt>
+            <dd>{{ selected.refundDueAt ? timestamp(selected.refundDueAt) : t('No deadline recorded', 'Aucune échéance enregistrée') }}</dd></div>
+        </dl>
       </details>
     </article>
   </section>
@@ -353,13 +374,9 @@ onMounted(() => { void run(() => readback(pending.value?.returnId ?? props.initi
 .return-queue-controls { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .75rem 1.5rem; }
 .return-queue-controls details { margin-top: .75rem; }
 .return-next-action { margin-block: 1rem; }
-.return-timeline { display: grid; gap: 1rem; margin: .75rem 0 1.25rem; padding: 0 0 0 1rem; list-style: none; border-inline-start: 2px solid var(--line, #d7dedb); }
-.return-event-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem 1rem; }
-.return-timeline p { margin: .3rem 0 0; }
 .return-history { border-block-start: 1px solid var(--line, #d7dedb); padding-block-start: .75rem; }
 summary { cursor: pointer; font-weight: 600; }
 label { display: block; margin: .75rem 0; }
 input, select, textarea { display: block; width: 100%; max-width: 100%; box-sizing: border-box; }
 textarea { min-height: 4rem; }
-li { overflow-wrap: anywhere; }
 </style>

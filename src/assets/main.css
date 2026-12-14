@@ -1623,13 +1623,35 @@ fieldset {
 .record-details dl {
   margin-top: 15px;
 }
-.record-details pre {
-  max-height: 300px;
-  overflow: auto;
+.operational-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 1px;
+  margin: 0;
+  border: 1px solid var(--line);
+  background: var(--line);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.operational-facts > div {
+  min-width: 0;
+  padding: .65rem .75rem;
+  background: var(--surface, #fffdfa);
+  display: block;
+  border: 0;
+}
+.operational-facts dt {
+  color: var(--muted);
+  font-size: .79rem;
+  margin: 0 0 .18rem;
+}
+.operational-facts dd {
+  margin: 0;
+  color: var(--ink);
+  font-size: .9rem;
+  line-height: 1.4;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
-  color: #779380;
-  font-size: 12px;
 }
 .modal-backdrop {
   position: fixed;

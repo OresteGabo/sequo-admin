@@ -41,3 +41,28 @@ test('request outcomes keep starting, acceptance and failure distinct', () => {
   assert.equal(activityResultLabel('AUTH_EVENT', 'en'), 'Sign-in event')
   assert.equal(activityResultLabel(503, 'en'), 'No result recorded')
 })
+
+test('sign-in summaries show the recorded stage and final result in both languages', () => {
+  const stages = [
+    ['LOGIN_REQUEST_CREATED', 'Approval requested', 'Approbation demandée'],
+    ['LOGIN_REQUEST_APPROVAL_CODE_REJECTED', 'Code rejected', 'Code refusé'],
+    ['LOGIN_REQUEST_APPROVED', 'Approved', 'Approuvée'],
+    ['LOGIN_REQUEST_EXCHANGED', 'Completed', 'Terminée'],
+    ['LOGIN_REQUEST_REJECTED', 'Denied', 'Refusée'],
+    ['LOGIN_REQUEST_EXPIRED', 'Expired', 'Expirée'],
+    ['EMAIL_OTP_VERIFIED', 'Completed', 'Terminée'],
+  ]
+  for (const [event, english, french] of stages) {
+    assert.equal(activityResultLabel('AUTH_EVENT', 'en', `ADMIN_AUTH ${event}`), english)
+    assert.equal(activityResultLabel('AUTH_EVENT', 'fr', `ADMIN_AUTH ${event}`), french)
+  }
+  assert.equal(activityResultLabel('AUTH_EVENT', 'fr', 'ADMIN_AUTH future_event'), 'Événement de connexion')
+  assert.equal(activityResultLabel('HTTP_FAILED', 'en', 'ADMIN_AUTH LOGIN_REQUEST_EXCHANGED'), 'Request failed')
+})
+
+test('failed sign-in operations are recognizable without showing the route', () => {
+  assert.equal(activityActionLabel('POST /api/admin-auth/mobile/login-requests/qr/preview', 'en'), 'Check sign-in QR code')
+  assert.equal(activityActionLabel('POST /api/admin-auth/mobile/login-requests/qr/approve', 'fr'), 'Approuver la connexion par code QR')
+  assert.equal(activityActionLabel('POST /api/admin-auth/login-requests/{requestId}/exchange', 'en'), 'Complete Admin sign-in')
+  assert.equal(activityActionLabel('POST /api/admin-auth/email-codes/verify', 'fr'), 'Vérifier le code de connexion reçu par e-mail')
+})

@@ -1,0 +1,258 @@
+/* Exercises Admin catalog navigation against a same-origin API fixture. */
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const http = require('node:http')
+const path = require('node:path')
+const puppeteer = require('puppeteer-core')
+
+const dist = fs.realpathSync(process.env.ADMIN_FIXTURE_DIST || path.join(process.cwd(), 'dist'))
+const { encodeReference } = require(path.resolve(process.cwd(), 'src/humanReference.ts'))
+const assetTypes = { '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png' }
+const shopPath = '/api/admin/web/merchants/search'
+const listingPath = '/api/admin/web/catalog/listings'
+const productPath = '/api/catalog/products'
+const token = 'fixture-catalog-operations'
+const requests = []
+const errors = []
+const shops = [
+  { id: 'fixture-shop-north', name: 'Marché du Nord', status: 'ACTIVE', publicReference: encodeReference('MERCHANT', '000041') },
+  { id: 'fixture-shop-south', name: 'Cuisine du Sud', status: 'ACTIVE', publicReference: encodeReference('MERCHANT', '000042') },
+]
+const [north, south] = shops
+const products = [
+  fixtureProduct('fixture-rice-north', 'Riz au poulet', north, 1800, '000043'),
+  fixtureProduct('fixture-rice-south', 'Riz au poulet', south, 2300, '000044'),
+  fixtureProduct('fixture-archived-south', 'Ancienne recette', south, 2100, '000045', 'ARCHIVED'),
+  fixtureProduct('fixture-sequo-product', 'Boîte Sequo', null, 1300, '000046'),
+]
+
+function fixtureProduct(id, name, shop, priceCfa, sequence, status = 'ACTIVE') {
+  return {
+    id, name, status, priceCfa, publicReference: encodeReference('PRODUCT', sequence),
+    merchantId: shop?.id ?? null, merchantName: shop?.name ?? null, merchantReference: shop?.publicReference ?? null,
+    kind: 'SellerSpecific', category: 'food', bargainingEnabled: false, outOfStock: false, photoRequired: false,
+    cameraVerified: false, imageUrl: null, capturedAtLabel: null, updatedAt: '2026-03-05T13:00:00Z',
+  }
+}
+
+function directoryPage(items, query) {
+  const page = Number(query.page ?? 0)
+  const limit = Number(query.limit ?? 50)
+  return { items: items.slice(page * limit, (page + 1) * limit), page, limit, hasNext: (page + 1) * limit < items.length }
+}
+
+function matches(query, ...values) {
+  const term = query?.toLowerCase().trim() ?? ''
+  return values.some(value => value?.toLowerCase().includes(term))
+}
+
+const server = http.createServer(async (req, res) => {
+  const { pathname, searchParams } = new URL(req.url, 'http://127.0.0.1')
+  if (!pathname.startsWith('/api/')) {
+    const file = path.resolve(dist, `.${pathname === '/' ? '/index.html' : pathname}`)
+    if (!file.startsWith(`${dist}${path.sep}`) || !fs.existsSync(file) || !fs.statSync(file).isFile()) return res.writeHead(404).end()
+    res.setHeader('content-type', assetTypes[path.extname(file)] || 'text/html')
+    return res.end(fs.readFileSync(file))
+  }
+
+  const query = Object.fromEntries(searchParams)
+  const method = req.method
+  requests.push({ pathname, method, query })
+  const json = (body, status = 200) => res.writeHead(status, {
+    'content-type': 'application/json', 'cache-control': 'no-store',
+  }).end(JSON.stringify(body))
+  if (pathname === '/api/admin-auth/development-access') return json({ enabled: false })
+  if (req.headers.authorization !== `Bearer ${token}`) return json({ message: 'Fixture session missing' }, 401)
+  if (pathname === '/api/auth/me') {
+    return json({ id: token, displayName: 'Catalog fixture operator', active: true, roles: ['ADMIN'] })
+  }
+  if (pathname === '/api/admin/web/partner-applications/pending-counts') return json({ HUB: 0, RIDER: 0, VENDOR: 0 })
+  if (pathname === '/api/admin/web/overview') return json({ totals: { orders: 0, merchants: shops.length } })
+  if (pathname === '/api/admin/monitoring/operations') return json({})
+  if (pathname === '/api/admin/web/orders') return json([])
+  if (pathname === shopPath) {
+    return json(directoryPage(shops.filter(shop => matches(query.q, shop.name, shop.publicReference)), query))
+  }
+  if (pathname === listingPath) {
+    if (!query.q && !query.merchantId && query.unassigned !== 'true') {
+      errors.push('Catalog requested a global listing without a shop or search term')
+      return json({ message: 'Fixture requires a shop or product search' }, 400)
+    }
+    const scoped = products.filter(product =>
+      (query.includeArchived === 'true' || product.status === 'ACTIVE') &&
+      (!query.merchantId || product.merchantId === query.merchantId) &&
+      (query.unassigned !== 'true' || product.merchantId === null) &&
+      matches(query.q, product.name, product.publicReference))
+    return json(directoryPage(scoped, query))
+  }
+  if (pathname === productPath && method === 'GET') {
+    if (!query.productId) errors.push('The selected-product editor requested the entire catalog')
+    return json(products.filter(product => product.id === query.productId))
+  }
+  const media = pathname.match(/^\/api\/admin\/web\/catalog\/products\/([^/]+)\/media$/)
+  if (media) {
+    const product = products.find(item => item.id === media[1])
+    return product ? json({ product, history: [], approvedGenericImageUrl: null, previewDataUrl: null }) : json({}, 404)
+  }
+  if (/^\/api\/catalog\/products\/[^/]+\/customizations$/.test(pathname) && method === 'GET') return json([])
+  if (pathname === '/api/references/resolve' && method === 'POST') {
+    let raw = ''
+    for await (const chunk of req) raw += chunk
+    const lookup = JSON.parse(raw)
+    const record = [...shops, ...products].find(item => (lookup.legacyId ? item.id : item.publicReference) === lookup.reference)
+    return record ? json({ kind: lookup.kind, id: record.id, publicReference: record.publicReference }) : json({}, 404)
+  }
+  if (pathname === '/api/admin/web/merchants') return json(shops)
+  return json({ message: 'Fixture route unavailable' }, 404)
+})
+
+const button = (page, label) => page.locator(`::-p-aria(${label}[role="button"])`)
+const field = (page, label) => page.locator(`::-p-aria(${label}[role="searchbox"])`)
+const waitForText = (page, text) => page.waitForFunction(value => document.body.innerText.includes(value), {}, text)
+const waitForApi = (page, endpoint, predicate) => page.waitForResponse(response => {
+  const url = new URL(response.url())
+  return response.ok() && response.request().method() === 'GET' && url.pathname === endpoint && predicate(url.searchParams)
+})
+
+async function visibleRow(page, text) {
+  const row = await page.waitForFunction(value => [...document.querySelectorAll('tbody tr')]
+    .find(item => item.getClientRects().length && item.textContent.includes(value)), {}, text)
+  return row.asElement()
+}
+
+async function clickRow(page, text, label) {
+  const row = await visibleRow(page, text)
+  const control = await row.waitForSelector(`::-p-aria(${label}[role="button"])`, { visible: true })
+  await control.click()
+}
+
+async function matchingRows(page, text) {
+  return page.$$eval('tbody tr', (rows, value) => rows.filter(row => row.getClientRects().length && row.innerText.includes(value))
+    .map(row => row.innerText), text)
+}
+
+async function verify() {
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const origin = `http://127.0.0.1:${server.address().port}`
+  let browser
+  try {
+    browser = await puppeteer.launch({
+      executablePath: process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+      headless: true,
+      args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost'],
+    })
+    const page = await browser.newPage()
+    page.setDefaultTimeout(7000)
+    page.on('pageerror', failure => errors.push(failure.message))
+    await page.setViewport({ width: 1440, height: 900 })
+    await page.setRequestInterception(true)
+    page.on('request', request => void (new URL(request.url()).origin === origin ? request.continue() : request.abort()))
+    await page.evaluateOnNewDocument(value => {
+      localStorage.setItem('sequo_admin_language', 'en')
+      sessionStorage.setItem('sequo_admin_access_token', value)
+    }, token)
+
+    await page.goto(`${origin}/#catalog`)
+    await waitForText(page, 'Browse by shop')
+    await visibleRow(page, north.name)
+    assert.equal(requests.some(item => item.pathname === listingPath || item.pathname === productPath), false, 'Opening Catalog loads shop choices only')
+
+    await field(page, 'Shop name or reference').fill(south.publicReference)
+    await Promise.all([
+      waitForApi(page, shopPath, query => query.get('q') === south.publicReference),
+      button(page, 'Search').click(),
+    ])
+    await visibleRow(page, south.name)
+    await page.waitForFunction(name => ![...document.querySelectorAll('tbody tr')]
+      .some(row => row.getClientRects().length && row.innerText.includes(name)), {}, north.name)
+
+    await Promise.all([
+      waitForApi(page, listingPath, query => query.get('merchantId') === south.id),
+      clickRow(page, south.name, 'View products'),
+    ])
+    await visibleRow(page, 'Riz au poulet')
+    assert.deepEqual(await matchingRows(page, north.name), [])
+    assert.deepEqual(await matchingRows(page, 'Ancienne recette'), [])
+
+    const archiveToggle = page.locator('::-p-aria(Include inactive and archived[role="checkbox"])')
+    await Promise.all([
+      waitForApi(page, listingPath, query => query.get('merchantId') === south.id && query.get('includeArchived') === 'true'),
+      archiveToggle.click(),
+    ])
+    await visibleRow(page, 'Ancienne recette')
+
+    await button(page, 'Create product').click()
+    await page.waitForSelector('.action-form', { visible: true })
+    await page.waitForFunction(name => document.querySelector('.workspace-layer')?.innerText.includes(name), {}, south.name)
+    assert.equal(await page.$('.action-form .reference-input'), null, 'Creating from a shop locks the merchant scope')
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('.action-form', { hidden: true })
+    await visibleRow(page, 'Riz au poulet')
+
+    await button(page, 'Find a product').click()
+    await field(page, 'Product name or reference').fill('Riz au poulet')
+    await Promise.all([
+      waitForApi(page, listingPath, query => query.get('q') === 'Riz au poulet' && !query.has('merchantId')),
+      button(page, 'Search').click(),
+    ])
+    await visibleRow(page, north.name)
+    await visibleRow(page, south.name)
+    const rows = await matchingRows(page, 'Riz au poulet')
+    assert.equal(rows.length, 2, 'Same-name products remain separate listings')
+    assert.ok(rows.some(row => row.includes(north.name) && /1[\s,]?800\s*CFA/.test(row) && row.includes('Active')))
+    assert.ok(rows.some(row => row.includes(south.name) && /2[\s,]?300\s*CFA/.test(row) && row.includes('Active')))
+    if (process.env.CATALOG_FIXTURE_SCREENSHOT) await page.screenshot({ path: process.env.CATALOG_FIXTURE_SCREENSHOT })
+
+    for (const product of products.slice(0, 2)) {
+      await Promise.all([
+        waitForApi(page, productPath, query => query.get('productId') === product.id && query.get('includeArchived') === 'true'),
+        clickRow(page, product.merchantName, 'Manage'),
+      ])
+      await page.waitForSelector('.workspace-layer', { visible: true })
+      const actionSelector = '[aria-label="Choose service action"]'
+      await page.waitForSelector(actionSelector, { visible: true })
+      assert.deepEqual(await page.$eval(actionSelector, element => [...element.options].map(option => option.value).filter(Boolean)), ['edit', 'archive'])
+      await Promise.all([
+        waitForApi(page, `/api/admin/web/catalog/products/${product.id}/media`, () => true),
+        button(page, 'Photos and publication').click(),
+      ])
+      await Promise.all([
+        waitForApi(page, `${productPath}/${product.id}/customizations`, query => query.get('includeInactive') === 'true'),
+        button(page, 'Product options').click(),
+      ])
+      await page.keyboard.press('Escape')
+      await page.waitForSelector('.workspace-layer', { hidden: true })
+      await visibleRow(page, product.merchantName)
+    }
+
+    await field(page, 'Product name or reference').fill(products[0].publicReference)
+    await Promise.all([
+      waitForApi(page, listingPath, query => query.get('q') === products[0].publicReference),
+      button(page, 'Search').click(),
+    ])
+    await page.waitForFunction(value => [...document.querySelectorAll('tbody tr')]
+      .filter(row => row.getClientRects().length && row.innerText.includes(value)).length === 1, {}, 'Riz au poulet')
+    await visibleRow(page, north.name)
+    await button(page, 'Shops').click()
+    await Promise.all([
+      waitForApi(page, listingPath, query => query.get('unassigned') === 'true' && !query.has('merchantId')),
+      button(page, 'Listings without a shop').click(),
+    ])
+    await visibleRow(page, 'Boîte Sequo')
+    assert.deepEqual(await matchingRows(page, 'Riz au poulet'), [])
+
+    await button(page, 'Français').click()
+    await waitForText(page, 'Catalogue')
+    await waitForText(page, 'Trouver un produit')
+    assert.equal(await page.$eval('html', element => element.lang), 'fr')
+    assert.deepEqual(errors, [])
+    assert.deepEqual(requests.filter(item => item.method !== 'GET' && item.pathname !== '/api/references/resolve'), [], 'Browsing and opening/cancelling create never write to the catalog')
+    console.log('PASS shop-first catalog, shop and product search, separate same-name listings, exact product details, archived and unassigned listings, shop-scoped create, English and French')
+  } finally {
+    await browser?.close()
+    server.closeAllConnections()
+    await new Promise(resolve => server.close(resolve))
+  }
+}
+
+verify().catch(failure => { console.error(failure); process.exitCode = 1 })

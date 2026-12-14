@@ -294,44 +294,6 @@
   gap: 10px;
   margin-bottom: 10px;
 }
-.admin-shell .catalog-filter-grid {
-  --catalog-filter-control-height: 38px;
-  grid-template-columns: minmax(0, 25rem) max-content max-content;
-  grid-template-areas:
-    "label . ."
-    "merchant archived submit";
-  align-items: start;
-  row-gap: 6px;
-}
-.catalog-filter-merchant-label { grid-area: label }
-.catalog-filter-merchant { grid-area: merchant }
-.catalog-filter-merchant > input { height: var(--catalog-filter-control-height) }
-.catalog-filter-archived {
-  grid-area: archived;
-  display: flex;
-  align-items: center;
-  min-height: var(--catalog-filter-control-height);
-}
-.catalog-filter-archived input {
-  width: 16px;
-  height: 16px;
-  min-height: 16px;
-  margin: 0;
-  flex: none;
-  accent-color: var(--green-ink);
-}
-.admin-shell .catalog-filter-grid > button {
-  grid-area: submit;
-  align-self: start;
-  justify-self: start;
-  height: var(--catalog-filter-control-height);
-}
-@media (max-width: 920px) {
-  .admin-shell .catalog-filter-grid {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "label" "merchant" "archived" "submit";
-  }
-}
 .admin-shell .resource-toolbar { padding-block: 9px }
 .admin-shell .resource-toolbar-actions { flex-wrap: wrap }
 .admin-shell .control-action-area { padding-top: 13px; margin-top: 14px }

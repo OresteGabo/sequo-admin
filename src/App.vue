@@ -32,12 +32,14 @@ import ConsolidationPanel from "./ConsolidationPanel.vue";
 import ReturnOperationsPanel from "./ReturnOperationsPanel.vue";
 import FinanceLedgerPanel from "./FinanceLedgerPanel.vue";
 import PaymentInvestigationPanel from "./PaymentInvestigationPanel.vue";
+import PaymentProviderUpdates from "./PaymentProviderUpdates.vue";
 import CommissionOverridePanel from "./CommissionOverridePanel.vue";
 import AdminIcon from "./AdminIcon.vue";
 import DeliveryQueue from "./DeliveryQueue.vue";
 import AdminSummaryTables from "./AdminSummaryTables.vue";
 import OperationsControlPanel from "./OperationsControlPanel.vue";
 import LocalFixtureGuide from "./LocalFixtureGuide.vue";
+import AdminCatalogWorkspace from "./AdminCatalogWorkspace.vue";
 import CatalogRiderRecord from "./CatalogRiderRecord.vue";
 import RiderRoster from "./RiderRoster.vue";
 import type { RiderRosterPane } from "./riderRoster";
@@ -81,7 +83,8 @@ type Section = {
 type WorkspaceLayer =
   | { kind: "controls"; control?: string; values?: Record<string, unknown>; deliveryMission?: string }
   | { kind: "user-account"; userId: string; pane: "access" | "profile" }
-  | { kind: "catalog-rider-record"; category: "catalog" | "riders"; id: string; name: string; userId?: string; initialPane?: RiderRosterPane | "options" }
+  | { kind: "catalog-create"; shop?: { id: string; name: string } }
+  | { kind: "catalog-rider-record"; category: "catalog" | "riders"; id: string; name: string; userId?: string; merchantName?: string; initialPane?: RiderRosterPane | "options" }
   | { kind: "merchant-payouts"; candidatesOnly: boolean }
   | { kind: "grouped-deliveries" | "reports" | "finance" | "commission-override" | "rider-directory" };
 
@@ -358,6 +361,8 @@ const adminOrders = ref<AdminOrderRow[]>([]);
 const sectionLoading = ref(false);
 const sectionError = ref<WorkspaceMessage>("");
 const sectionGroups = ref<AdminReadGroup[]>([]);
+const paymentUpdatesReport = computed(() => sectionGroups.value.find(group => group.key === 'payment-events'));
+const paymentInvestigation = ref<InstanceType<typeof PaymentInvestigationPanel> | null>(null);
 const workspaceLayer = ref<WorkspaceLayer | null>(null);
 const workspaceLayerKey = ref(0);
 const workspaceHeading = ref<HTMLElement>();
@@ -1816,8 +1821,10 @@ const serviceControls = ref<InstanceType<typeof OperationsControlPanel> | null>(
 const catalogRiderRecord = ref<InstanceType<typeof CatalogRiderRecord>>();
 const groupedDeliveries = ref<InstanceType<typeof ConsolidationPanel>>();
 const commissionOverrides = ref<InstanceType<typeof CommissionOverridePanel>>();
+const relayAdministration = ref<InstanceType<typeof RelayAdministrationPanel> | null>(null);
 const workspaceWorking = computed(() => Boolean(
-  serviceControls.value?.working || catalogRiderRecord.value?.working || groupedDeliveries.value?.busy || commissionOverrides.value?.busy,
+  serviceControls.value?.working || catalogRiderRecord.value?.working || groupedDeliveries.value?.busy || commissionOverrides.value?.busy ||
+  relayAdministration.value?.handoffWorking,
 ));
 const lastUpdatedAt = ref<Date | null>(null);
 const lastSyncLabel = computed(() => {
@@ -2074,6 +2081,7 @@ const workspaceBackLabel = computed(() => {
 const workspaceLayerTitle = computed(() => {
   const layer = workspaceLayer.value;
   if (layer?.kind === "user-account") return t("User account details", "Détails du compte utilisateur");
+  if (layer?.kind === "catalog-create") return t("Create product", "Créer un produit");
   if (layer?.kind === "catalog-rider-record")
     return layer.name || (layer.category === "catalog" ? t("Product details", "Détails du produit") : t("Rider details", "Détails du livreur"));
   if (layer?.kind === "rider-directory") return t("Rider directory", "Répertoire des livreurs");
@@ -2151,8 +2159,15 @@ function openCatalogRiderRecord(row: Record<string, unknown>, initialPane?: Ride
     id: row.id,
     name: typeof name === "string" ? name : "",
     userId: typeof row.userId === "string" ? row.userId : undefined,
+    merchantName: category === "catalog" && typeof row.merchantName === "string" ? row.merchantName : undefined,
     initialPane,
   });
+}
+
+function openPaymentSession(checkoutId: string) {
+  if (!checkoutId || activeSection.value !== "payments" || workspaceWorking.value) return;
+  closeWorkspaceLayer();
+  void paymentInvestigation.value?.openCheckout(checkoutId);
 }
 
 function closeWorkspaceLayer() {
@@ -2347,7 +2362,6 @@ function refreshWorkspace() {
       break;
   }
 }
-const relayAdministration = ref<InstanceType<typeof RelayAdministrationPanel> | null>(null);
 
 function openPartnerOnboarding() {
   partnerOnboarding.value?.open();
@@ -3174,6 +3188,7 @@ function onWorkspaceLocation() {
           />
           <PaymentInvestigationPanel
             v-else-if="active.id === 'payments'"
+            ref="paymentInvestigation"
             :key="currentUser?.id"
             :request="apiRequest"
             :initial-checkout-id="localFixtureTarget?.ids.checkoutId"
@@ -3553,7 +3568,7 @@ function onWorkspaceLocation() {
               <a :href="relayOperationsUrl"
                 :target="localDevelopmentPage && developmentAccess ? undefined : '_blank'"
                 rel="noopener noreferrer"
-              >{{ t("Pickup code / QR and physical returns", "Code de retrait, QR et retours physiques") }}</a>
+              >{{ t("Relay operator portal", "Portail des opérateurs relais") }}</a>
             </template>
             <template #operations="{ siteId, controlIds }">
               <OperationsControlPanel
@@ -3655,20 +3670,14 @@ function onWorkspaceLocation() {
             @changed="onControlChanged"
             @manage="openPartnerSettings"
           />
-          <OperationsControlPanel
+          <AdminCatalogWorkspace
             v-if="currentUser && active.id === 'catalog'"
-            :key="`${currentUser.id}:catalog:directory`"
-            category="catalog"
+            :key="`${currentUser.id}:catalog`"
             :request="apiRequest"
-            :actor-id="currentUser.id"
-            :roles="currentUser.roles"
-            :control-ids="['catalog-products']"
-            :action-ids="['create']"
             :refresh-key="controlRefreshKey"
-            open-records
-            tool-layer
-            @changed="onControlChanged"
-            @record-opened="openCatalogRiderRecord"
+            :active="!workspaceLayer"
+            @open-product="openCatalogRiderRecord"
+            @create-product="shop => showWorkspaceLayer({ kind: 'catalog-create', shop })"
           />
           <RiderRoster
             v-if="currentUser && active.id === 'riders'"
@@ -3729,6 +3738,27 @@ function onWorkspaceLocation() {
               tool-layer
               @changed="onControlChanged"
             />
+            <template v-else-if="workspaceLayer.kind === 'catalog-create' && currentUser">
+              <p v-if="workspaceLayer.shop" class="subtle">
+                {{ t("Shop", "Boutique") }} · <strong>{{ workspaceLayer.shop.name }}</strong>
+              </p>
+              <OperationsControlPanel
+                ref="serviceControls"
+                :key="workspaceLayerKey"
+                category="catalog"
+                :request="apiRequest"
+                :actor-id="currentUser.id"
+                :roles="currentUser.roles"
+                :control-ids="['catalog-products']"
+                :action-ids="['create']"
+                initial-control="catalog-products"
+                initial-action="create"
+                :record-values="workspaceLayer.shop ? { merchantId: workspaceLayer.shop.id } : undefined"
+                action-only
+                tool-layer
+                @changed="onControlChanged"
+              />
+            </template>
             <CatalogRiderRecord
               v-else-if="workspaceLayer.kind === 'catalog-rider-record' && currentUser"
               ref="catalogRiderRecord"
@@ -3736,6 +3766,7 @@ function onWorkspaceLocation() {
               :category="workspaceLayer.category"
               :record-id="workspaceLayer.id"
               :linked-user-id="workspaceLayer.userId"
+              :merchant-name="workspaceLayer.merchantName"
               :initial-pane="workspaceLayer.initialPane"
               :request="apiRequest"
               :actor-id="currentUser.id"
@@ -3826,9 +3857,20 @@ function onWorkspaceLocation() {
               @changed="loadSection('commissions')"
             />
             <article v-else-if="workspaceLayer.kind === 'reports'" class="panel">
-              <p v-if="sectionLoading" role="status">{{ t('Loading reports…', 'Chargement des rapports…') }}</p>
-              <p v-else-if="sectionError" class="error-text" role="alert">{{ messageText(sectionError) }}</p>
-              <AdminSummaryTables v-else :groups="active.id === 'payments' ? paymentReportGroups(sectionGroups, 'payment-events') : sectionGroups" />
+              <template v-if="active.id === 'payments'">
+                <p v-if="sectionLoading && !paymentUpdatesReport" role="status">{{ t('Loading payment updates…', 'Chargement des mises à jour des paiements…') }}</p>
+                <div v-if="sectionError" role="alert">
+                  <p class="error-text">{{ messageText(sectionError) }}</p>
+                  <p v-if="paymentUpdatesReport">{{ t('Showing the last loaded updates.', 'Affichage des dernières mises à jour chargées.') }}</p>
+                  <button type="button" class="secondary" :disabled="sectionLoading" @click="loadSection('payments')">{{ t('Retry', 'Réessayer') }}</button>
+                </div>
+                <PaymentProviderUpdates v-if="paymentUpdatesReport" :report="paymentUpdatesReport" @open-payment="openPaymentSession" />
+              </template>
+              <template v-else>
+                <p v-if="sectionLoading" role="status">{{ t('Loading reports…', 'Chargement des rapports…') }}</p>
+                <p v-else-if="sectionError" class="error-text" role="alert">{{ messageText(sectionError) }}</p>
+                <AdminSummaryTables v-else :groups="sectionGroups" />
+              </template>
             </article>
             </AdminErrorBoundary>
           </section>

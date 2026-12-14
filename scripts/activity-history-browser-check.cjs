@@ -10,16 +10,18 @@ const activityPath = '/api/admin/web/activity'
 const olderActor = { kind: 'USER', id: 'older-fixture-owner', publicReference: 'A12-345-6BJ' }
 const resolverAction = 'POST /api/references/resolve'
 const unknownAction = 'PATCH /api/future-module/{recordId}'
+const qrCheckAction = 'POST /api/admin-auth/mobile/login-requests/qr/preview'
 const rows = Array.from({ length: 54 }, (_, index) => ({
   id: `entry-${index + 1}`,
   operationId: `activity-operation-${index + 1}`,
-  phase: index === 18 ? 'AUTH_EVENT' : index === 20 ? 'HTTP_FAILED' : 'HTTP_SUCCEEDED',
+  phase: index === 18 ? 'AUTH_EVENT' : index === 20 || index === 21 ? 'HTTP_FAILED' : 'HTTP_SUCCEEDED',
   actorUserId: index === 53 ? olderActor.id : 'fixture-owner',
-  actorRoles: 'SUPER_ADMIN',
+  actorRoles: index === 18 ? '' : 'SUPER_ADMIN',
   actorReference: index === 53 ? olderActor.publicReference : null,
   action: index === 53 ? 'PUT /api/admin/web/relay-sites/{id}/operator'
     : index === 18 ? 'ADMIN_AUTH LOGIN_REQUEST_EXCHANGED'
     : index === 20 ? unknownAction
+    : index === 21 ? qrCheckAction
     : 'PUT /api/admin/web/users/{userId}/access',
   targetReference: index === 53 ? 'relayPointId=fixture-old-relay' : `orderId=fixture-order-${index + 1}`,
   httpStatus: index === 20 ? 502 : 200,
@@ -125,6 +127,9 @@ async function run() {
 
     const waitForRow = (text) => page.waitForFunction(value =>
       [...document.querySelectorAll('.control-workspace tbody tr')].some(row => row.textContent.includes(value)), {}, text)
+    const rowDetails = (action) => page.$$eval('.control-workspace tbody tr', (rows, label) =>
+      rows.map(row => [...row.cells].map(cell => cell.textContent.trim()))
+        .find(cells => cells[1] === label)?.slice(2), action)
     const rowCount = () => page.$$eval('.control-workspace tbody tr', rows => rows.length)
     const searchTrigger = 'button[aria-label="Search activity"]'
     const searchPanel = '.activity-search-panel'
@@ -152,8 +157,15 @@ async function run() {
     assert.deepEqual(await page.$$eval('.control-workspace thead th', headers => headers.map(cell => cell.textContent.trim())),
       ['When', 'Activity', 'Performed by', 'Result'])
     const body = await page.$eval('.control-workspace tbody', table => table.textContent)
-    assert.doesNotMatch(body, /HTTP|POST \/api|PATCH \/api|future-module|fixture-order|activity-operation|\b502\b/)
+    assert.doesNotMatch(body, /HTTP|POST \/api|PATCH \/api|future-module|fixture-order|activity-operation|fixture-owner|\b502\b/)
     assert.match(body, /Request failed/)
+    assert.deepEqual(await rowDetails(signInEvent), ['Account recorded', 'Completed'])
+    assert.deepEqual(await rowDetails('Check sign-in QR code'), ['Owner', 'Request failed'])
+    await page.click('.admin-language-switch button[aria-label="Français"]')
+    await waitForRow('Connexion admin réussie')
+    assert.deepEqual(await rowDetails('Connexion admin réussie'), ['Compte identifié', 'Terminée'])
+    await page.click('.admin-language-switch button[aria-label="English"]')
+    await waitForRow(signInEvent)
     assert.equal(await page.$('.control-workspace tbody button'), null)
     assert.equal(await page.$('.control-workspace .record-details'), null)
     assert.equal(requests.at(-1).params.operationalOnly, 'true')

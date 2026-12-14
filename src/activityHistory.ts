@@ -1,24 +1,78 @@
 type Language = 'en' | 'fr'
 type Labels = readonly [english: string, french: string]
 
-const signInActions: Readonly<Record<string, Labels>> = {
-  LOGIN_REQUEST_CREATED: ['Admin sign-in requested', 'Connexion admin demandée'],
-  LOGIN_REQUEST_APPROVAL_CODE_REJECTED: ['Phone approval code rejected', 'Code de confirmation sur téléphone refusé'],
-  LOGIN_REQUEST_APPROVED: ['Admin sign-in approved', 'Connexion admin approuvée'],
-  LOGIN_REQUEST_REJECTED: ['Admin sign-in denied', 'Connexion admin refusée'],
-  LOGIN_REQUEST_EXPIRED: ['Admin sign-in request expired', 'Demande de connexion admin expirée'],
-  LOGIN_REQUEST_EXCHANGED: ['Admin signed in', 'Connexion admin réussie'],
-  APPLE_OWNER_LINK_STARTED: ['Owner Apple linking started', 'Association du compte Apple du propriétaire commencée'],
-  APPLE_OWNER_LINK_COMPLETED: ['Owner Apple account linked', 'Compte Apple du propriétaire associé'],
-  EMAIL_OTP_REQUESTED: ['Admin email code requested', 'Code de connexion admin demandé par e-mail'],
-  EMAIL_OTP_DELIVERY_FAILED: ['Admin email code could not be sent', 'Échec de l’envoi du code de connexion admin par e-mail'],
-  EMAIL_OTP_VERIFIED: ['Admin email code verified', 'Code de connexion admin par e-mail vérifié'],
-  SOCIAL_LOGIN_SUCCEEDED: ['Admin signed in', 'Connexion admin réussie'],
-  SOCIAL_LOGIN_FAILED: ['Admin sign-in failed', 'Échec de la connexion admin'],
-  LOCAL_DEVELOPMENT_SESSION_CREATED: ['Development session created', 'Session de développement créée'],
+const signInPrefix = 'ADMIN_AUTH '
+type SignInCopy = { action: Labels; result: Labels }
+
+const signInEvents: Readonly<Record<string, SignInCopy>> = {
+  LOGIN_REQUEST_CREATED: {
+    action: ['Admin sign-in requested', 'Connexion admin demandée'],
+    result: ['Approval requested', 'Approbation demandée'],
+  },
+  LOGIN_REQUEST_APPROVAL_CODE_REJECTED: {
+    action: ['Phone approval code rejected', 'Code de confirmation sur téléphone refusé'],
+    result: ['Code rejected', 'Code refusé'],
+  },
+  LOGIN_REQUEST_APPROVED: {
+    action: ['Admin sign-in approved', 'Connexion admin approuvée'],
+    result: ['Approved', 'Approuvée'],
+  },
+  LOGIN_REQUEST_REJECTED: {
+    action: ['Admin sign-in denied', 'Connexion admin refusée'],
+    result: ['Denied', 'Refusée'],
+  },
+  LOGIN_REQUEST_EXPIRED: {
+    action: ['Admin sign-in request expired', 'Demande de connexion admin expirée'],
+    result: ['Expired', 'Expirée'],
+  },
+  LOGIN_REQUEST_EXCHANGED: {
+    action: ['Admin signed in', 'Connexion admin réussie'],
+    result: ['Completed', 'Terminée'],
+  },
+  APPLE_OWNER_LINK_STARTED: {
+    action: ['Owner Apple linking started', 'Association du compte Apple du propriétaire commencée'],
+    result: ['Started', 'Démarrée'],
+  },
+  APPLE_OWNER_LINK_COMPLETED: {
+    action: ['Owner Apple account linked', 'Compte Apple du propriétaire associé'],
+    result: ['Linked', 'Compte associé'],
+  },
+  EMAIL_OTP_REQUESTED: {
+    action: ['Admin email code requested', 'Code de connexion admin demandé par e-mail'],
+    result: ['Code requested', 'Code demandé'],
+  },
+  EMAIL_OTP_DELIVERY_FAILED: {
+    action: ['Admin email code could not be sent', 'Échec de l’envoi du code de connexion admin par e-mail'],
+    result: ['Email failed', 'Échec de l’envoi'],
+  },
+  EMAIL_OTP_VERIFIED: {
+    action: ['Admin email code verified', 'Code de connexion admin par e-mail vérifié'],
+    result: ['Completed', 'Terminée'],
+  },
+  SOCIAL_LOGIN_SUCCEEDED: {
+    action: ['Admin signed in', 'Connexion admin réussie'],
+    result: ['Completed', 'Terminée'],
+  },
+  SOCIAL_LOGIN_FAILED: {
+    action: ['Admin sign-in failed', 'Échec de la connexion admin'],
+    result: ['Failed', 'Échec'],
+  },
+  LOCAL_DEVELOPMENT_SESSION_CREATED: {
+    action: ['Development session created', 'Session de développement créée'],
+    result: ['Session opened', 'Session ouverte'],
+  },
 }
 
 const operationActions: Readonly<Record<string, Labels>> = {
+  'POST /api/admin-auth/login-requests': ['Request Admin sign-in', 'Demander une connexion admin'],
+  'POST /api/admin-auth/login-requests/{}/exchange': ['Complete Admin sign-in', 'Terminer la connexion admin'],
+  'POST /api/admin-auth/mobile/login-requests/qr/preview': ['Check sign-in QR code', 'Vérifier le code QR de connexion'],
+  'POST /api/admin-auth/mobile/login-requests/qr/approve': ['Approve sign-in by QR code', 'Approuver la connexion par code QR'],
+  'POST /api/admin-auth/mobile/login-requests/{}/approve': ['Approve sign-in by phone code', 'Approuver la connexion par code saisi sur le téléphone'],
+  'POST /api/admin-auth/mobile/login-requests/{}/reject': ['Deny Admin sign-in', 'Refuser la connexion admin'],
+  'POST /api/admin-auth/email-codes': ['Request a sign-in code by email', 'Demander un code de connexion par e-mail'],
+  'POST /api/admin-auth/email-codes/verify': ['Verify email sign-in code', 'Vérifier le code de connexion reçu par e-mail'],
+  'POST /api/admin-auth/apple-link': ['Link Owner Apple account', 'Associer le compte Apple du propriétaire'],
   'PUT /api/admin/web/users/{}/access': ['Change account access', 'Modifier l’accès au compte'],
   'PUT /api/admin/web/users/{}/roles/{}': ['Grant account role', 'Attribuer un rôle au compte'],
   'DELETE /api/admin/web/users/{}/roles/{}': ['Remove account role', 'Retirer un rôle au compte'],
@@ -77,14 +131,14 @@ function localize(labels: Labels, language: Language): string {
   return labels[language === 'fr' ? 1 : 0]
 }
 
-function lookup(labels: Readonly<Record<string, Labels>>, key: string): Labels | undefined {
-  return Object.hasOwn(labels, key) ? labels[key] : undefined
+function lookup<T>(values: Readonly<Record<string, T>>, key: string): T | undefined {
+  return Object.hasOwn(values, key) ? values[key] : undefined
 }
 
 export function activityActionLabel(action: unknown, language: Language): string {
   if (typeof action === 'string') {
-    if (action.startsWith('ADMIN_AUTH ')) {
-      return localize(lookup(signInActions, action.slice('ADMIN_AUTH '.length)) ?? ['Admin sign-in activity', 'Activité de connexion admin'], language)
+    if (action.startsWith(signInPrefix)) {
+      return localize(lookup(signInEvents, action.slice(signInPrefix.length))?.action ?? ['Admin sign-in activity', 'Activité de connexion admin'], language)
     }
 
     // The audit stores the controller route template. Its variable names can differ from the client names.
@@ -101,7 +155,11 @@ export function activityActionLabel(action: unknown, language: Language): string
   return localize(['Recorded activity', 'Activité enregistrée'], language)
 }
 
-export function activityResultLabel(phase: unknown, language: Language): string {
+export function activityResultLabel(phase: unknown, language: Language, action?: unknown): string {
+  if (phase === 'AUTH_EVENT' && typeof action === 'string' && action.startsWith(signInPrefix)) {
+    const signInResult = lookup(signInEvents, action.slice(signInPrefix.length))?.result
+    if (signInResult) return localize(signInResult, language)
+  }
   const label = typeof phase === 'string' ? lookup(results, phase) : undefined
   return localize(label ?? ['No result recorded', 'Aucun résultat enregistré'], language)
 }

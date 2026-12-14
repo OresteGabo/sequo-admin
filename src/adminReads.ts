@@ -1,6 +1,9 @@
 import { referenceText } from "./adminReferences.ts"
 import { formatAdminCode } from './adminControlCopy.ts'
 import type { AdminLanguage } from './adminLocale.ts'
+import {
+  formatPaymentCfa, paymentMode, paymentModeLabel, paymentReconciliationLabel, paymentReconciliationReason,
+} from './paymentDisplay.ts'
 export type AdminReadSection = 'deliveries' | 'payments' | 'commissions' | 'returns' | 'relay' | 'settings'
 
 type AdminReadGroupCopy = {
@@ -9,11 +12,14 @@ type AdminReadGroupCopy = {
   summary?: string
   policyKey?: string
   policyState?: string
-  columns: [string, string, string]
-  rows: { id: string; cells: [string, string, string]; status?: string }[]
+  columns: string[]
+  rows: { id: string; cells: string[]; status?: string; details?: { label: string; value: string }[] }[]
 }
 
-export type AdminReadGroup = AdminReadGroupCopy & { french?: AdminReadGroupCopy }
+export type AdminReadGroup = AdminReadGroupCopy & {
+  french?: AdminReadGroupCopy
+  paymentUpdates?: PaymentProviderUpdate[]
+}
 
 export function localizeAdminReadGroup(group: AdminReadGroup, language: AdminLanguage): AdminReadGroupCopy {
   return language === 'fr' ? group.french ?? group : group
@@ -53,10 +59,24 @@ type Payments = {
     sourceOrderItemId?: string; commissionCfa?: number; platformMarginCfa?: number
     payoutEligibleAt?: string; payoutDueBy?: string
   }[]
-  webhookEvents: {
-    id: string; provider: string; eventId: string; checkoutId: string
-    amountCfa: number; status: string; receivedAt: string; reconciliationStatus?: string | null
-  }[]
+  webhookEvents: PaymentProviderUpdate[]
+  checkouts?: { checkoutId: string; publicReference?: string; paymentReference: string }[]
+}
+type PaymentProviderUpdate = {
+  id: string
+  provider: string
+  eventId?: string | null
+  checkoutId: string
+  checkoutReference?: string
+  publicReference?: string
+  checkoutPaymentReference?: string
+  paymentReference?: string | null
+  providerReference?: string | null
+  amountCfa: number
+  status: string
+  receivedAt: string
+  reconciliationStatus?: string | null
+  reconciliationReason?: string | null
 }
 type Commissions = {
   defaultRateBps: number
@@ -67,6 +87,7 @@ type Relay = {
   parcels: {
     id: string; relayPointId: string; lockerId: string | null; orderId: string | null
     returnId: string | null; status: string; depositedAt: string | null
+    pickedUpAt?: string | null; collectedAt?: string | null
   }[]
 }
 type ReturnRow = {
@@ -123,6 +144,17 @@ function timestamp(language: AdminLanguage, value?: string | null) {
 
 function reference(language: AdminLanguage, row: unknown, field = 'id') {
   return referenceText(row, field, copy(language, 'Reference unavailable', 'Référence indisponible'))
+}
+
+function reportDate(language: AdminLanguage, value?: string | null) {
+  return value && Number.isFinite(Date.parse(value))
+    ? new Date(value).toLocaleString(language === 'fr' ? 'fr-FR' : 'en-GB', {
+      day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
+    }) : '—'
+}
+
+function reportDetails(entries: [label: string, value: string | null | undefined][]) {
+  return entries.flatMap(([label, value]) => value && value !== '—' ? [{ label, value }] : [])
 }
 
 function displayCode(language: AdminLanguage, value?: string | null) {
@@ -376,18 +408,23 @@ const assignmentReasons: Record<string, Copy> = {
   ],
   'Assigned to available Sequo delivery capacity.': ['Assigned to an available Sequo rider', 'Affectée à un livreur Sequo disponible'],
 }
-const reconciliationStates: Record<string, Copy> = {
-  PENDING: ['Payment check pending', 'Vérification du paiement en attente'],
-  FULFILLED: ['Order recorded', 'Commande enregistrée'],
-  IGNORED: ['No change to the order', 'Aucune modification de la commande'],
-  REVIEW_REQUIRED: ['Needs review', 'À examiner'],
-  ERROR: ['Processing failed', 'Échec du traitement'],
-  LEGACY_REVIEW_REQUIRED: ['Earlier outcome needs review', 'Résultat antérieur à examiner'],
-}
-
-function reconciliationStatus(language: AdminLanguage, status?: string | null) {
-  const match = status && Object.hasOwn(reconciliationStates, status) ? reconciliationStates[status] : undefined
-  return match ? copy(language, ...match) : copy(language, 'Outcome unavailable', 'Résultat indisponible')
+export function paymentUpdateSummary(event: PaymentProviderUpdate, language: AdminLanguage) {
+  const checkoutMode = paymentMode(event.checkoutPaymentReference)
+  const reportedMode = event.checkoutPaymentReference === undefined ? paymentMode(event.paymentReference) : undefined
+  return {
+    checkoutReference: referenceText(event, 'checkoutId', ''),
+    provider: displayCode(language, event.provider),
+    amount: Number.isFinite(event.amountCfa)
+      ? formatPaymentCfa(event.amountCfa, language)
+      : copy(language, 'Unavailable', 'Indisponible'),
+    mode: checkoutMode ? paymentModeLabel(checkoutMode, language)
+      : reportedMode === 'sandbox' ? copy(language, 'Sandbox reference on this update', 'Référence d’environnement de test dans cette mise à jour')
+        : reportedMode === 'test' ? copy(language, 'Test reference on this update', 'Référence de test dans cette mise à jour') : '',
+    providerStatus: displayCode(language, event.status),
+    orderUpdate: paymentReconciliationLabel(event.reconciliationStatus, language),
+    reason: event.reconciliationReason ? paymentReconciliationReason(event.reconciliationReason, language) : '',
+    receivedAt: timestamp(language, event.receivedAt),
+  }
 }
 
 function assignmentNote(language: AdminLanguage, note?: string | null) {
@@ -401,46 +438,72 @@ export async function readAdminSection(section: AdminReadSection, request: Admin
       const data = await request<Deliveries>(`${prefix}/deliveries`)
       return localizeGroups(language => {
         const t = (en: string, fr: string) => copy(language, en, fr)
-        const orderLabel = t('Order', 'Commande')
         const rider = (mission: Deliveries['missions'][number]) =>
           mission.courierId ? reference(language, mission, 'courierId') : t('Unassigned', 'Sans livreur')
+        const workforce = (mission: Deliveries['missions'][number]) =>
+          mission.assignmentWorkforceType ? displayCode(language, mission.assignmentWorkforceType) : '—'
         return [{
           title: t('Delivery missions', 'Livraisons'),
-          columns: [t('Delivery / order', 'Livraison / commande'), t('Assignment', 'Affectation'), t('Status / updated', 'État / mise à jour')],
+          columns: [
+            t('Delivery', 'Livraison'), t('Order', 'Commande'), t('Rider', 'Livreur'),
+            t('Service', 'Service'), t('Status', 'État'), t('Updated', 'Mis à jour'),
+          ],
           rows: data.missions.map(mission => ({
             id: mission.id,
             cells: [
-              `${reference(language, mission)} · ${orderLabel} ${reference(language, mission, 'orderId')}`,
-              [displayCode(language, mission.deliveryOption?.id ?? mission.deliveryMode),
-                displayCode(language, mission.destinationType), rider(mission),
-                mission.assignmentWorkforceType ? displayCode(language, mission.assignmentWorkforceType) : '',
-                mission.subscriberPriority ? t('Subscriber priority', 'Priorité abonné') : '',
-                mission.deliveryOption ? `${mission.deliveryOption.etaMinMinutes}–${mission.deliveryOption.etaMaxMinutes} min · ${money(language, mission.deliveryOption.deliveryFeeCfa)}` : t('Estimated arrival unavailable', 'Heure d’arrivée estimée indisponible'),
-                assignmentNote(language, mission.assignmentReason)].filter(Boolean).join(' · '),
-              `${displayCode(language, mission.status)} · ${timestamp(language, mission.updatedAt)}`,
+              reference(language, mission), reference(language, mission, 'orderId'), rider(mission),
+              displayCode(language, mission.deliveryOption?.id ?? mission.deliveryMode),
+              displayCode(language, mission.status), reportDate(language, mission.updatedAt),
             ],
+            details: reportDetails([
+              [t('Destination', 'Destination'), displayCode(language, mission.destinationType)],
+              [t('Employment type', 'Statut professionnel'), workforce(mission)],
+              [t('Subscriber priority', 'Priorité abonné'), mission.subscriberPriority ? t('Yes', 'Oui') : undefined],
+              [t('Estimated delivery time', 'Délai de livraison estimé'),
+                mission.deliveryOption ? `${mission.deliveryOption.etaMinMinutes}–${mission.deliveryOption.etaMaxMinutes} min` : undefined],
+              [t('Quoted delivery fee', 'Tarif de livraison annoncé'),
+                mission.deliveryOption ? money(language, mission.deliveryOption.deliveryFeeCfa) : undefined],
+              [t('Assignment reason', 'Motif de l’affectation'), assignmentNote(language, mission.assignmentReason)],
+            ]),
           })),
         }, {
           title: t('Recorded delivery amounts', 'Montants de livraison enregistrés'),
           summary: t('The rider amount here is an estimate. See Finance records for amounts owed and payment status.',
             'Le montant du livreur est estimatif. Consultez les dossiers financiers pour les montants dus et leur état de paiement.'),
-          columns: [t('Delivery / order', 'Livraison / commande'), t('Customer / rider estimate', 'Client / estimation livreur'), t('Sequo share / employment type', 'Part de Sequo / statut professionnel')],
-          rows: data.missions.map(mission => ({ id: mission.id, cells: [
-            `${reference(language, mission)} · ${orderLabel} ${reference(language, mission, 'orderId')} · ${rider(mission)}`,
-            `${t('Customer', 'Client')} ${money(language, mission.customerDeliveryFeeCfa)} · ${t('Rider estimate', 'Estimation livreur')} ${money(language, mission.courierFeeCfa)}`,
-            `${money(language, mission.shortfallCfa)} · ${mission.assignmentWorkforceType ? displayCode(language, mission.assignmentWorkforceType) : t('Employment type unavailable', 'Statut professionnel indisponible')}`,
-          ] })),
+          columns: [
+            t('Delivery', 'Livraison'), t('Customer fee', 'Frais client'), t('Rider estimate', 'Estimation livreur'),
+            t('Sequo contribution', 'Participation Sequo'),
+          ],
+          rows: data.missions.map(mission => ({
+            id: mission.id,
+            cells: [reference(language, mission), money(language, mission.customerDeliveryFeeCfa),
+              money(language, mission.courierFeeCfa), money(language, mission.shortfallCfa)],
+            details: reportDetails([
+              [t('Order', 'Commande'), referenceText(mission, 'orderId', '')],
+              [t('Rider', 'Livreur'), rider(mission)],
+              [t('Employment type', 'Statut professionnel'), workforce(mission)],
+            ]),
+          })),
         }, {
           title: t('Merchant preparation', 'Préparation par les commerçants'),
-          columns: [t('Status', 'État'), t('Merchant orders', 'Commandes commerçants'), t('Scope', 'Périmètre')],
+          columns: [t('Status', 'État'), t('Merchant orders', 'Commandes commerçants')],
           rows: Object.entries(data.merchantSubOrderCounts).map(([status, total]) => ({
-            id: status, cells: [displayCode(language, status), count(language, total), t('All merchant orders', 'Toutes les commandes commerçants')],
+            id: status, cells: [displayCode(language, status), count(language, total)],
           })),
         }]
       })
     }
     case 'payments': {
       const data = await request<Payments>(`${prefix}/payments`)
+      const checkouts = new Map(data.checkouts?.map(checkout => [checkout.checkoutId, checkout]))
+      const paymentUpdates = data.webhookEvents.map(event => {
+        const checkout = checkouts.get(event.checkoutId)
+        return checkout ? {
+          ...event,
+          publicReference: checkout.publicReference,
+          checkoutPaymentReference: checkout.paymentReference,
+        } : event
+      })
       return localizeGroups(language => {
         const t = (en: string, fr: string) => copy(language, en, fr)
         return [{
@@ -448,35 +511,51 @@ export async function readAdminSection(section: AdminReadSection, request: Admin
           title: t('Merchant payouts', 'Versements aux commerçants'),
           summary: t('View amounts due and payments on hold. Check the transfer status to confirm payment.',
             'Consultez les montants dus et les versements suspendus. Vérifiez l’état du versement pour confirmer le paiement.'),
-          columns: [t('Merchant / orders', 'Commerçant / commandes'), t('Net / commission / margin', 'Net / commission / marge'), t('Status / holds / dates', 'État / suspensions / dates')],
+          columns: [
+            t('Merchant', 'Commerçant'), t('Order', 'Commande'), t('Net amount', 'Montant net'),
+            t('Payout status', 'État du versement'), t('Due by', 'À verser avant le'),
+          ],
           rows: data.merchantPayouts.map(payout => ({
             id: payout.id,
             status: payout.status,
             cells: [
-              `${reference(language, payout, 'merchantId')} · ${t('Order', 'Commande')} ${reference(language, payout, 'orderId')} · ${t('Merchant order', 'Commande commerçant')} ${reference(language, payout, 'sourceOrderItemId')}`,
-              `Net ${money(language, payout.merchantNetCfa)} · Commission ${money(language, payout.commissionCfa)} · ${t('Margin', 'Marge')} ${money(language, payout.platformMarginCfa)}`,
-              [displayCode(language, payout.status), payout.activeReturnHold ? t('On hold for return', 'Suspendu pour retour') : '',
-                payout.activeDisputeHold ? t('On hold for dispute', 'Suspendu pour litige') : '',
-                payout.payoutEligibleAt ? `${t('Eligible from', 'Éligible à partir du')} ${timestamp(language, payout.payoutEligibleAt)}` : '',
-                payout.payoutDueBy ? `${t('Due by', 'Dû avant le')} ${timestamp(language, payout.payoutDueBy)}` : ''].filter(Boolean).join(' · '),
+              reference(language, payout, 'merchantId'), reference(language, payout, 'orderId'),
+              money(language, payout.merchantNetCfa),
+              payout.status === 'Paid' ? t('Recorded as paid', 'Enregistré comme payé') : displayCode(language, payout.status),
+              reportDate(language, payout.payoutDueBy),
             ],
+            details: reportDetails([
+              [t('Merchant order', 'Commande commerçant'), referenceText(payout, 'sourceOrderItemId', '')],
+              [t('Commission', 'Commission'), money(language, payout.commissionCfa)],
+              [t('Margin', 'Marge'), money(language, payout.platformMarginCfa)],
+              [t('Hold for return', 'Suspension pour retour'), payout.activeReturnHold ? t('Active', 'Active') : undefined],
+              [t('Hold for dispute', 'Suspension pour litige'), payout.activeDisputeHold ? t('Active', 'Active') : undefined],
+              [t('Eligible from', 'Éligible à partir du'), reportDate(language, payout.payoutEligibleAt)],
+            ]),
           })),
         }, {
           key: 'payment-events',
           title: t('Payment provider updates', 'Mises à jour du prestataire de paiement'),
           summary: t('Open the payment session to check whether the order was recorded.',
             'Ouvrez la session de paiement pour vérifier si la commande a été enregistrée.'),
-          columns: [t('Provider / event reference', 'Prestataire / référence de l’événement'), t('Payment session / amount', 'Session de paiement / montant'), t('Status / received', 'État / réception')],
-          rows: data.webhookEvents.map(event => ({
-            id: event.id,
-            cells: [
-              `${displayCode(language, event.provider)} · ${event.eventId}`,
-              `${reference(language, event, 'checkoutId')} · ${money(language, event.amountCfa)}`,
-              `${displayCode(language, event.status)} · ${reconciliationStatus(language, event.reconciliationStatus)} · ${timestamp(language, event.receivedAt)}`,
-            ],
-          })),
+          columns: [
+            t('Payment session', 'Session de paiement'), t('Provider', 'Prestataire'), t('Amount', 'Montant'),
+            t('Payment status', 'État du paiement'), t('Order update', 'Mise à jour de la commande'), t('Received', 'Reçu le'),
+            t('Payment type', 'Type de paiement'),
+          ],
+          rows: paymentUpdates.map(event => {
+            const update = paymentUpdateSummary(event, language)
+            return {
+              id: event.id,
+              cells: [
+                update.checkoutReference || t('Reference unavailable', 'Référence indisponible'),
+                update.provider, update.amount, update.providerStatus, update.orderUpdate, update.receivedAt, update.mode || '—',
+              ],
+              details: reportDetails([[t('Reason', 'Motif'), update.reason]]),
+            }
+          }),
         }]
-      })
+      }).map(group => group.key === 'payment-events' ? { ...group, paymentUpdates } : group)
     }
     case 'commissions': {
       const data = await request<Commissions>(`${prefix}/commissions`)
@@ -487,11 +566,14 @@ export async function readAdminSection(section: AdminReadSection, request: Admin
           title: t('Custom merchant commission rates', 'Taux de commission personnalisés'),
           summary: t(`Standard commission ${standard}. See Finance records for the rate applied to a past order.`,
             `Taux standard ${standard}. Consultez les dossiers financiers pour retrouver le taux d’une commande passée.`),
-          columns: [t('Merchant', 'Commerçant'), t('Current rate', 'Taux actuel'), t('Reason / changed by', 'Motif / modifié par')],
+          columns: [t('Merchant', 'Commerçant'), t('Current rate', 'Taux actuel'), t('Updated', 'Mis à jour')],
           rows: data.overrides.map(item => ({
             id: item.merchantId,
-            cells: [reference(language, item, 'merchantId'), rate(language, item.commissionRateBps),
-              [item.reason ?? '—', reference(language, item, 'updatedByUserId'), item.updatedAt ? timestamp(language, item.updatedAt) : ''].filter(Boolean).join(' · ')],
+            cells: [reference(language, item, 'merchantId'), rate(language, item.commissionRateBps), reportDate(language, item.updatedAt)],
+            details: reportDetails([
+              [t('Reason', 'Motif'), item.reason],
+              [t('Changed by', 'Modifié par'), referenceText(item, 'updatedByUserId', '')],
+            ]),
           })),
         }]
       })
@@ -502,14 +584,17 @@ export async function readAdminSection(section: AdminReadSection, request: Admin
         const t = (en: string, fr: string) => copy(language, en, fr)
         return [{
           title: t('Return requests', 'Demandes de retour'),
-          columns: [t('Return / order', 'Retour / commande'), t('Stage / updated', 'Étape / mise à jour'), t('Requested refund / relay point', 'Remboursement demandé / point relais')],
+          columns: [
+            t('Return', 'Retour'), t('Order', 'Commande'), t('Status', 'État'),
+            t('Requested refund', 'Remboursement demandé'), t('Updated', 'Mis à jour'),
+          ],
           rows: data.map(item => ({
             id: item.id,
             cells: [
-              `${reference(language, item)} · ${t('Order', 'Commande')} ${reference(language, item, 'orderId')}`,
-              `${displayCode(language, item.status)} · ${timestamp(language, item.updatedAt)}`,
-              `${money(language, item.requestedRefundCfa)} · ${reference(language, item, 'relayPointId')}`,
+              reference(language, item), reference(language, item, 'orderId'), displayCode(language, item.status),
+              money(language, item.requestedRefundCfa), reportDate(language, item.updatedAt),
             ],
+            details: reportDetails([[t('Relay point', 'Point relais'), referenceText(item, 'relayPointId', '')]]),
           })),
         }]
       })
@@ -519,17 +604,29 @@ export async function readAdminSection(section: AdminReadSection, request: Admin
       return localizeGroups(language => {
         const t = (en: string, fr: string) => copy(language, en, fr)
         const total = count(language, data.storageFeeAssessmentCount)
+        const collectionLabels: Record<string, Copy> = {
+          CollectedBySequo: ['Collected by Sequo', 'Collecté par Sequo'],
+          CollectedByCourier: ['Collected by the rider', 'Collecté par le livreur'],
+          ReturnedToSeller: ['Returned to merchant', 'Retourné au commerçant'],
+        }
         return [{
           title: t('Relay parcels', 'Colis en point relais'),
           summary: t(`Storage fees assessed: ${total}`, `Frais de stockage calculés : ${total}`),
-          columns: [t('Parcel / reference', 'Colis / référence'), t('Relay point / storage location', 'Point relais / emplacement'), t('Status / deposit', 'État / dépôt')],
+          columns: [t('Parcel', 'Colis'), t('Relay point', 'Point relais'), t('Status', 'État'), t('Deposited', 'Déposé le')],
           rows: data.parcels.map(parcel => ({
             id: parcel.id,
             cells: [
-              [reference(language, parcel), parcel.orderId && `${t('Order', 'Commande')} ${reference(language, parcel, 'orderId')}`, parcel.returnId && `${t('Return', 'Retour')} ${reference(language, parcel, 'returnId')}`].filter(Boolean).join(' · '),
-              `${reference(language, parcel, 'relayPointId')} · ${reference(language, parcel, 'lockerId')}`,
-              `${displayCode(language, parcel.status)} · ${timestamp(language, parcel.depositedAt)}`,
+              reference(language, parcel), reference(language, parcel, 'relayPointId'),
+              displayCode(language, parcel.status), reportDate(language, parcel.depositedAt),
             ],
+            details: reportDetails([
+              [t('Order', 'Commande'), referenceText(parcel, 'orderId', '')],
+              [t('Return', 'Retour'), referenceText(parcel, 'returnId', '')],
+              [t('Locker', 'Casier'), referenceText(parcel, 'lockerId', '')],
+              [t('Customer collection', 'Retrait par le client'), reportDate(language, parcel.pickedUpAt)],
+              [Object.hasOwn(collectionLabels, parcel.status) ? t(...collectionLabels[parcel.status]!)
+                : t('Left the relay point', 'Sortie du point relais'), reportDate(language, parcel.collectedAt)],
+            ]),
           })),
         }]
       })

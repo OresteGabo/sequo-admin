@@ -2,6 +2,7 @@
 import { displayAdminError } from './adminErrors'
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { adminLanguage, formatAdminDateTime, t } from './adminLocale'
+import { formatPaymentCfa } from './paymentDisplay'
 import type { AdminControlRequest } from './adminControls'
 
 type PayEntry = {
@@ -61,8 +62,7 @@ function statusLabel(status: string) {
 }
 
 function amount(entry: PayEntry) {
-  return new Intl.NumberFormat(adminLanguage.value, { style: 'currency', currency: 'XOF' })
-    .format(entry.direction === 'Debit' ? -entry.amountCfa : entry.amountCfa)
+  return formatPaymentCfa(entry.direction === 'Debit' ? -entry.amountCfa : entry.amountCfa, adminLanguage.value)
 }
 </script>
 

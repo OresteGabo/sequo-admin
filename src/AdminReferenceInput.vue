@@ -5,7 +5,7 @@ import { t } from "./adminLocale";
 import type { AdminControlField, AdminControlRequest } from "./adminControls";
 import { adminReferenceKinds, rememberLegacyReference, readAdminReferences, resolveAdminReference, type AdminReference } from "./adminReferences";
 import { isValidReference } from "./humanReference";
-const props = defineProps<{ modelValue?: unknown; field: AdminControlField; request: AdminControlRequest; disabled?: boolean; inputId?: string }>();
+const props = defineProps<{ modelValue?: unknown; field: AdminControlField; request: AdminControlRequest; disabled?: boolean; inputId?: string; loadChoices?: boolean }>();
 const emit = defineEmits<{ "update:modelValue": [value: string] }>();
 const listId = useId();
 const options = ref<AdminReference[]>([]), loading = ref(false), loaded = ref(false);
@@ -54,7 +54,7 @@ watch(() => props.modelValue, value => {
 }, { immediate: true });
 watch(() => [props.field.name, props.request], (current, previous) => { if (current[0] === previous[0] && current[1] === previous[1]) return; generation++; clearTimeout(timer); resolving.value = false; loading.value = false; emit("update:modelValue", ""); loaded.value = false; options.value = []; input.value = ""; canonicalId.value = ""; errorMessage.value = null; });
 async function load() {
-  if (loading.value || loaded.value) return;
+  if (props.loadChoices === false || loading.value || loaded.value) return;
   const ticket = generation; loading.value = true;
   try { const rows = await readAdminReferences(props.field.name, props.request); if (active && ticket === generation) { options.value = rows; loaded.value = true; } }
   catch (failure) { if (active && ticket === generation) errorMessage.value = () => displayAdminError(failure, t("Could not load choices. Enter a reference or refresh this field.", "Impossible de charger les choix. Saisissez une référence ou actualisez le champ.")); }
@@ -63,8 +63,8 @@ async function load() {
 </script>
 <template>
   <span class="reference-input">
-    <input :id="inputId" :value="input" :disabled="disabled" :list="listId" :required="field.required" :maxlength="legacy ? 128 : 64" :placeholder="legacy ? t('Earlier record identifier', 'Ancien identifiant du dossier') : 'XXX-XXX-XXX'" autocomplete="off" :aria-invalid="Boolean(error)" @focus="load" @input="edit(($event.target as HTMLInputElement).value)" />
-    <datalist :id="listId"><option v-for="option in options.filter(row => row.publicReference)" :key="option.id" :value="option.publicReference" :label="option.label" /></datalist>
+    <input :id="inputId" :value="input" :disabled="disabled" :list="loadChoices === false ? undefined : listId" :required="field.required" :maxlength="legacy ? 128 : 64" :placeholder="legacy ? t('Earlier record identifier', 'Ancien identifiant du dossier') : 'XXX-XXX-XXX'" autocomplete="off" :aria-invalid="Boolean(error)" @focus="load" @input="edit(($event.target as HTMLInputElement).value)" />
+    <datalist v-if="loadChoices !== false" :id="listId"><option v-for="option in options.filter(row => row.publicReference)" :key="option.id" :value="option.publicReference" :label="option.label" /></datalist>
     <small v-if="resolving || loading" role="status">{{ resolving ? t('Verifying reference…', 'Vérification de la référence…') : t('Loading choices…', 'Chargement des choix…') }}</small><small v-else-if="error" role="status">{{ error }}</small><small v-else-if="selected">{{ selected.label }}</small>
     <label class="legacy-option"><input type="checkbox" :checked="legacy" :disabled="disabled || resolving" @change="legacy = ($event.target as HTMLInputElement).checked; edit('')" />{{ t("Look up by an older identifier", "Rechercher avec un ancien identifiant") }}</label>
   </span>

@@ -10,11 +10,32 @@ const rolesByToken = { 'fixture-owner': ['SUPER_ADMIN'], 'fixture-operations': [
 const requestLog = []
 const assetTypes = { '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png' }
 const courier = { id: 'fixture-courier', publicReference: 'TZ9-X8W-791', displayName: 'Fixture courier', status: 'ACTIVE', workforceType: 'Freelancer' }
+const workforceHistory = [
+  { id: 'hidden-workforce-event-2', action: 'SET_WORKFORCE', actorUserId: 'internal-actor-id', actorReference: 'A12-345-6BJ',
+    beforeValue: 'SequoSalaried', afterValue: 'Freelancer', reason: 'Reviewed approved work arrangement',
+    createdAt: '2026-03-05T13:00:00Z', payload: { path: '/api/internal/fixture', key: 'PRIVATE_FIXTURE_DATA' } },
+  { id: 'hidden-workforce-event-1', action: 'SET_WORKFORCE', beforeValue: 'Freelancer', afterValue: 'SequoSalaried',
+    reason: 'Prior work arrangement', createdAt: '2026-03-01T10:00:00Z' },
+]
 const staff = { id: 'fixture-staff', publicReference: 'A12-345-6BJ', displayName: 'Fixture staff', active: true, roles: ['ADMIN'], status: 'ACTIVE', updatedAt: '2026-03-05T13:10:00Z' }
 const missionBase = {
   orderId: 'fixture-order', orderReference: 'C12-345-6E6', deliveryMode: 'STANDARD', destinationType: 'CUSTOMER_ADDRESS',
   customerDeliveryFeeCfa: 500, courierFeeCfa: 450, shortfallCfa: 0, createdAt: '2026-03-05T13:00:00Z', updatedAt: '2026-03-05T13:10:00Z',
 }
+const { encodeReference } = require('../src/humanReference.ts')
+const pickupPlace = { name: 'Fixture merchant', area: 'Adidogomé, Lomé' }
+const relayPlace = { name: 'Fixture relay', area: 'Tokoin, Lomé' }
+const relayEvents = [
+  { kind: 'CREATED', at: '2026-03-05T13:00:00Z' },
+  { kind: 'ASSIGNED', at: '2026-03-05T13:03:00Z' },
+  { kind: 'ACCEPTED', at: '2026-03-05T13:05:00Z' },
+  { kind: 'PICKED_UP', at: '2026-03-05T13:12:00Z', place: pickupPlace },
+  { kind: 'RECEIVED_AT_RELAY', at: '2026-03-05T13:37:00Z', place: relayPlace },
+  { kind: 'COLLECTED_AT_RELAY', at: '2026-03-05T14:04:00Z', place: relayPlace },
+]
+const completedRelayReference = encodeReference('DELIVERY', '000042')
+const deliveredHomeReference = encodeReference('DELIVERY', '000043')
+const returnedRelayReference = encodeReference('DELIVERY', '000044')
 const missions = [
   { ...missionBase, id: 'fixture-awaiting', deliveryCode: 'D00-012-3YB', publicReference: 'D00-012-3YB', status: 'CREATED', courierId: null },
   { ...missionBase, id: 'fixture-assigned', deliveryCode: 'DZ9-X8W-7P3', publicReference: 'DZ9-X8W-7P3', status: 'OFFERED_TO_COURIER', courierId: courier.id,
@@ -22,6 +43,19 @@ const missions = [
   { ...missionBase, id: 'fixture-problem', deliveryCode: 'D00-012-49M', publicReference: 'D00-012-49M', status: 'PROBLEM_REPORTED', courierId: courier.id,
     courierReference: courier.publicReference, pickupAt: '2026-03-05T13:02:00Z',
     incident: { holder: 'RIDER', reasonCode: 'RECIPIENT_UNREACHABLE', nextAction: 'KEEP_PARCEL_AND_CONTACT_OPERATIONS', canResolveBeforePickup: false } },
+  { ...missionBase, id: 'fixture-relay-complete', deliveryCode: completedRelayReference, publicReference: completedRelayReference,
+    destinationType: 'RELAY_POINT', status: 'RELEASED_BY_RELAY', courierId: courier.id, courierReference: courier.publicReference,
+    pickupAt: relayEvents[3].at, relayDepositedAt: relayEvents[4].at, deliveredAt: relayEvents[5].at, updatedAt: '2026-03-05T16:11:00Z',
+    relayDestination: { name: relayPlace.name, city: 'Lomé', neighborhood: 'Tokoin' },
+    deliveryOption: { id: 'CLASSIC', missionMode: 'STANDARD', etaMinMinutes: 30, etaMaxMinutes: 50, zoneId: 'fixture-zone', deliveryFeeCfa: 500 },
+    journey: { pickup: pickupPlace, destination: relayPlace, events: relayEvents } },
+  { ...missionBase, id: 'fixture-home-legacy', deliveryCode: deliveredHomeReference, publicReference: deliveredHomeReference,
+    status: 'DELIVERED_TO_CUSTOMER', deliveredAt: '2026-03-05T15:40:00Z', updatedAt: '2026-03-05T16:47:00Z',
+    homeDestination: { label: 'Fixture home', city: 'Lomé', area: 'Kodjoviakopé', recipientName: 'Fixture Recipient', phoneNumber: '+22899172788', streetHint: 'Fixture private street' } },
+  { ...missionBase, id: 'fixture-relay-returned', deliveryCode: returnedRelayReference, publicReference: returnedRelayReference,
+    destinationType: 'RELAY_POINT', status: 'DEPOSITED_AT_RELAY',
+    journey: { pickup: pickupPlace, destination: relayPlace,
+      events: [...relayEvents.slice(0, -1), { kind: 'RETURNED_TO_MERCHANT', at: '2026-03-05T16:30:00Z' }] } },
 ]
 
 async function requestBody(request) {
@@ -55,8 +89,15 @@ const server = http.createServer(async (request, response) => {
     const status = searchParams.get('status')
     return json(status ? missions.filter(mission => mission.status === status) : missions)
   }
+  if (pathname === '/api/admin/web/rider-roster') return json({ riders: [
+    { ...courier, vehicleType: 'Moto', dispatchStatus: 'AVAILABLE', paused: false, missions: [], completedMissionCount: 2 },
+  ] })
   if (pathname === '/api/admin/web/couriers') return json([courier])
-  if (pathname === `/api/admin/web/couriers/${courier.id}`) return json({ courier, payOverview: {}, history: [] })
+  if (pathname === `/api/admin/web/couriers/${courier.id}`) return json({
+    courier: { ...courier, vehicleType: 'Moto', activeMissionCount: 0, rawWorkforceType: 'HIDDEN_RAW_WORKFORCE' },
+    payOverview: { riderId: 'hidden-rider-id', earnedTotalCfa: 1500, message: 'HIDDEN_RAW_PAY' },
+    history: workforceHistory,
+  })
   if (pathname === '/api/admin/web/users/search') {
     return json({ items: [staff],
       page: Number(searchParams.get('page') ?? 0), limit: 50, hasNext: false })
@@ -134,7 +175,7 @@ async function run() {
 
     await page.waitForSelector(`${deliveryTable} tbody tr`, { visible: true })
     assert.equal(await visibleCount(page, 'table'), 1)
-    assert.equal(await page.$$eval(`${deliveryTable} tbody tr`, rows => rows.length), 3)
+    assert.equal(await page.$$eval(`${deliveryTable} tbody tr`, rows => rows.length), missions.length)
     assert.equal(await visibleCount(page, '.action-form, .consolidation-operations form'), 0)
     assert.equal(requestLog.some(item => item.pathname.startsWith('/api/delivery/missions/')), false)
     assert.equal(requestLog.some(item => item.pathname === '/api/consolidations'), false)
@@ -197,6 +238,48 @@ async function run() {
     await button(page, 'Back to deliveries').click()
     await page.waitForSelector(`${deliveryTable} tbody tr`, { visible: true })
 
+    await clickDelivery(page, completedRelayReference, 'Open delivery')
+    const journey = '.delivery-journey'
+    const timeline = `${journey} .journey-timeline`
+    await page.waitForSelector(`${timeline} [data-event-kind="COLLECTED_AT_RELAY"] time`, { visible: true })
+    const eventsShown = await page.$$eval(`${timeline} [data-event-kind]`, rows => rows.map(row => ({
+      kind: row.dataset.eventKind, at: row.querySelector('time')?.dateTime,
+      text: row.textContent,
+    })))
+    assert.deepEqual(eventsShown.map(({ kind, at }) => [kind, Date.parse(at)]), relayEvents.map(({ kind, at }) => [kind, Date.parse(at)]))
+    assert.match(eventsShown[3].text, /Fixture merchant/)
+    assert.match(eventsShown[4].text, /Fixture relay/)
+    assert.match(eventsShown[5].text, /Fixture relay/)
+    const completedJourney = await page.$eval(journey, element => element.innerText)
+    assert.match(completedJourney, /30(?:\s*min)?\s*[–-]\s*50/)
+    assert.match(completedJourney, /52\s*min/)
+    assert.doesNotMatch(completedJourney, /RELEASED_BY_RELAY|fixture-relay-complete/)
+    if (process.env.DELIVERY_JOURNEY_SCREENSHOT) {
+      await page.screenshot({ path: process.env.DELIVERY_JOURNEY_SCREENSHOT, fullPage: true })
+    }
+    await page.click('.admin-language-switch button[aria-label="Français"]')
+    await page.waitForFunction(selector => /(?:retrait|retiré|récupéré|collecté)/i.test(document.querySelector(selector)?.textContent ?? ''), {},
+      `${timeline} [data-event-kind="COLLECTED_AT_RELAY"]`)
+    await page.click('.admin-language-switch button[aria-label="English"]')
+    await button(page, 'Back to deliveries').click()
+    await page.waitForSelector(`${deliveryTable} tbody tr`, { visible: true })
+
+    await clickDelivery(page, deliveredHomeReference, 'Open delivery')
+    await page.waitForSelector(`${timeline} [data-event-kind="DELIVERED"] time`, { visible: true })
+    const legacyKinds = await page.$$eval(`${timeline} [data-event-kind]`, rows => rows.map(row => row.dataset.eventKind))
+    assert.deepEqual(legacyKinds, ['CREATED', 'DELIVERED'], 'A recorded final handoff does not fabricate earlier pickup milestones')
+    assert.doesNotMatch(await page.$eval(journey, element => element.innerText), /99172788|Fixture private street|Fixture Recipient/)
+    await button(page, 'Back to deliveries').click()
+    await page.waitForSelector(`${deliveryTable} tbody tr`, { visible: true })
+
+    await clickDelivery(page, returnedRelayReference, 'Open delivery')
+    await page.waitForSelector(`${timeline} [data-event-kind="RETURNED_TO_MERCHANT"] time`, { visible: true })
+    const returnedOverview = await page.$eval(`${journey} .journey-overview`, element => element.innerText)
+    assert.match(returnedOverview, /returned/i)
+    assert.doesNotMatch(returnedOverview, /ready for collection|customer pickup/i)
+    await button(page, 'Back to deliveries').click()
+    await page.waitForSelector(`${deliveryTable} tbody tr`, { visible: true })
+
     await button(page, 'Dispatch tools').click()
     await waitForText(page, 'Dispatch tools')
     assert.equal(await visibleCount(page, deliveryTable), 0)
@@ -215,11 +298,44 @@ async function run() {
     await button(page, 'Delivery reports').click()
     await waitForText(page, 'Recorded delivery amounts')
     assert.equal(await visibleCount(page, deliveryTable), 0)
+    await page.waitForSelector('table[aria-label="Delivery missions"]', { visible: true })
+    assert.ok(await page.$$eval('table[aria-label="Delivery missions"] th', cells => cells.length > 3))
+
+    await page.goto(`${origin}/#riders`)
+    await waitForText(page, 'Fixture courier')
+    await button(page, 'Rider details').click()
+    const riderDetails = '.workspace-layer .record-sections'
+    await page.waitForSelector(`${riderDetails} .operational-facts`, { visible: true })
+    const profile = await page.$eval(riderDetails, node => node.innerText)
+    assert.match(profile, /Fixture courier/)
+    assert.match(profile, /Employment type/)
+    assert.match(profile, /Motorcycle/)
+    assert.match(profile, /Active deliveries\s+0/)
+    assert.doesNotMatch(profile, /1,500|raw workforce|record details|Not listed/i)
+    assert.equal(await page.$eval(`${riderDetails} details`, item => item.open), false)
+    await page.click(`${riderDetails} details > summary`)
+    const changes = await page.$$eval(`${riderDetails} .record-history-list li`, rows => rows.map(row => ({
+      text: row.innerText,
+      at: row.querySelector('time').dateTime,
+    })))
+    assert.deepEqual(changes.map(item => Date.parse(item.at)), workforceHistory.toReversed().map(item => Date.parse(item.createdAt)))
+    assert.match(changes[1].text, /Employment type changed/)
+    assert.match(changes[1].text, /Independent rider/)
+    assert.match(changes[1].text, /Reviewed approved work arrangement/)
+    assert.doesNotMatch(await page.$eval('.workspace-layer', node => node.textContent),
+      /HIDDEN_RAW|hidden-rider-id|hidden-workforce-event|PRIVATE_FIXTURE_DATA|internal-actor-id/)
+    if (process.env.RIDER_RECORD_SCREENSHOT) {
+      await page.screenshot({ path: process.env.RIDER_RECORD_SCREENSHOT, fullPage: true })
+    }
+    await page.click('.admin-language-switch button[aria-label="Français"]')
+    await waitForText(page, 'Modifications du contrat')
+    await page.click('.admin-language-switch button[aria-label="English"]')
 
     await page.goto(`${origin}/#users`)
     await waitForText(page, 'Fixture staff')
     assert.equal(await visibleCount(page, '.action-form'), 0)
-    await button(page, 'Manage access').click()
+    await page.locator('.user-row-select').click()
+    await button(page, 'See more').click()
     await waitForText(page, 'Account access and roles')
     assert.equal(requestLog.some(item => item.pathname === '/api/admin/web/users/fixture-staff/access' && item.token === 'fixture-owner'), true)
 
@@ -243,7 +359,7 @@ async function run() {
     assert.equal(requestLog.some(item => item.method !== 'GET' && item.pathname !== '/api/references/resolve'), false)
 
     assert.deepEqual(errors, [])
-    console.log('PASS layered Deliveries and Accounts, mission details and action review, table and focus restoration, isolated role controls, and zero operational writes')
+    console.log('PASS layered Deliveries, Riders and Accounts, reports and curated rider history, isolated role controls, and zero operational writes')
   } finally {
     await browser?.close()
     server.close()

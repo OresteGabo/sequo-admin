@@ -37,9 +37,3 @@ export async function readPaymentCheckout(checkoutId: string, request: PaymentRe
   }
   return data
 }
-
-const reconciliationLabels: Record<string, string> = {
-  PENDING: 'Reconciliation pending', FULFILLED: 'Fulfillment recorded', IGNORED: 'No state change',
-  REVIEW_REQUIRED: 'Operator review required', ERROR: 'Processing failed', LEGACY_REVIEW_REQUIRED: 'Legacy outcome requires review',
-}
-export const reconciliationLabel = (status: string | null | undefined) => reconciliationLabels[status ?? ''] ?? 'Outcome unavailable'

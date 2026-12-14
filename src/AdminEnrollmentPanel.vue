@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import AdminRecordHistory from './AdminRecordHistory.vue'
 import { AdminDisplayError, displayAdminError } from './adminErrors'
-import { adminLanguage, formatAdminDateTime, t } from "./adminLocale";
+import { adminLanguage, t } from "./adminLocale";
 import { formatAdminCode } from "./adminControlCopy";
 import { referenceText } from "./adminReferences";
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
@@ -87,7 +88,21 @@ async function confirm() {
       <button class="secondary" type="submit" :disabled="loading || busy || !actorId || !userId.trim()">{{ loading ? t('Loading account…', 'Chargement du compte…') : t('Refresh account and history', 'Actualiser le compte et l’historique') }}</button>
     </form>
     <p v-if="error" class="error-text" role="alert">{{ error }}</p><p v-if="notice" class="status-note" role="status">{{ notice }}</p>
-    <div v-if="snapshot" class="enrollment-account"><strong>{{ snapshot.user.displayName || snapshot.user.email || referenceText(snapshot.user) }}</strong><small>{{ referenceText(snapshot.user) }} · {{ codeLabel(snapshot.user.status) }} · {{ snapshot.user.roles.map(codeLabel).join(', ') }}</small><p v-if="kind === 'courier' && snapshot.courier">{{ t('Existing rider:', 'Livreur existant :') }} {{ referenceText(snapshot.courier) }}{{ t('. Use the workforce controls to manage it.', '. Utilisez les commandes de gestion des livreurs pour le modifier.') }}</p><p v-if="kind === 'merchant' && snapshot.merchants.length">{{ t('Existing merchants:', 'Commerçants existants :') }} {{ snapshot.merchants.map(m => `${m.name} (${referenceText(m)})`).join(', ') }}</p></div>
+    <section v-if="snapshot" class="enrollment-account">
+      <strong>{{ snapshot.user.displayName || snapshot.user.email || referenceText(snapshot.user) }}</strong>
+      <dl class="operational-facts">
+        <div><dt>{{ t('Account reference', 'Référence du compte') }}</dt><dd>{{ referenceText(snapshot.user) }}</dd></div>
+        <div><dt>{{ t('Account status', 'État du compte') }}</dt><dd>{{ codeLabel(snapshot.user.status) }}</dd></div>
+        <div v-if="snapshot.user.roles.length"><dt>{{ t('Roles', 'Rôles') }}</dt><dd>{{ snapshot.user.roles.map(codeLabel).join(', ') }}</dd></div>
+        <div v-if="kind === 'courier' && snapshot.courier">
+          <dt>{{ t('Existing rider', 'Livreur existant') }}</dt><dd>{{ referenceText(snapshot.courier) }}</dd>
+        </div>
+      </dl>
+      <div v-if="kind === 'merchant' && snapshot.merchants.length">
+        <h4>{{ t('Linked shops', 'Boutiques associées') }}</h4>
+        <ul><li v-for="shop in snapshot.merchants" :key="shop.id">{{ shop.name }} <small>{{ referenceText(shop, 'id', '') }}</small></li></ul>
+      </div>
+    </section>
     <form v-if="snapshot || pending" @submit.prevent="review">
       <fieldset class="action-field-grid" :disabled="locked">
         <label v-if="kind === 'merchant'">{{ t('Merchant name', 'Nom du commerçant') }}<input v-model="name" required maxlength="160" /></label>
@@ -97,10 +112,19 @@ async function confirm() {
       <button v-if="!pending" type="submit" class="secondary" :disabled="locked || !actorId">{{ t('Review enrollment', 'Vérifier l’inscription') }}</button>
     </form>
     <div v-if="pending" class="pending-action-tools"><p>{{ t('Your reviewed details are saved for retry. Refresh to check whether registration completed.', 'Les données vérifiées sont enregistrées pour une relance. Actualisez pour vérifier si l’inscription a abouti.') }}</p><button class="secondary" type="button" :disabled="loading || busy" @click="review">{{ t('Review exact saved enrollment', 'Vérifier les données enregistrées') }}</button><button v-if="snapshot && !snapshot.history.some(h => h.idempotencyKey === pending?.body.idempotencyKey)" class="secondary" type="button" :disabled="loading || busy" @click="discardSaved">{{ t('Discard saved intent after checking history', 'Abandonner l’action après vérification de l’historique') }}</button></div>
-    <details v-if="snapshot?.history.length"><summary>{{ t('Enrollment actor history', 'Historique des inscriptions') }}</summary><ul><li v-for="entry in snapshot.history" :key="entry.id">{{ enrollmentLabel(entry.kind === 'MERCHANT' ? 'merchant' : 'courier') }} · {{ referenceText(entry, 'entityId') }} · {{ referenceText(entry, 'actorUserId') }} · {{ formatAdminDateTime(entry.createdAt) }}<p>{{ entry.reason }}</p></li></ul></details>
+    <details v-if="snapshot?.history.length">
+      <summary>{{ t('Enrollment history', 'Historique des inscriptions') }}</summary>
+      <AdminRecordHistory :entries="snapshot.history.map(entry => ({
+        id: entry.id, title: enrollmentLabel(entry.kind === 'MERCHANT' ? 'merchant' : 'courier'), at: entry.createdAt,
+        actor: referenceText(entry, 'actorUserId', ''), note: entry.reason,
+        facts: referenceText(entry, 'entityId', '') ? [{
+          label: t('Profile reference', 'Référence du profil'), value: referenceText(entry, 'entityId'),
+        }] : [],
+      }))" />
+    </details>
     <div v-if="preview" class="enrollment-review" role="region" :aria-label="t('Review enrollment', 'Vérifier l’inscription')"><h3>{{ kind === 'merchant' ? t('Confirm merchant enrollment', 'Confirmer l’inscription du commerçant') : t('Confirm rider enrollment', 'Confirmer l’inscription du livreur') }}</h3><dl><dt>{{ t('Existing account', 'Compte existant') }}</dt><dd>{{ referenceText(snapshot?.user) }}</dd><dt v-if="kind === 'merchant'">{{ t('Merchant name', 'Nom du commerçant') }}</dt><dd v-if="kind === 'merchant'">{{ preview.body.name }}</dd><template v-else><dt>{{ t('Workforce and vehicle', 'Statut et véhicule') }}</dt><dd>{{ codeLabel(String(preview.body.workforceType)) }} · {{ codeLabel(String(preview.body.vehicleType)) }}</dd></template><dt>{{ t('Reason', 'Motif') }}</dt><dd>{{ preview.body.reason }}</dd></dl><p>{{ t('Confirm the selected account and these details before saving.', 'Confirmez le compte sélectionné et ces informations avant d’enregistrer.') }}</p><button type="button" class="secondary" :disabled="busy" @click="preview = null">{{ t('Cancel', 'Annuler') }}</button><button type="button" class="secondary" :disabled="busy" @click="confirm">{{ t('Confirm enrollment', 'Confirmer l’inscription') }}</button></div>
   </section>
 </template>
 <style scoped>
-.enrollment-panel{display:grid;gap:16px}.enrollment-lookup{display:flex;align-items:end;gap:12px;flex-wrap:wrap}.enrollment-lookup label{flex:1;min-width:220px}.enrollment-panel label,.enrollment-account{display:grid;gap:6px}.enrollment-account{padding:14px;border:1px solid var(--border);border-radius:12px;overflow-wrap:anywhere}.enrollment-account small{color:var(--muted)}fieldset{border:0;padding:0;margin:0 0 14px;min-width:0}.enrollment-review{padding:18px;border:1px solid var(--border);border-radius:14px;background:var(--surface-soft)}dd{margin:4px 0 12px;white-space:pre-wrap;overflow-wrap:anywhere}.enrollment-review button+button{margin-left:10px}details li{overflow-wrap:anywhere}
+.enrollment-panel{display:grid;gap:16px}.enrollment-lookup{display:flex;align-items:end;gap:12px;flex-wrap:wrap}.enrollment-lookup label{flex:1;min-width:220px}.enrollment-panel label,.enrollment-account{display:grid;gap:6px}.enrollment-account{padding:14px;border:1px solid var(--border);border-radius:12px;overflow-wrap:anywhere}.enrollment-account small{color:var(--muted)}fieldset{border:0;padding:0;margin:0 0 14px;min-width:0}.enrollment-review{padding:18px;border:1px solid var(--border);border-radius:14px;background:var(--surface-soft)}dd{margin:4px 0 12px;white-space:pre-wrap;overflow-wrap:anywhere}.enrollment-review button+button{margin-left:10px}
 </style>

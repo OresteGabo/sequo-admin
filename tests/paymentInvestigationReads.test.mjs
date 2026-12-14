@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { readPaymentCheckout, readPaymentCheckoutQueue, reconciliationLabel } from '../src/paymentInvestigationReads.ts'
+import { readPaymentCheckout, readPaymentCheckoutQueue } from '../src/paymentInvestigationReads.ts'
+import { paymentReconciliationLabel } from '../src/paymentDisplay.ts'
 
 const checkout = { checkoutId: 'checkout:1', paymentProvider: 'yas_togo', paymentReference: 'pay-1', providerReference: null,
   amountCfa: 4500, currency: 'XOF', status: 'AWAITING_WEBHOOK', createdAt: '2026-11-08T12:00:00Z', updatedAt: '2026-11-08T12:00:00Z', completedAt: null, orderId: null, orderStatus: null }
@@ -30,12 +31,12 @@ test('failed or mismatched detail cannot become a successful investigation', asy
 })
 
 test('callback receipt and fulfillment outcomes remain distinct without inferring a transfer', async () => {
-  assert.equal(reconciliationLabel('PENDING'), 'Reconciliation pending')
-  assert.equal(reconciliationLabel('FULFILLED'), 'Fulfillment recorded')
-  assert.equal(reconciliationLabel('IGNORED'), 'No state change')
-  assert.equal(reconciliationLabel('REVIEW_REQUIRED'), 'Operator review required')
-  assert.equal(reconciliationLabel('ERROR'), 'Processing failed')
-  assert.equal(reconciliationLabel('LEGACY_REVIEW_REQUIRED'), 'Legacy outcome requires review')
-  assert.equal(reconciliationLabel(null), 'Outcome unavailable')
-  assert.equal(reconciliationLabel('NEW_STATE'), 'Outcome unavailable')
+  assert.equal(paymentReconciliationLabel('PENDING', 'en'), 'Verification pending')
+  assert.equal(paymentReconciliationLabel('FULFILLED', 'en'), 'Order recorded')
+  assert.equal(paymentReconciliationLabel('IGNORED', 'en'), 'No change to the order')
+  assert.equal(paymentReconciliationLabel('REVIEW_REQUIRED', 'en'), 'Needs review')
+  assert.equal(paymentReconciliationLabel('ERROR', 'en'), 'Processing failed')
+  assert.equal(paymentReconciliationLabel('LEGACY_REVIEW_REQUIRED', 'en'), 'Older payment needs review')
+  assert.equal(paymentReconciliationLabel(null, 'en'), 'Outcome unavailable')
+  assert.equal(paymentReconciliationLabel('NEW_STATE', 'fr'), 'Résultat indisponible')
 })

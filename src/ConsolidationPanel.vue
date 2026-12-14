@@ -2,6 +2,7 @@
 import { AdminDisplayError, displayAdminError } from './adminErrors'
 import { referenceText, referenceField } from "./adminReferences";
 import AdminReferenceInput from './AdminReferenceInput.vue'
+import AdminRecordHistory, { type AdminHistoryEntry } from './AdminRecordHistory.vue'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { formatAdminDateTime, t } from './adminLocale'
 
@@ -87,12 +88,33 @@ const groupingEvents: Record<string, readonly [string, string]> = {
 function statusLabel(status: string, labels: Record<string, readonly [string, string]>) {
   return Object.hasOwn(labels, status) ? t(...labels[status]!) : t('Status unavailable', 'Statut indisponible')
 }
-function groupingEvent(action: string) {
-  const match = action.match(/^(COURIER_PICKUP|SEQUO_RECEIPT):(.+)$/)
-  const kind = match?.[1] ?? action
-  const label = Object.hasOwn(groupingEvents, kind) ? t(...groupingEvents[kind]!) : t('Grouping updated', 'Regroupement mis à jour')
-  const part = match ? selected.value?.sellerPackages.find(item => item.subOrderId === match[2]) : undefined
-  return part ? `${label} · ${referenceText(part, 'subOrderId')}` : label
+const groupingHistory = computed<AdminHistoryEntry[]>(() => {
+  const manifest = selected.value
+  return (manifest?.history ?? []).map((entry, index) => {
+    const partAction = entry.action.match(/^(COURIER_PICKUP|SEQUO_RECEIPT):(.+)$/)
+    const kind = partAction?.[1] ?? entry.action
+    const subOrderId = partAction?.[2]
+    const labels = Object.hasOwn(groupingEvents, kind) ? groupingEvents[kind] : undefined
+    const part = subOrderId && manifest?.sellerPackages.find(item => item.subOrderId === subOrderId)
+    const reference = part ? referenceText(part, 'subOrderId', '') : ''
+    return {
+      id: `${entry.action}:${entry.createdAt}:${index}`,
+      title: labels ? t(...labels) : t('Grouping updated', 'Regroupement mis à jour'),
+      at: entry.createdAt,
+      actor: referenceText(entry, 'actorUserId', ''),
+      facts: reference ? [{ label: t('Merchant order', 'Commande commerçant'), value: reference }] : [],
+      note: kind === 'SEQUO_RECEIPT' ? entry.metadata : undefined,
+    }
+  })
+})
+function cooperativeHistory(cooperative: Cooperative): AdminHistoryEntry[] {
+  return (cooperative.history ?? []).map((entry, index) => ({
+    id: `${entry.action}:${entry.createdAt}:${index}`,
+    title: statusLabel(entry.action, cooperativeStatuses),
+    at: entry.createdAt,
+    actor: referenceText(entry, 'actorUserId', ''),
+    note: ['APPROVED', 'REJECTED', 'SUSPENDED'].includes(entry.action) ? entry.metadata : undefined,
+  }))
 }
 const approvedGroupingLabel = () => t('Operator-approved grouping without cooperative', 'Regroupement approuvé par un opérateur, sans coopérative')
 const encoded = encodeURIComponent
@@ -333,12 +355,24 @@ defineExpose({ busy })
     <p v-if="!busy && !cooperatives.length">{{ t('No cooperatives to review.', 'Aucune coopérative à examiner.') }}</p>
     <label>{{ t('Decision reason', 'Motif de la décision') }}<input v-model="reviewReason" :disabled="busy || Boolean(pending)" maxlength="2000" autocomplete="off" /></label>
     <article v-for="cooperative in cooperatives" :key="cooperative.id" class="consolidation-card">
-      <strong>{{ cooperative.name }} · {{ statusLabel(cooperative.status, cooperativeStatuses) }}</strong>
-      <p>{{ cooperative.city }} · {{ cooperative.members.map(member => referenceText(member, 'merchantId')).join(', ') }}</p>
-      <p>{{ t('Reviewed by', 'Examinée par') }} {{ referenceText(cooperative, 'reviewedByUserId') }} · {{ timestamp(cooperative.reviewedAt) }}<span v-if="cooperative.reviewReason"> · {{ cooperative.reviewReason }}</span></p>
+      <h5>{{ cooperative.name }}</h5>
+      <dl class="operational-facts">
+        <div><dt>{{ t('Status', 'État') }}</dt><dd>{{ statusLabel(cooperative.status, cooperativeStatuses) }}</dd></div>
+        <div v-if="cooperative.city"><dt>{{ t('City', 'Ville') }}</dt><dd>{{ cooperative.city }}</dd></div>
+        <div><dt>{{ t('Member shops', 'Boutiques membres') }}</dt><dd>{{ cooperative.members.length }}</dd></div>
+        <div v-if="cooperative.reviewedAt"><dt>{{ t('Last reviewed', 'Dernier examen') }}</dt><dd>{{ timestamp(cooperative.reviewedAt) }}</dd></div>
+      </dl>
+      <p v-if="cooperative.reviewReason"><strong>{{ t('Decision reason', 'Motif de la décision') }}</strong> {{ cooperative.reviewReason }}</p>
+      <details v-if="cooperative.members.length">
+        <summary>{{ t('Member references', 'Références des membres') }}</summary>
+        <ul><li v-for="member in cooperative.members" :key="member.merchantId">{{ referenceText(member, 'merchantId') }}</li></ul>
+      </details>
       <button type="button" :disabled="busy || stale || Boolean(pending) || !reviewReason.trim() || cooperative.status === 'APPROVED'" @click="review(cooperative, 'APPROVED')">{{ t('Approve cooperative', 'Approuver la coopérative') }}</button>
       <button class="secondary" type="button" :disabled="busy || stale || Boolean(pending) || !reviewReason.trim() || cooperative.status === 'REJECTED'" @click="review(cooperative, 'REJECTED')">{{ t('Reject cooperative', 'Refuser la coopérative') }}</button>
-      <ul><li v-for="(entry, index) in cooperative.history ?? []" :key="index">{{ statusLabel(entry.action, cooperativeStatuses) }} · {{ referenceText(entry, 'actorUserId') }} · {{ timestamp(entry.createdAt) }} · {{ entry.metadata }}</li></ul>
+      <details v-if="cooperative.history?.length">
+        <summary>{{ t('Review history', 'Historique des décisions') }}</summary>
+        <AdminRecordHistory :entries="cooperativeHistory(cooperative)" />
+      </details>
     </article>
     <h4>{{ t('Order grouping', 'Regroupement de commandes') }}</h4>
     <form class="filter-row" @submit.prevent="createGrouping">
@@ -351,21 +385,43 @@ defineExpose({ busy })
     <ul><li v-for="manifest in manifests" :key="manifest.manifestId"><button class="secondary" type="button" :disabled="busy || stale || Boolean(pending)" @click="viewManifest(manifest)">{{ referenceText(manifest, 'orderId') }} · {{ statusLabel(manifest.status, groupingStatuses) }}</button></li></ul>
     <article v-if="selected" class="consolidation-card">
       <h4>{{ referenceText(selected, 'manifestId') }} · {{ statusLabel(selected.status, groupingStatuses) }}</h4>
-      <p>{{ t('Order', 'Commande') }} {{ referenceText(selected, 'orderId') }} · {{ t('Grouping approved by', 'Regroupement approuvé par') }} {{ referenceText(selected, 'approvedByUserId') }}<span v-if="selected.cooperativeId"> · {{ referenceText(selected, 'cooperativeId') }}</span></p>
+      <dl class="operational-facts">
+        <div><dt>{{ t('Order', 'Commande') }}</dt><dd>{{ referenceText(selected, 'orderId') }}</dd></div>
+        <div v-if="selected.cooperativeId"><dt>{{ t('Cooperative', 'Coopérative') }}</dt><dd>{{ referenceText(selected, 'cooperativeId') }}</dd></div>
+      </dl>
       <p v-if="receiptReadFailed" role="status">{{ t('Pickup status could not be verified. Refresh grouping before confirming receipt.', 'Le statut du retrait reste à vérifier. Actualisez le regroupement avant de confirmer la réception.') }}</p>
       <label>{{ t('Physical receipt reference', 'Référence de la réception physique') }}<input v-model="receiptNote" :disabled="busy || Boolean(pending) || !readyReceipts.size" maxlength="2000" autocomplete="off" /></label>
-      <ul><li v-for="part in selected.sellerPackages" :key="part.subOrderId">
-        {{ referenceText(part, 'merchantId') }} · {{ referenceText(part, 'subOrderId') }} · {{ part.packageCount }} {{ t('package(s)', 'colis') }} ·
-        {{ part.collected ? t('Received by SEQUO', 'Réceptionné par SEQUO') : readyReceipts.has(part.subOrderId) ? t('Awaiting SEQUO receipt', 'En attente de réception par SEQUO') : part.ready ? t('Awaiting rider pickup', 'En attente de retrait par le livreur') : t('Awaiting preparation', 'En attente de préparation') }}
-        <button class="secondary" type="button" :disabled="busy || stale || Boolean(pending) || part.collected || !part.ready || !receiptNote.trim() || !readyReceipts.has(part.subOrderId)" @click="receive(part.subOrderId)">{{ t('Confirm SEQUO receipt', 'Confirmer la réception par SEQUO') }}</button>
-      </li></ul>
+      <div v-if="selected.sellerPackages.length" class="resource-table-wrap">
+        <table class="resource-table">
+          <thead><tr>
+            <th scope="col">{{ t('Merchant order', 'Commande commerçant') }}</th>
+            <th scope="col">{{ t('Parcels', 'Colis') }}</th>
+            <th scope="col">{{ t('Status', 'État') }}</th>
+            <th scope="col"><span class="sr-only">{{ t('Actions', 'Actions') }}</span></th>
+          </tr></thead>
+          <tbody>
+            <tr v-for="part in selected.sellerPackages" :key="part.subOrderId">
+              <td>{{ referenceText(part, 'subOrderId') }}<small>{{ referenceText(part, 'merchantId', '') }}</small></td>
+              <td>{{ part.packageCount }}</td>
+              <td>{{ part.collected ? t('Received by SEQUO', 'Réceptionné par SEQUO') : readyReceipts.has(part.subOrderId) ? t('Awaiting SEQUO receipt', 'En attente de réception par SEQUO') : part.ready ? t('Awaiting rider pickup', 'En attente de retrait par le livreur') : t('Awaiting preparation', 'En attente de préparation') }}</td>
+              <td><button class="secondary" type="button" :disabled="busy || stale || Boolean(pending) || part.collected || !part.ready || !receiptNote.trim() || !readyReceipts.has(part.subOrderId)" @click="receive(part.subOrderId)">
+                {{ t('Confirm SEQUO receipt', 'Confirmer la réception par SEQUO') }}
+              </button></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
       <form class="filter-row" @submit.prevent="seal"><label>{{ t('Final package label', 'Étiquette du colis final') }}<input v-model="finalPackageId" :disabled="busy || Boolean(pending)" required maxlength="128" autocomplete="off" /></label><button type="submit" :disabled="busy || stale || Boolean(pending) || selected.status !== 'InSequoCustody' || !finalPackageId.trim() ">{{ t('Seal final package', 'Sceller le colis final') }}</button></form>
       <button type="button" :disabled="busy || stale || Boolean(pending) || !['Consolidated', 'Dispatched'].includes(selected.status)" @click="dispatch">{{ selected.status === 'Dispatched' ? t('Verify final dispatch', 'Vérifier l’expédition finale') : t('Dispatch final package', 'Expédier le colis final') }}</button>
       <section v-if="selected.status === 'Dispatched'" :aria-label="t('Final package pickup', 'Retrait du colis final')">
         <h4>{{ t('Final package pickup', 'Retrait du colis final') }}</h4>
         <p v-if="finalHandoffLoadFailed" role="status">{{ t('The pickup assignment could not be verified. Refresh grouping to retry.', 'L’affectation du retrait reste à vérifier. Actualisez le regroupement pour réessayer.') }}</p>
         <template v-else-if="finalHandoff">
-          <p>{{ t('Package', 'Colis') }} {{ finalHandoff.packageReference || referenceText(selected, 'finalPackageId') }} · {{ t('Delivery', 'Livraison') }} {{ referenceText(finalHandoff, 'missionId') }} · {{ t('Package held by', 'Colis détenu par') }} {{ statusLabel(finalHandoff.holder, holders) }}</p>
+          <dl class="operational-facts">
+            <div><dt>{{ t('Package', 'Colis') }}</dt><dd>{{ finalHandoff.packageReference || referenceText(selected, 'finalPackageId') }}</dd></div>
+            <div><dt>{{ t('Delivery', 'Livraison') }}</dt><dd>{{ referenceText(finalHandoff, 'missionId') }}</dd></div>
+            <div><dt>{{ t('Package held by', 'Colis détenu par') }}</dt><dd>{{ statusLabel(finalHandoff.holder, holders) }}</dd></div>
+          </dl>
           <p v-if="finalHandoff.pickupAt" role="status">{{ t('Pickup recorded at', 'Retrait enregistré le') }} {{ timestamp(finalHandoff.pickupAt) }}.</p>
           <form v-else-if="canHandOffFinalPackage" class="filter-row" @submit.prevent="handOffFinalPackage">
             <p>{{ t('Assigned rider', 'Livreur affecté') }} {{ referenceText(finalHandoff, 'courierId', t('listed in Dispatch', 'indiqué dans les livraisons')) }}</p>
@@ -375,10 +431,10 @@ defineExpose({ busy })
           <p v-else>{{ t('Use Dispatch to assign and offer the final mission. Handoff opens after the rider accepts.', 'Affectez et proposez la mission finale depuis les livraisons. La remise devient disponible après l’acceptation du livreur.') }}</p>
         </template>
       </section>
-      <h4>{{ t('Grouping history', 'Historique du regroupement') }}</h4>
-      <ul><li v-for="(entry, index) in selected.history ?? []" :key="index">{{ groupingEvent(entry.action) }} · {{ referenceText(entry, 'actorUserId') }} · {{ timestamp(entry.createdAt) }}
-        <p v-if="entry.metadata && entry.action.startsWith('SEQUO_RECEIPT:')">{{ entry.metadata }}</p>
-      </li></ul>
+      <details v-if="groupingHistory.length">
+        <summary>{{ t('Grouping history', 'Historique du regroupement') }}</summary>
+        <AdminRecordHistory :entries="groupingHistory" />
+      </details>
     </article>
   </section>
 </template>
@@ -390,4 +446,6 @@ label { display: block; margin: .5rem 0; }
 input, select, textarea { display: block; max-width: 100%; }
 button { margin: .2rem; }
 li { overflow-wrap: anywhere; margin: .5rem 0; }
+details { margin-block: .75rem; }
+summary { cursor: pointer; }
 </style>

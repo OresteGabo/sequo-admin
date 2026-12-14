@@ -11,9 +11,15 @@ import { adminLanguage, formatAdminDateTime, t } from "./adminLocale";
 import { formatAdminCode, formatAdminNotification, translateAdminControlCopy } from "./adminControlCopy";
 import AdminReferenceInput from "./AdminReferenceInput.vue";
 import AdminOrderDetails from "./AdminOrderDetails.vue";
-import { hasAdminReference, referenceText, referenceDisplayValue, referenceDisplayTree, referenceForId, referenceSearchQuery, humanRecordEntries } from "./adminReferences";
+import AdminDeliveryJourney from "./AdminDeliveryJourney.vue";
+import AdminRecordSections from "./AdminRecordSections.vue";
+import { actionResultDetails, adminRecordDetails, type DisplayFact, type DisplaySection, type RecordFormat, type RecordSection } from "./adminRecordDetails";
+import { hasAdminReference, referenceText, referenceDisplayValue, referenceForId, referenceSearchQuery } from "./adminReferences";
 import CatalogOptionsEditor from "./CatalogOptionsEditor.vue";
 import MerchantStoreEditor from "./MerchantStoreEditor.vue";
+import PaymentReferenceCopy from "./PaymentReferenceCopy.vue";
+import PaymentTechnicalDetails from "./PaymentTechnicalDetails.vue";
+import { formatPaymentCfa, paymentMode, paymentModeLabel, paymentReconciliationLabel, paymentReconciliationReason } from "./paymentDisplay";
 import {
   adminControlCatalog,
   adminControlsFor,
@@ -40,6 +46,7 @@ const props = defineProps<{
   toolLayer?: boolean;
   initialControl?: string;
   initialAction?: string;
+  actionOnly?: boolean;
   initialValues?: AdminControlValues;
   deliveryMission?: string;
   controlIds?: readonly string[];
@@ -73,9 +80,22 @@ const noticeMessage = ref<(() => string) | null>(null);
 const error = computed(() => errorMessage.value?.() ?? "");
 const notice = computed(() => noticeMessage.value?.() ?? "");
 const search = ref("");
+const isRecordView = computed(() => scopedRecord.value || selected.value?.read?.shape === "record");
 const isOrderDetail = computed(() => selected.value?.id === "order-detail");
 const isActivityHistory = computed(() => selected.value?.id === "activity-journal");
 const isNotificationInbox = computed(() => selected.value?.id === "notification-inbox");
+const isPaymentCheckout = computed(() => selected.value?.id === "payment-checkouts");
+const isPaymentUpdate = computed(() => selected.value?.id === "payment-events");
+const isPaymentRecord = computed(() => isPaymentCheckout.value || isPaymentUpdate.value);
+const isPaymentProvider = computed(() => selected.value?.id === "payment-providers");
+const merchantPayouts = new Set(["merchant-payout-queue", "merchant-payouts", "payout-eligibility"]);
+const isMerchantPayout = computed(() => merchantPayouts.has(selected.value?.id ?? ""));
+const paymentProviderIssues = computed(() => {
+  const issues = selectedRecord.value?.configurationIssues;
+  if (!isPaymentProvider.value || !Array.isArray(issues)) return [];
+  return [...new Set(issues.filter((issue): issue is string => typeof issue === "string").map(enumLabel))];
+});
+
 const inboxFiltersOpen = ref(false);
 const activityPage = computed(() => Number(readValues.page ?? 0));
 const hasOlderActivity = computed(() => activityPage.value < 100000 && records.value.length === Number(readValues.limit ?? 50));
@@ -117,19 +137,12 @@ const pickerActions = computed(() => actions.value.filter((item) => !isQuickAcce
 const reasonSuggestions = computed(() => adminReasonSuggestions(selected.value?.id, action.value?.id));
 const needsActionReason = computed(() => reasonSuggestions.value.length > 0 && !String(actionValues.reason ?? '').trim());
 const readFields = computed(() => props.recordId ? [] : selected.value?.read?.fields?.filter((field) => !boundField(field.name)) ?? []);
-const catalogMerchantInputId = useId();
 const orderInputId = useId();
 const orderReferenceInput = ref<InstanceType<typeof AdminReferenceInput> | null>(null);
 const orderLookup = computed(() => isOrderDetail.value ? readFields.value.find(field => field.name === "orderId") : undefined);
 function submitOrderLookup() {
   if (orderReferenceInput.value?.referenceReady && readValues.orderId) void refresh();
 }
-const catalogFilters = computed(() => {
-  if (selected.value?.id !== "catalog-products") return;
-  const merchant = readFields.value.find((field) => field.name === "merchantId");
-  const archived = readFields.value.find((field) => field.name === "includeArchived");
-  if (merchant && archived) return { merchant, archived };
-});
 const relatedControls = computed(() => {
   if (!selectedRecord.value) return [];
   const row = selectedRecord.value;
@@ -232,7 +245,9 @@ const visibleRecords = computed(() => {
   return records.value.filter(row =>
     selected.value?.read?.columns.some(column => columnValue(row, column).toLowerCase().includes(query)) ||
     (isNotificationInbox.value && format(notificationValue(row, 'body')).toLowerCase().includes(query)) ||
-    JSON.stringify(row).toLowerCase().includes(query),
+    (isPaymentRecord.value && [row.paymentReference, row.providerReference, row.eventId]
+      .some(reference => optionalText(reference)?.toLowerCase() === query)) ||
+    referenceText(row, 'id', '').toLowerCase() === query,
   );
 });
 
@@ -272,7 +287,7 @@ function controlCopy(value: string): string {
 }
 function activityCell(row: Record<string, unknown>, column: AdminControlColumn): string {
   if (column.key === 'action') return activityActionLabel(row.action, adminLanguage.value);
-  if (column.key === 'phase') return activityResultLabel(row.phase, adminLanguage.value);
+  if (column.key === 'phase') return activityResultLabel(row.phase, adminLanguage.value, row.action);
   if (column.key === 'actorUserId') {
     const reference = referenceText(row, 'actorUserId', '');
     if (reference && reference !== '—') return reference;
@@ -283,6 +298,9 @@ function activityCell(row: Record<string, unknown>, column: AdminControlColumn):
     if (roles.includes('STAFF_MANAGER')) return t('Staff manager', 'Responsable du personnel');
     if (roles.includes('ADMIN')) return t('Operations', 'Opérations');
     if (roles.includes('SUPPORT_AGENT')) return t('Support', 'Assistance');
+    if (row.phase === 'AUTH_EVENT' && typeof row.actorUserId === 'string' && row.actorUserId.trim()) {
+      return t('Account recorded', 'Compte identifié');
+    }
     return t('Actor unavailable', 'Intervenant indisponible');
   }
   return format(row[column.key], column.key, column.format);
@@ -294,27 +312,20 @@ const enumFields = new Set([
   "action", "actorType", "aggregateType", "afterStatus", "approvalStatus", "beforeStatus", "category",
   "channel", "configuredReadiness", "decision", "destinationType", "eventType", "fulfillmentPriority",
   "holder", "inspectionDecision", "integrationStatus", "kind", "mode", "offerType", "orderStatus",
-  "outcome", "paymentProvider", "paymentStatus", "previousStatus", "profile", "provider", "providerStatus", "reasonCode",
-  "reconciliationStatus", "refundDeadlineState", "refundProviderStatus", "refundResponsibility", "resolution",
+  "outcome", "paymentProvider", "paymentStatus", "previousStatus", "profile", "provider", "providerStatus", "readiness", "reasonCode",
+  "reconciliationStatus", "refundDeadlineState", "refundInstructionState", "refundProviderStatus", "refundResponsibility", "resolution",
   "reviewStatus", "role", "roleCode", "roles", "route", "serviceLevel", "severity", "snapshotState",
   "sourceType", "state", "status", "targetRole", "transferStatus", "vehicleType", "walletProvider", "workforceType",
 ]);
 const timestampFields = new Set(["effectiveFrom", "payoutDueBy", "pausedUntil"]);
-const technicalFields = new Set([
-  "apiRoute", "changeAuthority", "changeProcedure", "databaseTable", "endpoint", "httpMethod", "httpStatus", "metadata",
-  "operationId", "outboxId", "path", "payload", "rawPayload", "requestId", "retryKey", "runtimeSource", "schema", "source", "targetReference", "verification",
-]);
-function fieldLabel(key: string) {
-  const name = hasAdminReference(key) ? key.replace(/Id$/, "Reference") : key;
-  const label = name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replaceAll("_", " ");
-  return controlCopy(label.charAt(0).toUpperCase() + label.slice(1));
-}
 function format(value: unknown, path = "", kind?: string): string {
   if (value === null || value === undefined || value === "") return "—";
   const key = path.split(".").at(-1) ?? "";
+  if (Array.isArray(value) && kind === "count") value = value.length;
   if (typeof value === "number") {
     const locale = t("en-US", "fr-FR");
-    if (kind === "money" || key.endsWith("Cfa")) return `${value.toLocaleString(locale)} CFA`;
+    if (kind === "money" || key.endsWith("Cfa")) return formatPaymentCfa(value, adminLanguage.value);
+    if (kind === "count") return value.toLocaleString(locale);
     if (key.endsWith("Bps") || key.endsWith("Percent")) {
       const rate = key.endsWith("Bps") ? value / 10_000 : value / 100;
       return rate.toLocaleString(locale, { style: "percent", maximumFractionDigits: 2 });
@@ -322,7 +333,11 @@ function format(value: unknown, path = "", kind?: string): string {
   }
   if (typeof value === "string") {
     if ((kind === "date" || key.endsWith("At") || timestampFields.has(key)) && Number.isFinite(Date.parse(value))) return formatAdminDateTime(value);
-    if (enumFields.has(key)) return enumLabel(value);
+    if (isPaymentUpdate.value && key === "reconciliationStatus") return paymentReconciliationLabel(value, adminLanguage.value);
+    if (isPaymentUpdate.value && key === "reconciliationReason") return paymentReconciliationReason(value, adminLanguage.value);
+    if (isPaymentCheckout.value && key === "status" && value === "COMPLETED") return t("Session complete", "Session terminée");
+    if (isMerchantPayout.value && key === "status" && value === "Paid") return t("Recorded as paid", "Enregistré comme payé");
+    if (kind === "code" || kind === "role-list" || enumFields.has(key)) return enumLabel(value);
     return value === "Reference unavailable" ? t("Reference unavailable", "Référence indisponible") : value;
   }
   if (typeof value === "boolean") return value ? t("Yes", "Oui") : t("No", "Non");
@@ -343,43 +358,102 @@ function priceChange(value: unknown): string | undefined {
     `${t("Included distance", "Distance incluse")} ${Number(prices[3])} km`,
   ].join(" · ");
 }
-function recordFields(row: unknown) {
-  if (!row || typeof row !== "object" || Array.isArray(row)) return [];
-  const labels = new Set<string>();
-  return humanRecordEntries(row)
-    .filter(([key, value]) => value !== null && value !== undefined && value !== "" && !technicalFields.has(key))
-    .filter(([key]) => selected.value?.id !== "business-parameters" || key === "state")
-    .map(([key, original]) => {
-      const record = row as Record<string, unknown>;
-      const value = (key === "beforeValue" || key === "afterValue") ? priceChange(original) : undefined;
-      const displayValue = isNotificationInbox.value && (key === "title" || key === "body")
-        ? notificationValue(record, key)
-        : value ?? referenceDisplayValue(record, key);
-      return { key, label: fieldLabel(key), value: displayValue };
-    })
-    .filter(field => {
-      if (field.value === undefined) return false;
-      if (typeof field.value !== "string") return true;
-      const value = `${field.label} ${field.value}`;
-      if (labels.has(value)) return false;
-      labels.add(value);
-      return true;
-    });
+function optionalText(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value : undefined;
 }
-function recordLine(row: unknown, field: string): string {
-  if (!row || typeof row !== "object" || Array.isArray(row)) return format(row, field);
-  return recordFields(row).map(item => `${item.label} · ${recordLine(item.value, item.key)}`).join(" · ") || "—";
+
+function checkoutReference(row: Record<string, unknown>): string {
+  const reference = referenceText(row, "checkoutId", "");
+  return reference === "—" ? "" : reference;
 }
-const operatorDetails = computed(() => recordFields(selectedRecord.value).map(field => {
-  const values = Array.isArray(field.value) && field.value.some(item => item !== null && typeof item === "object")
-    ? field.value.map(item => recordLine(item, field.key))
-    : [recordLine(field.value, field.key)];
-  return { ...field, values: values.length ? values : ["—"] };
-}));
-const operatorActionResult = computed(() => recordFields(result.value).map(field => ({
-  ...field,
-  value: format(field.value, field.key),
-})).filter(field => field.value !== "—" && field.value !== t("See details", "Voir le détail")));
+
+function paymentRecordAmount(row: Record<string, unknown>): string {
+  return typeof row.amountCfa === "number" && Number.isFinite(row.amountCfa)
+    ? formatPaymentCfa(row.amountCfa, adminLanguage.value, optionalText(row.currency))
+    : "—";
+}
+
+function operationalObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function meaningful(value: string) {
+  return Boolean(value && !["—", t("Reference unavailable", "Référence indisponible"),
+    t("See details", "Voir le détail")].includes(value));
+}
+
+function knownCode(value: string) {
+  const rendered = enumLabel(value.replace(/^ROLE_/, ""));
+  return rendered === t("Not listed", "Non répertorié") ? undefined : rendered;
+}
+
+function historyValue(row: Record<string, unknown>, key: string, value: unknown): string | undefined {
+  const reference = referenceDisplayValue(row, key);
+  if (typeof reference === "string" && meaningful(reference)) return reference;
+  const text = optionalText(value);
+  if (!text) return;
+  const accessState = /^(true|false):([A-Z_]+)$/.exec(text);
+  if (accessState?.[2]) return accessState[1] === "true"
+    ? knownCode(accessState[2]) : t("Sign-in disabled", "Connexion désactivée");
+  const membership = /^merchant=[^;]+;role=([A-Z_]+);active=(true|false)$/.exec(text);
+  if (membership?.[1]) return [knownCode(membership[1]), membership[2] === "true"
+    ? t("Active", "Actif") : t("Inactive", "Inactif")].filter(Boolean).join(" · ");
+  if (/^(on|off|true|false)$/i.test(text)) return /^(true|on)$/i.test(text) ? t("Enabled", "Activé") : t("Disabled", "Désactivé");
+  const values = text.split(",").map(token => knownCode(token.trim()));
+  return values.every(Boolean) ? values.join(", ") : undefined;
+}
+
+function operationalValue(row: Record<string, unknown>, path: string, kind?: RecordFormat | "boolean") {
+  const original = readAt(row, path);
+  if (path === "paymentMode") return paymentModeLabel(paymentMode(row.paymentReference), adminLanguage.value);
+  if (kind === "notification-body" || kind === "notification-title") {
+    return optionalText(notificationValue(row, kind === "notification-body" ? "body" : "title"));
+  }
+  if (kind === "history-value") return historyValue(row, path, original);
+  if (kind === "pricing") return priceChange(original);
+  if (kind === "date" && (typeof original !== "string" || !Number.isFinite(Date.parse(original)))) return;
+  if (kind === "role-list") {
+    const values = Array.isArray(original) ? original : [];
+    return values.map(value => typeof value === "string" && knownCode(value)).filter(Boolean).join(", ");
+  }
+  const value = referenceDisplayValue(row, path);
+  if (value === undefined || operationalObject(value) ||
+    Array.isArray(value) && kind !== "count" && (!value.length || value.some(operationalObject))) return;
+  return isPaymentRecord.value && path === "amountCfa" ? paymentRecordAmount(row) : format(value, path, kind);
+}
+
+function displaySections(row: unknown, definitions: readonly RecordSection[]): DisplaySection[] {
+  if (!operationalObject(row)) return [];
+  return definitions.flatMap(section => {
+    const source = section.path ? readAt(row, section.path) : row;
+    const records = Array.isArray(source) ? source : [source];
+    const rows = records.filter(operationalObject).map(record => section.fields.flatMap<DisplayFact>(([key, en, fr, kind]) => {
+      const value = operationalValue(record, key, kind);
+      if (!value || !meaningful(value)) return [];
+      const at = kind === "date" ? optionalText(readAt(record, key)) : undefined;
+      return [{ key, label: t(en, fr), value, at }];
+    })).filter(facts => facts.length > 0);
+    return rows.length ? [{ title: t(...section.title), rows, timeline: section.timeline, collapsed: section.collapsed }] : [];
+  });
+}
+
+const operatorDetails = computed(() => {
+  const control = selected.value;
+  const row = selectedRecord.value;
+  if (!control || !row || isActivityHistory.value || isOrderDetail.value || props.deliveryMission) return [];
+  const curated = adminRecordDetails[control.id];
+  if (curated) return displaySections(row, curated);
+  if (!isRecordView.value) return [];
+  const facts = (control.read?.columns ?? []).flatMap<DisplayFact>(column => {
+    const value = operationalValue(row, column.key, column.format);
+    if (!value || !meaningful(value)) return [];
+    return [{ key: column.key, label: controlCopy(column.label), value }];
+  });
+  return facts.length ? [{ title: t("Summary", "Résumé"), rows: [facts] }] : [];
+});
+
+const operatorActionResult = computed(() => displaySections(result.value,
+  actionResultDetails[`${selected.value?.id}:${action.value?.id}`] ?? []));
 function notificationValue(row: Record<string, unknown>, field: 'title' | 'body'): unknown {
   return formatAdminNotification(row, field, adminLanguage.value);
 }
@@ -393,6 +467,13 @@ function columnValue(row: Record<string, unknown>, column: AdminControlColumn) {
     return controlCopy(String(row.label ?? ""));
   if (isNotificationInbox.value && column.key === "title")
     return format(notificationValue(row, 'title'));
+  if (isPaymentRecord.value && column.key === "paymentMode")
+    return paymentModeLabel(paymentMode(row.paymentReference), adminLanguage.value) || "—";
+  if (isPaymentRecord.value && column.key === "amountCfa")
+    return paymentRecordAmount(row);
+  if (column.key === "beforeValue" || column.key === "afterValue") {
+    return historyValue(row, column.key, readAt(row, column.key)) ?? "—";
+  }
   return format(referenceDisplayValue(row, column.key), column.key, column.format);
 }
 function reset(
@@ -556,7 +637,7 @@ async function openQuickAccessAction() {
 }
 async function refresh() {
   const service = selected.value;
-  if (!service?.supported || !service.read || loading.value || busy.value)
+  if (props.actionOnly || !service?.supported || !service.read || loading.value || busy.value)
     return;
   const requestGeneration = generation;
   const parameters = structuredClone({ ...readValues });
@@ -926,15 +1007,20 @@ defineExpose({ refresh, openControl, working });
       </button>
     </div>
     <article v-if="selected" class="panel control-workspace">
-      <div class="panel-heading">
+      <div v-if="!actionOnly" class="panel-heading">
         <div>
           <h3>{{ deliveryMission && selectedRecord ? referenceText(selectedRecord) : controlCopy(selected.label) }}</h3>
-          <p>{{ controlCopy(selected.description) }}</p>
+          <p v-if="!deliveryMission">{{ controlCopy(selected.description) }}</p>
         </div>
-        <button v-if="deliveryMission || (isOrderDetail && !orderLookup)" class="icon-button secondary" type="button" :disabled="loading || busy"
-          :aria-label="deliveryMission ? t('Refresh delivery details', 'Actualiser le détail de la livraison') : t('Refresh order details', 'Actualiser le détail de la commande')" @click="refresh">
-          <AdminIcon name="refresh" :size="17" :class="{ spinning: loading }" />
-        </button>
+        <div v-if="deliveryMission || isRecordView" class="record-refresh">
+          <span v-if="lastReadTime" class="subtle">{{ t("Updated", "Mis à jour à") }} {{ lastReadTime }}</span>
+          <button v-if="!orderLookup" class="icon-button secondary" type="button" :disabled="loading || busy"
+            :aria-label="deliveryMission ? t('Refresh delivery details', 'Actualiser le détail de la livraison')
+              : isOrderDetail ? t('Refresh order details', 'Actualiser le détail de la commande')
+              : t('Refresh service records', 'Actualiser les dossiers')" @click="refresh">
+            <AdminIcon name="refresh" :size="17" :class="{ spinning: loading }" />
+          </button>
+        </div>
         <span v-else-if="lastReadTime" class="subtle">{{ t("Updated", "Mis à jour à") }} {{ lastReadTime }}</span>
       </div>
       <div v-if="!selected.supported" class="empty-state compact-empty">
@@ -962,30 +1048,13 @@ defineExpose({ refresh, openControl, working });
           </button>
         </form>
         <form
-          v-else-if="!deliveryMission && !isActivityHistory && readFields.length"
+          v-else-if="!actionOnly && !deliveryMission && !isActivityHistory && readFields.length"
           v-show="!isNotificationInbox || inboxFiltersOpen"
           :id="isNotificationInbox ? 'notification-inbox-filters' : undefined"
           class="control-filter-grid"
-          :class="{ 'catalog-filter-grid': catalogFilters }"
           @submit.prevent="refresh"
         >
-          <template v-if="catalogFilters">
-            <label class="catalog-filter-merchant-label" :for="catalogMerchantInputId">
-              {{ controlCopy(catalogFilters.merchant.label) }}
-            </label>
-            <AdminReferenceInput
-              v-model="readValues[catalogFilters.merchant.name]"
-              class="catalog-filter-merchant"
-              :input-id="catalogMerchantInputId"
-              :field="catalogFilters.merchant"
-              :request="request"
-            />
-            <label class="catalog-filter-archived">
-              <input v-model="readValues[catalogFilters.archived.name]" type="checkbox" />
-              {{ t(catalogFilters.archived.label, "Inclure les produits inactifs ou archivés") }}
-            </label>
-          </template>
-          <label v-for="field in catalogFilters ? [] : readFields" :key="field.name"
+          <label v-for="field in readFields" :key="field.name"
             ><span
               >{{ controlCopy(field.label) }}<small v-if="field.required"> *</small></span
             ><select
@@ -1049,8 +1118,8 @@ defineExpose({ refresh, openControl, working });
         <p v-if="selected.id === 'account-deletion-case' && selectedRecord?.accessRevocationDeferred" class="notice-text" role="status">
           {{ t('Access remains active while protected responsibilities are reassigned. Check the linked account before approving this request.', 'L’accès reste actif pendant la réaffectation des responsabilités protégées. Vérifiez le compte associé avant d’approuver la demande.') }}
         </p>
-        <div v-if="selected.read && !deliveryMission && !isOrderDetail" class="resource-toolbar">
-          <div v-if="!scopedRecord">
+        <div v-if="!actionOnly && selected.read && !deliveryMission && !isRecordView" class="resource-toolbar">
+          <div v-if="!isRecordView">
             <strong>{{ visibleRecords.length }}</strong>
             <span class="subtle">{{
               visibleRecords.length === 1 ? t('record', 'dossier') : t('records', 'dossiers')
@@ -1066,7 +1135,7 @@ defineExpose({ refresh, openControl, working });
               :disabled="loading || busy"
               @apply="applyActivitySearch"
             />
-            <label v-else-if="!scopedRecord" class="search-field"
+            <label v-else-if="!isRecordView" class="search-field"
               ><AdminIcon name="search" :size="16" /><input
                 v-model="search"
                 type="search"
@@ -1108,7 +1177,7 @@ defineExpose({ refresh, openControl, working });
           </p>
         </template>
         <div
-          v-else-if="selected.read && !visibleRecords.length && !error"
+          v-else-if="!actionOnly && selected.read && !visibleRecords.length && !error"
           class="empty-state compact-empty"
         >
           <AdminIcon name="inventory_2" :size="28" />
@@ -1122,14 +1191,9 @@ defineExpose({ refresh, openControl, working });
             }}
           </p>
         </div>
-        <dl v-else-if="(deliveryMission || scopedRecord) && selected.read && selectedRecord" class="delivery-record-summary">
-          <div v-for="column in selected.read.columns.filter(item => !deliveryMission || item.key !== 'deliveryCode')" :key="column.key">
-            <dt>{{ controlCopy(column.label) }}</dt>
-            <dd>{{ columnValue(selectedRecord, column) }}</dd>
-          </div>
-        </dl>
+        <AdminDeliveryJourney v-else-if="deliveryMission && selectedRecord" :record="selectedRecord" />
         <div
-          v-else-if="selected.read && visibleRecords.length"
+          v-else-if="!actionOnly && !isRecordView && selected.read && visibleRecords.length"
           class="resource-table-wrap"
         >
           <table class="resource-table">
@@ -1149,7 +1213,9 @@ defineExpose({ refresh, openControl, working });
                 :aria-current="selectedRecord === row ? 'true' : undefined"
               >
                 <td v-for="column in selected.read.columns" :key="column.key">
-                  {{ isActivityHistory ? activityCell(row, column) : columnValue(row, column) }}
+                  <PaymentReferenceCopy v-if="isPaymentRecord && column.key === 'checkoutId' && checkoutReference(row)"
+                    :reference="checkoutReference(row)" :label="t('Copy payment session reference', 'Copier la référence de la session de paiement')" />
+                  <template v-else>{{ isActivityHistory ? activityCell(row, column) : columnValue(row, column) }}</template>
                 </td>
                 <td v-if="!isActivityHistory">
                   <button
@@ -1165,6 +1231,7 @@ defineExpose({ refresh, openControl, working });
             </tbody>
           </table>
         </div>
+        <AdminRecordSections v-if="!error" :sections="operatorDetails" />
         <nav v-if="isActivityHistory && (activityPage > 0 || hasOlderActivity)"
           class="activity-pagination" :aria-label="t('Activity pages', 'Pages de l’historique')">
           <button type="button" class="secondary" :aria-disabled="loading || activityPage === 0"
@@ -1231,7 +1298,7 @@ defineExpose({ refresh, openControl, working });
           "
           class="control-action-area"
         >
-          <div class="section-caption">
+          <div v-if="!actionOnly" class="section-caption">
             <div>
               <h3>{{ deliveryMission ? t('Delivery actions', 'Actions de livraison') : t('Actions', 'Actions') }}</h3>
               <p>
@@ -1387,7 +1454,11 @@ defineExpose({ refresh, openControl, working });
               </div>
             </fieldset>
             <div v-if="uncertain" class="pending-action-tools">
+              <p v-if="actionOnly" class="subtle">
+                {{ t('Search the catalog for this product before starting over.', 'Recherchez ce produit dans le catalogue avant de recommencer.') }}
+              </p>
               <button
+                v-else
                 type="button"
                 class="secondary"
                 :disabled="busy"
@@ -1425,30 +1496,19 @@ defineExpose({ refresh, openControl, working });
             </button>
           </form>
         </div>
-        <details v-if="operatorDetails.length && !isActivityHistory && !isOrderDetail" class="record-details">
-          <summary>{{ t('Record details', 'Détails du dossier') }}</summary>
-          <dl>
-            <div v-for="field in operatorDetails" :key="field.key">
-              <dt>{{ field.label }}</dt>
-              <dd v-if="field.values.length === 1">{{ field.values[0] }}</dd>
-              <dd v-else>
-                <ul class="record-entry-list">
-                  <li v-for="(value, index) in field.values" :key="index">{{ value }}</li>
-                </ul>
-              </dd>
-            </div>
-          </dl>
+        <PaymentTechnicalDetails v-if="isPaymentRecord && selectedRecord && !loading && !error"
+          :key="String(isPaymentUpdate ? selectedRecord.id : selectedRecord.checkoutId)"
+          :payment-reference="optionalText(selectedRecord.paymentReference)"
+          :provider-reference="optionalText(selectedRecord.providerReference)"
+          :event-id="isPaymentUpdate ? optionalText(selectedRecord.eventId) : undefined" />
+        <details v-if="paymentProviderIssues.length && selectedRecord && !loading && !error"
+          :key="String(selectedRecord.providerId)" class="record-details">
+          <summary>{{ t('Setup details', 'Détails de la configuration') }}</summary>
+          <ul class="record-entry-list">
+            <li v-for="issue in paymentProviderIssues" :key="issue">{{ issue }}</li>
+          </ul>
         </details>
-        <dl v-if="operatorActionResult.length" class="record-details">
-          <div v-for="field in operatorActionResult" :key="field.key">
-            <dt>{{ field.label }}</dt>
-            <dd>{{ field.value }}</dd>
-          </div>
-        </dl>
-        <details v-if="result !== null" class="record-details">
-          <summary>{{ t('Technical details', 'Détails techniques') }}</summary>
-          <pre>{{ JSON.stringify(referenceDisplayTree(result), null, 2) }}</pre>
-        </details>
+        <AdminRecordSections :sections="operatorActionResult" />
       </template>
     </article>
     <div
@@ -1514,6 +1574,7 @@ defineExpose({ refresh, openControl, working });
 </template>
 
 <style scoped>
+.record-refresh { display: flex; gap: .6rem; align-items: center; }
 .record-entry-list { margin: 0; padding-inline-start: 1.15rem; }
 .record-entry-list li + li { margin-top: 6px; }
 .control-action-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -1523,12 +1584,6 @@ defineExpose({ refresh, openControl, working });
   width: min(100%, 420px);
   margin-bottom: 12px;
 }
-.delivery-record-summary {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
-  gap: 12px;
-}
-.delivery-record-summary dd { overflow-wrap: anywhere; }
 .activity-pagination {
   display: flex;
   align-items: center;

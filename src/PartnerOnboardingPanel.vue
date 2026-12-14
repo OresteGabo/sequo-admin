@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { AdminDisplayError, displayAdminError } from './adminErrors'
+import AdminRecordHistory from './AdminRecordHistory.vue'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import type { AdminControlRequest } from './adminControls'
 import { formatAdminDateTime, t } from './adminLocale'
@@ -367,8 +368,8 @@ defineExpose({ open })
       <p>{{ t('Recorded by', 'Enregistré par') }} {{ result.actorReference || t('Applicant', 'Personne candidate') }} · {{ formatAdminDateTime(result.createdAt) }}</p>
       <p>{{ result.reason }}</p>
       <details v-if="!result.entityReference && result.applicationId">
-        <summary>{{ t('Application reference', 'Référence de la candidature') }}</summary>
-        <p>{{ result.applicationId }}</p>
+        <summary>{{ t('Support details', 'Détails pour l’assistance') }}</summary>
+        <p>{{ t('Application identifier', 'Identifiant de la candidature') }} <code>{{ result.applicationId }}</code></p>
       </details>
       <p v-if="rejectionEmailMessage(result)">{{ rejectionEmailMessage(result) }}</p>
       <div class="partner-actions">
@@ -382,8 +383,8 @@ defineExpose({ open })
       <p v-if="pending.body.details?.displayName || selected?.details.displayName">{{ pending.body.details?.displayName || selected?.details.displayName }}</p>
       <p>{{ pending.body.details?.businessName || pending.body.details?.email || actionLabel(pending.action) }}</p>
       <details v-if="pending.applicationId">
-        <summary>{{ t('Application reference', 'Référence de la candidature') }}</summary>
-        <p>{{ pending.applicationId }}</p>
+        <summary>{{ t('Support details', 'Détails pour l’assistance') }}</summary>
+        <p>{{ t('Application identifier', 'Identifiant de la candidature') }} <code>{{ pending.applicationId }}</code></p>
       </details>
       <p>{{ pending.body.reason }}</p>
       <p>{{ t('Check the application history before editing these details.', 'Vérifiez l’historique de la candidature avant de modifier ces informations.') }}</p>
@@ -405,9 +406,18 @@ defineExpose({ open })
       <template v-else>
         <p v-if="preview?.existingAccount"><strong>{{ t('Existing account matched', 'Compte existant trouvé') }}</strong> {{ preview.existingAccount.displayName || preview.existingAccount.email || preview.existingAccount.phoneNumber }} · {{ preview.existingAccount.publicReference }}{{ t('. Its identity details are retained.', '. Ses informations d’identité sont conservées.') }}</p>
         <p v-else>{{ t('A new account will be created with the reviewed contact details.', 'Un nouveau compte sera créé à partir des coordonnées examinées.') }}</p>
-        <p>{{ reviewed.body.details?.displayName }} · {{ reviewed.body.details?.email || t('No email', 'Sans e-mail') }} · {{ reviewed.body.details?.phoneNumber || t('No phone', 'Sans téléphone') }}</p>
-        <p>{{ reviewed.body.details?.businessName }} · {{ reviewed.body.details?.city }}, {{ reviewed.body.details?.neighborhood }}<span v-if="kind === 'RIDER'"> · {{ vehicleLabel(reviewed.body.details?.vehicleType) }} · {{ reviewed.body.workforceType === 'SequoSalaried' ? t('SEQUO salaried', 'Salarié SEQUO') : t('Independent rider', 'Livreur indépendant') }}</span></p>
-        <p>{{ reviewed.body.reason }}</p>
+        <dl v-if="reviewed.body.details" class="operational-facts">
+          <div><dt>{{ t('Applicant', 'Personne candidate') }}</dt><dd>{{ reviewed.body.details.displayName }}</dd></div>
+          <div v-if="reviewed.body.details.businessName"><dt>{{ t('Business name', 'Nom commercial') }}</dt><dd>{{ reviewed.body.details.businessName }}</dd></div>
+          <div v-if="reviewed.body.details.email"><dt>{{ t('Email', 'E-mail') }}</dt><dd>{{ reviewed.body.details.email }}</dd></div>
+          <div v-if="reviewed.body.details.phoneNumber"><dt>{{ t('Phone', 'Téléphone') }}</dt><dd>{{ reviewed.body.details.phoneNumber }}</dd></div>
+          <div><dt>{{ t('Location', 'Localisation') }}</dt><dd>{{ [reviewed.body.details.neighborhood, reviewed.body.details.city].filter(Boolean).join(', ') }}</dd></div>
+          <template v-if="kind === 'RIDER'">
+            <div><dt>{{ t('Vehicle', 'Véhicule') }}</dt><dd>{{ vehicleLabel(reviewed.body.details.vehicleType) }}</dd></div>
+            <div><dt>{{ t('Employment type', 'Type d’emploi') }}</dt><dd>{{ reviewed.body.workforceType === 'SequoSalaried' ? t('SEQUO salaried', 'Salarié SEQUO') : t('Independent rider', 'Livreur indépendant') }}</dd></div>
+          </template>
+        </dl>
+        <p><strong>{{ t('Reason', 'Motif') }}</strong> {{ reviewed.body.reason }}</p>
       </template>
       <div class="partner-actions">
         <button type="button" class="secondary" @click="editReview">{{ reviewed.action === 'REJECT' ? t('Edit reason', 'Modifier le motif') : t('Back to details', 'Retour aux détails') }}</button>
@@ -438,24 +448,36 @@ defineExpose({ open })
 
     <section v-else-if="mode === 'APPLICATIONS' && selected && step === 'DETAIL'" class="partner-review">
       <h3 ref="focusTarget" tabindex="-1">{{ selected.details.businessName || selected.details.displayName }} · {{ states[selected.state] }}</h3>
-      <dl class="partner-summary">
-        <dt>{{ t('Applicant', 'Personne candidate') }}</dt><dd>{{ selected.details.displayName }}</dd>
-        <dt>{{ t('Email', 'E-mail') }}</dt><dd>{{ applicantEmail || '—' }}</dd>
-        <dt>{{ t('Phone', 'Téléphone') }}</dt><dd>{{ selected.details.phoneNumber || '—' }}</dd>
-        <dt>{{ t('Location', 'Localisation') }}</dt><dd>{{ selected.details.city }}, {{ selected.details.neighborhood }}</dd>
-        <template v-if="selected.details.landmark"><dt>{{ t('Directions', 'Indications d’accès') }}</dt><dd>{{ selected.details.landmark }}</dd></template>
-        <template v-if="selected.details.vehicleType"><dt>{{ t('Vehicle', 'Véhicule') }}</dt><dd>{{ vehicleLabel(selected.details.vehicleType) }}</dd></template>
-        <template v-if="selected.details.latitude !== null && selected.details.longitude !== null"><dt>{{ t('Coordinates', 'Coordonnées') }}</dt><dd>{{ selected.details.latitude }}, {{ selected.details.longitude }}</dd></template>
+      <dl class="operational-facts">
+        <div v-if="selected.details.businessName"><dt>{{ t('Applicant', 'Personne candidate') }}</dt><dd>{{ selected.details.displayName }}</dd></div>
+        <div v-if="applicantEmail"><dt>{{ t('Email', 'E-mail') }}</dt><dd>{{ applicantEmail }}</dd></div>
+        <div v-if="selected.details.phoneNumber"><dt>{{ t('Phone', 'Téléphone') }}</dt><dd>{{ selected.details.phoneNumber }}</dd></div>
+        <div v-if="selected.details.city || selected.details.neighborhood">
+          <dt>{{ t('Location', 'Localisation') }}</dt><dd>{{ [selected.details.neighborhood, selected.details.city].filter(Boolean).join(', ') }}</dd>
+        </div>
+        <div v-if="selected.details.landmark"><dt>{{ t('Directions', 'Indications d’accès') }}</dt><dd>{{ selected.details.landmark }}</dd></div>
+        <div v-if="selected.details.vehicleType"><dt>{{ t('Vehicle', 'Véhicule') }}</dt><dd>{{ vehicleLabel(selected.details.vehicleType) }}</dd></div>
+        <div><dt>{{ t('Submitted', 'Date de candidature') }}</dt><dd>{{ formatAdminDateTime(selected.submittedAt) }}</dd></div>
       </dl>
-      <details>
-        <summary>{{ t('Application reference', 'Référence de la candidature') }}</summary>
-        <p>{{ selected.id }}</p>
+      <details v-if="selected.details.latitude != null && selected.details.longitude != null">
+        <summary>{{ t('Exact location', 'Emplacement exact') }}</summary>
+        <dl class="operational-facts">
+          <div><dt>{{ t('Latitude', 'Latitude') }}</dt><dd>{{ selected.details.latitude }}</dd></div>
+          <div><dt>{{ t('Longitude', 'Longitude') }}</dt><dd>{{ selected.details.longitude }}</dd></div>
+        </dl>
       </details>
       <p v-if="selected.reviewReason"><strong>{{ t('Review reason', 'Motif de la décision') }}</strong> {{ selected.reviewReason }}</p>
       <p v-if="selected.operation && rejectionEmailMessage(selected.operation)">{{ rejectionEmailMessage(selected.operation) }}</p>
       <details v-if="selected.history.length">
         <summary>{{ t('Application history', 'Historique de la candidature') }}</summary>
-        <ul><li v-for="entry in selected.history" :key="entry.id">{{ actionLabel(entry.action) }} · {{ entry.actorReference || t('Applicant submission', 'Dépôt par la personne candidate') }} · {{ formatAdminDateTime(entry.createdAt) }}<p>{{ entry.reason }}</p></li></ul>
+        <AdminRecordHistory :entries="selected.history.map(entry => ({
+          id: entry.id, title: actionLabel(entry.action), at: entry.createdAt, actor: entry.actorReference,
+          note: entry.action === 'SUBMIT' ? undefined : entry.reason,
+        }))" />
+      </details>
+      <details>
+        <summary>{{ t('Support details', 'Détails pour l’assistance') }}</summary>
+        <p>{{ t('Application identifier', 'Identifiant de la candidature') }} <code>{{ selected.id }}</code></p>
       </details>
       <div class="partner-actions">
         <template v-if="selected.state === 'PENDING'">
@@ -526,8 +548,7 @@ defineExpose({ open })
 .partner-onboarding fieldset { border: 0; padding: 0; min-width: 0; }
 .partner-onboarding form { display: grid; gap: 13px; }
 .partner-review, .partner-result { display: grid; gap: 9px; overflow-wrap: anywhere; }
-.partner-summary { display: grid; grid-template-columns: minmax(88px, 130px) minmax(0, 1fr); gap: 7px; }
-.partner-summary dd { margin: 0; overflow-wrap: anywhere; }
+.partner-review details > summary, .partner-result details > summary { cursor: pointer; }
 .partner-application-list { list-style: none; padding: 0; border-top: 1px solid var(--line); }
 .partner-application-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--line); }
 .partner-application-list p { margin: 5px 0; }

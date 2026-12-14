@@ -475,3 +475,29 @@ test('inbox translates recognized platform notices and preserves written message
   assert.equal(formatAdminNotification(request, 'body', 'fr'), 'Le retour return-123 a été demandé pour la commande order-456.')
   assert.equal(formatAdminNotification(request, 'body', 'en'), request.body)
 })
+
+test('catalog creation reads back only the listing created for that shop', async () => {
+  const calls = []
+  const result = await runAdminControlAction('catalog-products', 'create', { name: 'Rice', merchantId: 'shop-a' }, async (path, _retry, method) => {
+    calls.push(path)
+    return method === 'POST' ? { id: 'listing-a' } : [{ id: 'listing-a', merchantId: 'shop-a' }]
+  })
+  assert.deepEqual(calls, [
+    '/api/catalog/products',
+    '/api/catalog/products?merchantId=shop-a&productId=listing-a&includeArchived=true',
+  ])
+  assert.equal(result.readback?.rows[0].id, 'listing-a')
+
+  for (const response of [{ id: 'listing-a' }, {}]) {
+    const reads = []
+    const confirmation = await runAdminControlAction('catalog-products', 'create', { name: 'Rice' }, async (path, _retry, method) => {
+      if (method === 'POST') return response
+      reads.push(path)
+      return [{ id: 'listing-b' }]
+    })
+    assert.deepEqual(reads, 'id' in response ? ['/api/catalog/products?productId=listing-a&includeArchived=true'] : [])
+    assert.equal(confirmation.acknowledged, true)
+    assert.equal(confirmation.readback, null)
+    assert.match(confirmation.readbackError, /Action received/)
+  }
+})

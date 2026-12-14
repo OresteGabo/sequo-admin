@@ -35,6 +35,7 @@ const icons: Record<string, string> = {
   mail: "M3 5h18v14H3zM3 6l9 7 9-7",
   phone: "M7 2h10v20H7zM10 18h4",
   check: "M5 12l4 4L19 6",
+  copy: "M8 8h12v12H8zM16 8V4H4v12h4",
   clock: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20M12 6v6l4 2",
   activity: "M2 12h4l3-8 6 16 3-8h4",
   riders:
