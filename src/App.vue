@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import AdminLanguageSwitch from "./AdminLanguageSwitch.vue";
+import AdminSignInQr from "./AdminSignInQr.vue";
+import { readAdminSignInQr } from "./adminSignInQr";
 import AdminProfileMenu from "./AdminProfileMenu.vue";
 import { formatAdminCode } from "./adminControlCopy";
 import { orderStatusMessage } from "./orderStatusCopy";
@@ -155,6 +157,7 @@ type AdminLoginStartResponse = {
   requestId: string;
   code: string;
   exchangeToken?: string;
+  qrMatrix?: unknown;
   expiresAt: string;
   pollingIntervalSeconds: number;
 };
@@ -300,6 +303,8 @@ const authNotice = ref("");
 const authLoading = ref(false);
 const loginRequestId = ref("");
 const loginCode = ref("");
+const loginQrMatrix = ref<readonly string[]>();
+const manualApprovalCodeOpen = ref(false);
 let loginExchangeToken: string | undefined;
 let phoneLoginAttempt = 0;
 const loginStatus = ref<AdminLoginRequestStatus | "">("");
@@ -871,22 +876,24 @@ async function requestPhoneLogin() {
         body: JSON.stringify({
           email: email.value.trim(),
           compactKeypad: true,
+          qrApproval: true,
           deviceLabel: browserDeviceLabel(),
           browserInfo: navigator.userAgent.slice(0, 180),
         }),
       },
     );
     if (attempt !== phoneLoginAttempt) return;
-    if (!body.requestId || !body.code || !Number.isFinite(Date.parse(body.expiresAt))) throw new Error("invalid_login_request");
+    if (typeof body?.requestId !== "string" || !body.requestId || typeof body.code !== "string" ||
+      !body.code || !Number.isFinite(Date.parse(body.expiresAt))) throw new Error("invalid_login_request");
     loginRequestId.value = body.requestId;
     loginCode.value = body.code;
     loginExchangeToken = typeof body.exchangeToken === "string" && body.exchangeToken.length
       ? body.exchangeToken
       : undefined;
+    loginQrMatrix.value = loginExchangeToken ? readAdminSignInQr(body.qrMatrix) : undefined;
     loginExpiresAt.value = body.expiresAt;
     loginPollingIntervalSeconds.value = Math.min(30, Math.max(2, body.pollingIntervalSeconds || 2));
     loginStatus.value = "PENDING";
-    authNotice.value = "Open SEQUO on your phone and approve this code.";
     startCountdown();
     startLoginPolling();
   } catch (failure) {
@@ -1162,7 +1169,7 @@ async function pollPhoneLoginStatus() {
       authError.value =
         body.status === "REJECTED"
           ? "This login request was rejected on the phone."
-          : "This login request is no longer active. Request a new code.";
+          : "This sign-in request is no longer active. Start a new sign-in.";
     }
   } catch (failure) {
     if (attempt === phoneLoginAttempt && !exchangeInProgress.value && loginPollRequest === controller) {
@@ -1171,7 +1178,7 @@ async function pollPhoneLoginStatus() {
         loginStatus.value = "EXPIRED";
         stopPhoneLoginAttempt();
         authNotice.value = "";
-        authError.value = "This login request is no longer active. Request a new code.";
+        authError.value = "This sign-in request is no longer active. Start a new sign-in.";
         return;
       }
       loginPollFailures = Math.min(loginPollFailures + 1, 8);
@@ -1199,7 +1206,7 @@ function startCountdown() {
         loginStatus.value === "PENDING" ? "EXPIRED" : loginStatus.value;
       authNotice.value = "";
       authError.value =
-        "This login request is no longer active. Request a new code.";
+        "This sign-in request is no longer active. Start a new sign-in.";
       stopPhoneLoginAttempt();
     }
   }, 1000);
@@ -1215,6 +1222,9 @@ function stopCountdown() {
 function stopPhoneLoginAttempt() {
   phoneLoginAttempt++;
   loginExchangeToken = undefined;
+  loginCode.value = "";
+  loginQrMatrix.value = undefined;
+  manualApprovalCodeOpen.value = false;
   exchangeInProgress.value = false;
   stopLoginPolling();
   stopCountdown();
@@ -1228,7 +1238,6 @@ function resetPhoneLogin() {
   authError.value = "";
   authNotice.value = "";
   loginRequestId.value = "";
-  loginCode.value = "";
   loginStatus.value = "";
   loginExpiresAt.value = "";
 }
@@ -1238,7 +1247,11 @@ async function exchangeApprovedPhoneLogin() {
     return;
   const attempt = phoneLoginAttempt;
   const exchangeToken = loginExchangeToken;
+  const code = loginCode.value;
   loginExchangeToken = undefined;
+  loginCode.value = "";
+  loginQrMatrix.value = undefined;
+  manualApprovalCodeOpen.value = false;
   exchangeInProgress.value = true;
   authError.value = "";
   authNotice.value = "Approval received. Opening the workspace.";
@@ -1253,7 +1266,7 @@ async function exchangeApprovedPhoneLogin() {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          code: loginCode.value,
+          code,
           exchangeToken,
           deviceId,
           ...adminDeviceMetadata(),
@@ -1269,7 +1282,7 @@ async function exchangeApprovedPhoneLogin() {
     await verifySession();
   } catch (failure) {
     if (attempt === phoneLoginAttempt) {
-      authError.value = () => displayAdminError(failure, w("Approval was received, but the workspace could not open. Request a new code."));
+      authError.value = () => displayAdminError(failure, w("Approval was received, but the workspace could not open. Start a new sign-in."));
     }
   } finally {
     if (attempt === phoneLoginAttempt) stopPhoneLoginAttempt();
@@ -2274,7 +2287,7 @@ function onVisibilityChange() {
       loginStatus.value = "EXPIRED";
       stopPhoneLoginAttempt();
       authNotice.value = "";
-      authError.value = "This login request is no longer active. Request a new code.";
+      authError.value = "This sign-in request is no longer active. Start a new sign-in.";
     } else {
       startCountdown();
       schedulePhonePoll();
@@ -2584,32 +2597,45 @@ function onWorkspaceLocation() {
               autocomplete="email"
               placeholder="you@sequo.com"
               required
-              :disabled="authLoading || developmentLoading"
+              :disabled="authLoading || developmentLoading || hasPendingPhoneLogin || exchangeInProgress"
           /></label>
-          <div v-if="loginCode" class="approval-code-card" aria-live="polite">
-            <AdminIcon name="phone" :size="24" />
-            <div>
-              <small>{{ w("Approval code") }}</small><strong>{{ loginCode }}</strong>
-              <p>{{ w("Match this code in your SEQUO mobile app.") }}</p>
+          <template v-if="hasPendingPhoneLogin">
+            <AdminSignInQr
+              v-if="loginQrMatrix && !manualApprovalCodeOpen"
+              :matrix="loginQrMatrix"
+              @unavailable="loginQrMatrix = undefined"
+            />
+            <div v-else-if="manualApprovalCodeOpen" class="approval-code-card">
+              <AdminIcon name="phone" :size="24" />
+              <div>
+                <small>{{ w("Approval code") }}</small><strong>{{ loginCode }}</strong>
+                <p>{{ w("In the Sequo app, open Settings → Admin login requests and enter this code.") }}</p>
+              </div>
             </div>
-          </div>
+            <p v-else class="notice-text" role="status">{{ w("QR sign-in is unavailable for this request. Use the manual code to continue.") }}</p>
+            <button type="button" class="text-button" :aria-expanded="manualApprovalCodeOpen" @click="manualApprovalCodeOpen = !manualApprovalCodeOpen">
+              {{ w(manualApprovalCodeOpen
+                ? loginQrMatrix ? "Back to QR code" : "Hide manual code"
+                : "Show manual code") }}
+            </button>
+          </template>
           <div v-if="loginRequestId" class="approval-status">
             <span class="status-pill">{{ loginStatusLabel }}</span
-            ><span v-if="loginCountdownLabel"
+            ><span v-if="hasPendingPhoneLogin && loginCountdownLabel"
               >{{ w("Expires in") }} {{ loginCountdownLabel }}</span
             >
           </div>
           <button
             type="submit"
-            class="auth-submit"
+            :class="hasPendingPhoneLogin ? 'secondary' : 'auth-submit'"
             :disabled="!canRequestPhoneLogin || developmentLoading"
           >
             <span v-if="authLoading" class="loader small" />{{
               w(authLoading
                 ? "Requesting…"
                 : hasPendingPhoneLogin
-                  ? "Request new code"
-                  : "Continue with email")
+                  ? "Start a new sign-in"
+                  : "Continue with the Sequo app")
             }}<AdminIcon name="arrow_forward" :size="17" />
           </button>
         </form>
