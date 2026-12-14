@@ -204,7 +204,7 @@ async function check() {
     await waitForText(page, existing.code)
     await button(page, 'Add merchants').click()
     await search(page, north.publicReference)
-    await waitForText(page, 'No available merchants on this page.')
+    await waitForText(page, 'No more merchants to add from these results.')
     assert.equal(await page.evaluate(() => [...document.querySelectorAll('button')].some(item =>
       item.getClientRects().length && item.textContent.trim() === 'Add')), false, 'Already-enrolled merchants are excluded')
     for (const shop of [coast, center]) {
