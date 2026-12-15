@@ -51,7 +51,7 @@ import { revealStackedRecord } from "./recordPreview";
 import OwnerAppleLinkDialog from "./OwnerAppleLinkDialog.vue";
 import { canManagePersonnel, hasAdminRole, isOwner } from "./adminPermissions";
 import PartnerOnboardingPanel from "./PartnerOnboardingPanel.vue";
-import type { PartnerKind, PartnerOperation } from "./partnerOnboarding";
+import { partnerKinds, type PartnerKind, type PartnerOperation } from "./partnerOnboarding";
 import RelayAdministrationPanel from "./RelayAdministrationPanel.vue";
 import RecordOperationsWorkspace from "./RecordOperationsWorkspace.vue";
 import BusinessPolicyRows from "./BusinessPolicyRows.vue";
@@ -1794,12 +1794,12 @@ const partnerSections: Partial<Record<SectionId, { kind: PartnerKind; label: str
   riders: { kind: "RIDER", label: "Add rider", icon: "riders" },
   relay: { kind: "HUB", label: "Add hub", icon: "inventory_2" },
 };
-const partnerKinds: readonly PartnerKind[] = ["VENDOR", "RIDER", "HUB"];
 const partnerEntry = computed(() => partnerSections[activeSection.value]);
 const canManagePartnerPersonnel = computed(() => Boolean(currentUser.value?.active && canManagePersonnel(currentUser.value.roles)));
 const canEditPersonnelProfiles = computed(() => Boolean(currentUser.value?.active && isOwner(currentUser.value.roles)));
 const partnerReviewerId = computed(() => canManagePartnerPersonnel.value ? currentUser.value?.id ?? null : null);
 const pendingApplications = ref<Partial<Record<PartnerKind, number>>>({});
+const partnerApplicationChangesAvailable = ref(false);
 let pendingApplicationsRequest = 0;
 
 function pendingApplicationCount(kind?: PartnerKind): number {
@@ -1823,9 +1823,16 @@ async function loadPendingApplications() {
   if (!reviewerId) return;
   const request = ++pendingApplicationsRequest;
   try {
-    const counts = await apiRequest<Record<PartnerKind, number>>("/api/admin/web/partner-applications/pending-counts");
-    if (request === pendingApplicationsRequest && reviewerId === partnerReviewerId.value) {
-      pendingApplications.value = counts;
+    const counts = await apiRequest<Record<PartnerKind, number> & { changesAvailable?: boolean }>(
+      "/api/admin/web/partner-applications/pending-counts",
+    );
+    if (request !== pendingApplicationsRequest || reviewerId !== partnerReviewerId.value ||
+        !partnerKinds.every(kind => Number.isSafeInteger(counts?.[kind]) && counts[kind] >= 0)) return;
+    pendingApplications.value = counts;
+    if (counts.changesAvailable === true && !partnerApplicationChangesAvailable.value) {
+      partnerApplicationChangesAvailable.value = true;
+      // The first read may finish before the subscription is in place.
+      if (workspaceRealtime?.subscribeToPartnerApplications()) queuePartnerApplicationRefresh(partnerKinds);
     }
   } catch {
     // Keep the last server-confirmed count until the next refresh.
@@ -1836,8 +1843,10 @@ watch([partnerReviewerId, partnerEntry], ([reviewerId, entry], [previousReviewer
   if (reviewerId !== previousReviewer) {
     pendingApplicationsRequest++;
     pendingApplications.value = {};
+    partnerApplicationChangesAvailable.value = false;
+    pendingPartnerApplicationKinds.clear();
   }
-  if (reviewerId && (entry || reviewerId !== previousReviewer)) void loadPendingApplications();
+  if (reviewerId && (entry || reviewerId !== previousReviewer)) queuePartnerApplicationRefresh(partnerKinds);
 });
 const unreadNotifications = ref(0);
 const notificationsAvailable = ref(false);
@@ -1930,6 +1939,7 @@ const workspaceConnectionError = ref<WorkspaceMessage>("");
 const LiveRefreshBatchMs = 160;
 const liveAreas = new Set<AdminOperationsArea>(["ORDERS", "DELIVERIES", "LOCKERS", "DASHBOARD"]);
 const pendingLiveAreas = new Set<AdminOperationsArea>();
+const pendingPartnerApplicationKinds = new Set<PartnerKind>();
 let liveRefreshTimer: number | undefined;
 let liveSubscriptionStarted = false;
 let pendingWorkspaceCatchup = false;
@@ -1946,6 +1956,7 @@ const workspaceRealtime = liveUrl ? createAdminOperationsRealtime({
     else {
       if (visibleOperationsRefresh(liveAreas)) queueLiveWorkspaceRefresh(liveAreas);
       queueNotificationRefresh();
+      if (partnerApplicationChangesAvailable.value) queuePartnerApplicationRefresh(partnerKinds);
     }
     liveSubscriptionStarted = true;
   },
@@ -1953,6 +1964,8 @@ const workspaceRealtime = liveUrl ? createAdminOperationsRealtime({
   onAreas: queueLiveWorkspaceRefresh,
   notificationsAvailable: () => notificationsAvailable.value,
   onNotificationsChanged: queueNotificationRefresh,
+  partnerApplicationChangesAvailable: () => Boolean(partnerReviewerId.value && partnerApplicationChangesAvailable.value),
+  onPartnerApplicationsChanged: queuePartnerApplicationRefresh,
 }) : null;
 const liveAccount = computed(() => isAuthenticated.value ? currentUser.value?.id ?? "" : "");
 watch([liveAccount, accessToken], ([account, token], [previousAccount, previousToken]) => {
@@ -1960,6 +1973,7 @@ watch([liveAccount, accessToken], ([account, token], [previousAccount, previousT
     pauseWorkspaceRealtime();
     liveSubscriptionStarted = false;
     pendingLiveAreas.clear();
+    pendingPartnerApplicationKinds.clear();
     pendingWorkspaceCatchup = false;
     pendingNotificationRefresh = Boolean(account);
     unreadNotificationRequest++;
@@ -2503,9 +2517,15 @@ function queueNotificationRefresh() {
   scheduleLiveWorkspaceRefresh();
 }
 
+function queuePartnerApplicationRefresh(kinds: readonly PartnerKind[]) {
+  if (!partnerReviewerId.value) return;
+  for (const kind of kinds) pendingPartnerApplicationKinds.add(kind);
+  scheduleLiveWorkspaceRefresh();
+}
+
 function scheduleLiveWorkspaceRefresh() {
-  if (liveRefreshTimer !== undefined ||
-      (!pendingWorkspaceCatchup && !pendingLiveAreas.size && !pendingNotificationRefresh) || !canRefreshVisibleWorkspace()) return;
+  if (liveRefreshTimer !== undefined || !canRefreshVisibleWorkspace() ||
+      (!pendingWorkspaceCatchup && !pendingLiveAreas.size && !pendingNotificationRefresh && !pendingPartnerApplicationKinds.size)) return;
   liveRefreshTimer = window.setTimeout(() => {
     liveRefreshTimer = undefined;
     if (!canRefreshVisibleWorkspace()) return;
@@ -2516,9 +2536,11 @@ function scheduleLiveWorkspaceRefresh() {
     const catchup = pendingWorkspaceCatchup;
     const updateNotifications = catchup || pendingNotificationRefresh;
     const refresh = catchup ? visibleWorkspaceCatchup : visibleOperationsRefresh(pendingLiveAreas);
+    const changedPartnerKinds = catchup ? partnerKinds : [...pendingPartnerApplicationKinds];
     pendingWorkspaceCatchup = false;
     pendingNotificationRefresh = false;
     pendingLiveAreas.clear();
+    pendingPartnerApplicationKinds.clear();
     refresh?.();
     if (updateNotifications) {
       void loadUnreadNotifications();
@@ -2526,7 +2548,10 @@ function scheduleLiveWorkspaceRefresh() {
         void serviceControls.value?.refreshQuietly(["notification-inbox"]);
       }
     }
-    if (catchup) void loadPendingApplications();
+    if (changedPartnerKinds.length && partnerReviewerId.value) {
+      void loadPendingApplications();
+      void partnerOnboarding.value?.refreshVisibleApplications(changedPartnerKinds);
+    }
   }, Math.max(LiveRefreshBatchMs, workspaceRetryAt - Date.now()));
 }
 
@@ -2720,7 +2745,7 @@ function onWorkspacePageHide() {
 
 function refreshWorkspace() {
   if (!isAuthenticated.value || !browserOnline.value) return;
-  void loadPendingApplications();
+  queuePartnerApplicationRefresh(partnerKinds);
   void loadUnreadNotifications();
   controlRefreshKey.value++;
   switch (activeSection.value) {
@@ -2754,7 +2779,12 @@ function refreshWorkspace() {
 
 function openPartnerOnboarding() {
   partnerOnboarding.value?.open();
-  void loadPendingApplications();
+  queuePartnerApplicationRefresh(partnerKinds);
+}
+
+function onPartnerOnboardingChanged(operation: PartnerOperation) {
+  if (operation.action === "REJECT") queuePartnerApplicationRefresh([operation.kind]);
+  else refreshWorkspace();
 }
 
 async function openPartnerSettings(operation: PartnerOperation) {
@@ -4080,7 +4110,7 @@ function onWorkspaceLocation() {
             :pending-count="pendingApplicationCount(partnerEntry.kind)"
             :request="apiRequest"
             :actor-id="partnerReviewerId"
-            @changed="onControlChanged"
+            @changed="onPartnerOnboardingChanged"
             @manage="openPartnerSettings"
           />
           <AdminCatalogWorkspace

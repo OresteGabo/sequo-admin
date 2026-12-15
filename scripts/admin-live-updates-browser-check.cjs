@@ -1,4 +1,4 @@
-/* Two isolated Chrome sessions against a loopback HTTP and STOMP fixture. */
+/* Isolated Chrome sessions against a loopback HTTP and STOMP fixture. */
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const http = require('node:http')
@@ -10,12 +10,18 @@ const { encodeReference } = require('../src/humanReference.ts')
 const dist = fs.realpathSync(process.env.ADMIN_FIXTURE_DIST || path.resolve('dist'))
 const topic = '/topic/admin/operations/changes'
 const notificationQueue = '/user/queue/admin-notification-changes'
+const partnerApplicationsTopic = '/topic/admin/partner-applications/changes'
+const partnerApplicationsPath = '/api/admin/web/partner-applications'
+const pendingCountsPath = `${partnerApplicationsPath}/pending-counts`
+const reviewerToken = 'fixture-live-staff-manager'
+const ownerToken = 'fixture-live-owner'
+const reviewerTokens = new Set([reviewerToken, ownerToken])
 const unreadCountPath = '/api/admin/web/notifications/unread-count'
 const sendTestPath = '/api/admin/web/notifications/test'
 const inboxPath = '/api/notifications/inbox'
 const observerToken = 'fixture-live-observer'
 const authorToken = 'fixture-live-author'
-const tokens = new Set([observerToken, authorToken])
+const tokens = new Set([observerToken, authorToken, ...reviewerTokens])
 const notifications = new Map()
 const renewalCredentials = { previous: '', next: '', refresh: 'fixture-refresh-token' }
 const detailPath = '/api/delivery/missions/fixture-live-delivery'
@@ -49,6 +55,12 @@ const delivery = {
     kind: index ? 'OFFERED' : 'CREATED', at: new Date(Date.parse(at) + index * 60_000).toISOString(),
   })) },
 }
+const partnerApplication = {
+  id: 'fixture-merchant-application', kind: 'VENDOR', state: 'PENDING',
+  submittedAt: at, updatedAt: at, history: [],
+  details: { businessName: 'Fixture merchant applicant', displayName: 'Fixture applicant', city: 'Lomé', neighborhood: 'Tokoin' },
+}
+const applications = [partnerApplication]
 const requests = []
 const sockets = new Set()
 const socketErrors = []
@@ -87,6 +99,17 @@ function publishNotification(recipientToken) {
   }
 }
 
+function publishPartnerApplications(kinds) {
+  const body = JSON.stringify({ version: 1, kinds })
+  for (const socket of sockets) {
+    if (socket.readyState !== socket.OPEN || !socket.partnerApplicationsSubscription) continue
+    send(socket, 'MESSAGE', {
+      destination: partnerApplicationsTopic, subscription: socket.partnerApplicationsSubscription, 'message-id': ++messageId,
+      'content-type': 'application/json', 'content-length': Buffer.byteLength(body),
+    }, body)
+  }
+}
+
 broker.on('connection', socket => {
   sockets.add(socket)
   socket.on('close', () => sockets.delete(socket))
@@ -107,12 +130,20 @@ broker.on('connection', socket => {
         socket.subscription = headers.id
       } else if (command === 'SUBSCRIBE' && socket.token && headers.destination === notificationQueue && headers.id) {
         socket.notificationSubscription = headers.id
+      } else if (command === 'SUBSCRIBE' && socket.token && headers.destination === partnerApplicationsTopic && headers.id) {
+        if (!reviewerTokens.has(socket.token)) {
+          socketErrors.push('A non-reviewer tried to subscribe to partner applications')
+          return socket.close(1008)
+        }
+        socket.partnerApplicationsSubscription = headers.id
       } else if (command === 'DISCONNECT') {
         if (headers.receipt) send(socket, 'RECEIPT', { 'receipt-id': headers.receipt })
       } else if (command === 'UNSUBSCRIBE' && headers.id === socket.subscription) {
         socket.subscription = undefined
       } else if (command === 'UNSUBSCRIBE' && headers.id === socket.notificationSubscription) {
         socket.notificationSubscription = undefined
+      } else if (command === 'UNSUBSCRIBE' && headers.id === socket.partnerApplicationsSubscription) {
+        socket.partnerApplicationsSubscription = undefined
       } else {
         socketErrors.push(`Unexpected client STOMP command ${command}`)
       }
@@ -167,17 +198,50 @@ const server = http.createServer(async (request, response) => {
       return
     }
     if (request.method === 'POST' && pathname === '/api/auth/logout') return json({})
+    if (pathname === '/api/partner-applications' && request.method === 'POST') {
+      const chunks = []
+      for await (const chunk of request) chunks.push(chunk)
+      const { id, kind } = JSON.parse(Buffer.concat(chunks).toString())
+      applications.push({ ...partnerApplication, id, kind, state: 'PENDING' })
+      json({}, 201)
+      publishPartnerApplications([kind])
+      return
+    }
+    const reviewedPath = `${partnerApplicationsPath}/${partnerApplication.id}`
+    if (pathname === `${reviewedPath}/reject` && request.method === 'POST') {
+      if (!reviewerTokens.has(token)) return json({}, 403)
+      partnerApplication.state = 'REJECTED'
+      partnerApplication.updatedAt = '2026-03-05T13:02:00Z'
+      partnerApplication.reviewReason = 'Decision from the other reviewer'
+      json({})
+      publishPartnerApplications(['VENDOR'])
+      publishPartnerApplications(['VENDOR'])
+      return
+    }
     if (request.method !== 'GET') return json({ message: 'Unexpected write' }, 405)
     if (pathname === '/api/auth/me') {
       const id = token === renewalCredentials.previous || token === renewalCredentials.next ? 'fixture-renewing-admin' : token
-      return json({ id, displayName: `Operator ${id}`, active: true, roles: ['ADMIN'] })
+      const role = token === reviewerToken ? 'STAFF_MANAGER' : token === ownerToken ? 'SUPER_ADMIN' : 'ADMIN'
+      return json({ id, displayName: `Operator ${id}`, active: true, roles: [role] })
     }
     if (pathname === unreadCountPath) return json({ unreadCount: notifications.get(token)?.length || 0, testEnabled: true })
     if (pathname === inboxPath) {
       if (searchParams.get('appFamily') !== 'SEQUO_ADMIN') return json({ message: 'Expected the Admin inbox' }, 400)
       return json(notifications.get(token) || [])
     }
-    if (pathname === '/api/admin/web/partner-applications/pending-counts') return json({ HUB: 0, RIDER: 0, VENDOR: 0 })
+    if (pathname === pendingCountsPath) {
+      if (!reviewerTokens.has(token)) return json({}, 403)
+      const pending = kind => applications.filter(application => application.kind === kind && application.state === 'PENDING').length
+      return json({ HUB: pending('HUB'), RIDER: pending('RIDER'), VENDOR: pending('VENDOR'), changesAvailable: true })
+    }
+    if (pathname === partnerApplicationsPath || pathname === reviewedPath) {
+      if (!reviewerTokens.has(token)) return json({}, 403)
+      const kind = searchParams.get('kind')
+      const state = searchParams.get('state')
+      return json(pathname === reviewedPath ? partnerApplication :
+        applications.filter(application => application.kind === kind && application.state === state))
+    }
+    if (pathname === '/api/admin/web/merchants/search') return json({ items: [], page: 0, limit: 50, hasNext: false })
     if (pathname === '/api/admin/web/deliveries') return json({ missions: [delivery] })
     if (pathname === '/api/admin/web/couriers') return json([])
     if (pathname === '/api/admin/web/rider-roster') return json({ riders: [rider] })
@@ -522,6 +586,52 @@ async function run() {
     assert.equal([...sockets].filter(socket => [renewalCredentials.previous, renewalCredentials.next].includes(socket.token)).length, 1)
     assert.equal(await renewing.evaluate(() => sessionStorage.getItem('sequo_admin_refresh_token')), 'fixture-rotated-refresh-token')
     console.log('PASS near-expiry session renewal replaces the WebSocket subscription using one auth request')
+
+    const reviewer = await operator(reviewerToken)
+    await reviewer.bringToFront()
+    await reviewer.click('a[href="/merchants"]')
+    await reviewer.waitForFunction(() => document.getElementById('partner-pending-VENDOR')?.textContent ===
+      '1 pending merchant application' && [...document.querySelectorAll('.page-actions button')].some(button =>
+      button.textContent.includes('Add merchant')))
+    await eventually(() => subscribed(reviewerToken)?.partnerApplicationsSubscription, 'Staff reviewer did not subscribe')
+    assert.ok(!subscribed(authorToken)?.partnerApplicationsSubscription, 'Operations cannot subscribe to applications')
+    await reviewer.$eval('.page-actions .add-partner', button => button.click())
+    await reviewer.$$eval('.partner-modes button', buttons => buttons.find(button => button.textContent.includes('Applications')).click())
+    await reviewer.waitForSelector('.partner-application-list li')
+    await reviewer.waitForNetworkIdle()
+    const beforeOtherKind = requests.length
+    const submit = kind => fetch(`${origin}/api/partner-applications`, {
+      method: 'POST', headers: { Authorization: `Bearer ${ownerToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: `fixture-application-${kind}`, kind }),
+    })
+    await Promise.all(['RIDER', 'HUB'].map(submit))
+    await reviewer.waitForFunction(() => document.getElementById('partner-pending-RIDER')?.textContent === '1 pending rider application' &&
+      document.getElementById('partner-pending-HUB')?.textContent === '1 pending hub application')
+    await reviewer.waitForNetworkIdle()
+    assert.deepEqual(requests.slice(beforeOtherKind).filter(entry => entry.token === reviewerToken).map(entry => entry.pathname),
+      [pendingCountsPath], 'A burst for other types reloads only the sidebar counts')
+
+    await reviewer.click('.partner-application-list li button')
+    await reviewer.$$eval('.partner-review .partner-actions button', buttons =>
+      buttons.find(button => button.textContent.trim() === 'Decline application').click())
+    await reviewer.type('dialog textarea', 'Keep this unfinished rejection reason')
+    await reviewer.waitForNetworkIdle()
+    const beforeRemoteReview = requests.length
+    const reviewed = await fetch(`${origin}${partnerApplicationsPath}/${partnerApplication.id}/reject`, {
+      method: 'POST', headers: { Authorization: `Bearer ${ownerToken}` },
+    })
+    assert.equal(reviewed.status, 200)
+    await reviewer.waitForFunction(() => document.getElementById('partner-pending-VENDOR')?.textContent ===
+      '0 pending merchant applications' && document.querySelector('dialog p.notice-text')?.textContent.includes('changed in another session'))
+    const draftAfterReview = await reviewer.$eval('dialog textarea', field => ({
+      text: field.value, focused: document.activeElement === field,
+    }))
+    assert.deepEqual(draftAfterReview, { text: 'Keep this unfinished rejection reason', focused: true })
+    await reviewer.waitForNetworkIdle()
+    const reviewReads = requests.slice(beforeRemoteReview).filter(entry => entry.token === reviewerToken).map(entry => entry.pathname)
+    assert.deepEqual(reviewReads.sort(), [pendingCountsPath, `${partnerApplicationsPath}/${partnerApplication.id}`].sort(),
+      'A remote rejection refreshes the counts and selected application once')
+    console.log('PASS staff-only application hints update merchant, rider and relay badges and preserve another reviewer’s draft')
 
     assert.deepEqual(pageErrors, [])
     assert.deepEqual(socketErrors, [])

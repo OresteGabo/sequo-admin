@@ -12,7 +12,7 @@ import {
 } from './partnerOnboarding'
 
 const props = defineProps<{ kind: PartnerKind; request: AdminControlRequest; actorId: string; pendingCount?: number }>()
-const emit = defineEmits<{ changed: []; manage: [operation: PartnerOperation] }>()
+const emit = defineEmits<{ changed: [operation: PartnerOperation]; manage: [operation: PartnerOperation] }>()
 const label = computed(() => ({ VENDOR: 'vendor', RIDER: 'rider', HUB: 'hub' }[props.kind]))
 const frenchLabel = computed(() => ({ VENDOR: 'commerçant', RIDER: 'livreur', HUB: 'point relais' }[props.kind]))
 const modes = ['DIRECT', 'APPLICATIONS'] as const
@@ -40,6 +40,8 @@ const emptyQueueText = computed(() => {
 })
 const rows = ref<PartnerApplication[]>([])
 const queuePendingCount = ref<number>()
+const refreshFailed = ref(false)
+const reviewChanged = ref(false)
 const count = computed(() => props.pendingCount ?? queuePendingCount.value)
 const countDescription = computed(() => count.value === undefined ? '' : t(
   `${count.value} pending application${count.value === 1 ? '' : 's'}`,
@@ -64,6 +66,7 @@ const applicantEmail = computed(() => selected.value?.details.email?.trim() || n
 const reviewingApplication = computed(() => mode.value === 'APPLICATIONS' && selected.value !== null)
 let generation = 0
 let queueRequest = 0
+let queueNeedsRefresh = false
 
 function message(error: unknown) {
   return displayAdminError(error, t('The partner action could not be confirmed.', 'L’action concernant le partenaire n’a pas pu être confirmée.'))
@@ -84,26 +87,65 @@ async function focusView() {
   await nextTick()
   if (dialog.value?.open) focusTarget.value?.focus()
 }
-async function loadQueue() {
+async function loadQueue(quiet = false) {
   const current = generation
   const requestId = ++queueRequest
   const filter = state.value
-  loading.value = true
-  error.value = null
+  if (!quiet) {
+    loading.value = true
+    error.value = null
+    refreshFailed.value = false
+  }
   try {
     const data = await props.request<PartnerApplication[]>(`/api/admin/web/partner-applications?kind=${props.kind}&state=${filter}`)
     if (current !== generation || requestId !== queueRequest) return
+    if (!Array.isArray(data)) throw new Error('Invalid application list.')
     rows.value = data
+    queueNeedsRefresh = false
+    refreshFailed.value = false
+    if (step.value === 'QUEUE') error.value = null
     if (filter === 'PENDING') queuePendingCount.value = data.length
   } catch (failure) {
     if (current === generation && requestId === queueRequest) {
-      rows.value = []
-      error.value = () => message(failure)
+      if (quiet) refreshFailed.value = true
+      else {
+        rows.value = []
+        error.value = () => message(failure)
+      }
     }
   } finally {
     if (current === generation && requestId === queueRequest) loading.value = false
   }
 }
+async function refreshVisibleApplications(kinds: readonly PartnerKind[]) {
+  if (!kinds.includes(props.kind) || !dialog.value?.open || mode.value !== 'APPLICATIONS' ||
+      result.value || pending.value || busy.value) return
+  if (step.value === 'QUEUE') {
+    await loadQueue(true)
+    return
+  }
+  const application = selected.value
+  if (!application) return
+  queueNeedsRefresh = true
+  const current = generation
+  const stillSelected = () => current === generation && dialog.value?.open && selected.value === application
+  try {
+    const updated = await props.request<PartnerApplication>(`/api/admin/web/partner-applications/${encodeURIComponent(application.id)}`)
+    if (!stillSelected() || pending.value) return
+    if (updated?.id !== application.id || updated.kind !== props.kind) {
+      throw new Error('The application response does not match the selected record.')
+    }
+    refreshFailed.value = false
+    if (step.value === 'DETAIL' && !locked.value) {
+      selected.value = updated
+    } else if (updated.state !== application.state || updated.updatedAt !== application.updatedAt) {
+      reviewChanged.value = true
+    }
+  } catch {
+    if (stillSelected()) refreshFailed.value = true
+  }
+}
+
 function chooseMode(next: typeof mode.value) {
   if (locked.value) return
   mode.value = next
@@ -112,6 +154,8 @@ function chooseMode(next: typeof mode.value) {
   result.value = null
   notice.value = null
   error.value = null
+  refreshFailed.value = false
+  reviewChanged.value = false
   clearDraft()
   if (next === 'APPLICATIONS') {
     state.value = 'PENDING'
@@ -138,6 +182,8 @@ function reviewApplication(application: PartnerApplication) {
   result.value = null
   notice.value = null
   error.value = null
+  refreshFailed.value = false
+  reviewChanged.value = false
   clearDraft()
   void focusView()
 }
@@ -155,11 +201,19 @@ function returnToQueue(later = false) {
   step.value = 'QUEUE'
   error.value = null
   clearDraft()
-  notice.value = later ? () => t('No decision recorded. The application stays pending.', 'Aucune décision enregistrée. La candidature reste en attente.') : null
+  const changed = reviewChanged.value
+  reviewChanged.value = false
+  notice.value = null
+  if (later) {
+    notice.value = () => changed
+      ? t('No decision recorded in this session.', 'Aucune décision enregistrée dans cette session.')
+      : t('No decision recorded. The application stays pending.', 'Aucune décision enregistrée. La candidature reste en attente.')
+  }
+  if (queueNeedsRefresh) void loadQueue(true)
   void focusView()
 }
 async function review() {
-  if (locked.value) return
+  if (locked.value || reviewChanged.value) return
   error.value = null
   notice.value = null
   const current = generation
@@ -179,7 +233,7 @@ async function review() {
   }
 }
 function reviewReject() {
-  if (locked.value || selected.value?.state !== 'PENDING') return
+  if (locked.value || reviewChanged.value || selected.value?.state !== 'PENDING') return
   const applicantReason = reason.value.trim()
   if (!applicantReason || applicantReason.length > declineReasonLimit) {
     error.value = () => t(`Enter an applicant-facing reason of up to ${declineReasonLimit} characters.`, `Indiquez un motif destiné à la personne candidate, en ${declineReasonLimit} caractères maximum.`)
@@ -210,7 +264,7 @@ function deferReview() {
   reviewed.value = null
   returnToQueue(true)
 }
-async function applyResult(operation: PartnerOperation, recovered = false) {
+function applyResult(operation: PartnerOperation, recovered = false) {
   result.value = operation
   sessionStorage.removeItem(storageKey.value)
   pending.value = null
@@ -225,13 +279,12 @@ async function applyResult(operation: PartnerOperation, recovered = false) {
   notice.value = () => recovered ? t('Action confirmed in the history.', 'Action confirmée dans l’historique.') : operation.action === 'REJECT'
     ? t('Application rejected. The review was recorded.', 'Candidature refusée. La décision a été enregistrée.')
     : t('Registration recorded. The person can sign in through their own app to obtain the approved access.', 'Inscription enregistrée. La personne peut se connecter à son application pour accéder aux fonctions approuvées.')
-  emit('changed')
-  if (mode.value === 'APPLICATIONS') await loadQueue()
+  emit('changed', operation)
   void focusView()
 }
 async function confirm() {
   const intent = pending.value ?? reviewed.value
-  if (!intent || busy.value) return
+  if (!intent || busy.value || (reviewChanged.value && !pending.value)) return
   try {
     sessionStorage.setItem(storageKey.value, JSON.stringify(intent))
   } catch {
@@ -246,7 +299,7 @@ async function confirm() {
   const current = generation
   try {
     const operation = await sendPartnerIntent(props.request, intent)
-    if (current === generation) await applyResult(operation)
+    if (current === generation) applyResult(operation)
   } catch (failure) {
     if (current === generation) error.value = () => `${message(failure)} ${t('The exact reviewed action is retained for recovery.', 'L’action examinée a été conservée à l’identique pour permettre sa reprise.')}`
   } finally {
@@ -264,7 +317,7 @@ async function checkPending() {
     const data = await props.request<{ operation: PartnerOperation | null }>(`/api/admin/web/onboarding/operations/${encodeURIComponent(intent.body.idempotencyKey)}`)
     if (current !== generation) return
     if (data.operation) {
-      await applyResult(verifyPartnerOperation(data.operation, intent), true)
+      applyResult(verifyPartnerOperation(data.operation, intent), true)
     } else {
       absent.value = true
       notice.value = () => t('No saved action found. Retry the same action or reopen the application before editing.', 'Aucune action enregistrée. Relancez la même action ou rouvrez la candidature avant de la modifier.')
@@ -329,6 +382,9 @@ watch(() => [props.actorId, props.kind], () => {
   result.value = null
   notice.value = null
   error.value = null
+  refreshFailed.value = false
+  reviewChanged.value = false
+  queueNeedsRefresh = false
   busy.value = false
   loading.value = false
   absent.value = false
@@ -342,7 +398,7 @@ watch(() => [props.actorId, props.kind], () => {
   } catch (failure) { error.value = () => message(failure) }
 }, { immediate: true })
 onBeforeUnmount(() => { generation++; dialog.value?.close() })
-defineExpose({ open })
+defineExpose({ open, refreshVisibleApplications })
 </script>
 
 <template>
@@ -362,6 +418,12 @@ defineExpose({ open })
     </nav>
     <p v-if="error" class="error-text" role="alert">{{ error() }}</p>
     <p v-if="notice" class="notice-text" role="status">{{ notice() }}</p>
+    <p v-if="refreshFailed" class="subtle" role="status">
+      {{ t('Could not update applications. The last loaded information is shown.', 'Impossible d’actualiser les candidatures. Les dernières informations chargées restent visibles.') }}
+    </p>
+    <p v-if="reviewChanged" class="notice-text" role="status">
+      {{ t('This application changed in another session. Return to the list to see the latest decision.', 'Cette candidature a changé dans une autre session. Revenez à la liste pour consulter la dernière décision.') }}
+    </p>
 
     <section v-if="result" class="partner-result">
       <h3 ref="focusTarget" tabindex="-1">{{ result.action === 'REJECT' ? t('Review recorded', 'Décision enregistrée') : t(`${label[0]!.toUpperCase() + label.slice(1)} profile ready`, `Profil du ${frenchLabel} prêt`) }}</h3>
@@ -429,7 +491,7 @@ defineExpose({ open })
       </template>
       <div class="partner-actions">
         <button type="button" class="secondary" @click="editReview">{{ reviewed.action === 'REJECT' ? t('Edit reason', 'Modifier le motif') : t('Back to details', 'Retour aux détails') }}</button>
-        <button type="button" @click="confirm">{{ reviewed.action === 'REJECT' ? t('Reject application', 'Refuser la candidature') : t('Confirm and register', 'Confirmer et inscrire') }}</button>
+        <button type="button" :aria-disabled="reviewChanged" @click="confirm">{{ reviewed.action === 'REJECT' ? t('Reject application', 'Refuser la candidature') : t('Confirm and register', 'Confirmer et inscrire') }}</button>
         <button v-if="selected" type="button" class="secondary" @click="deferReview">{{ t('Review later', 'Examiner plus tard') }}</button>
       </div>
     </section>
@@ -437,8 +499,8 @@ defineExpose({ open })
     <section v-else-if="mode === 'APPLICATIONS' && step === 'QUEUE'" class="partner-queue">
       <div class="partner-queue-tools">
         <h3 ref="focusTarget" tabindex="-1">{{ t('Partner applications', 'Candidatures de partenaires') }}</h3>
-        <label>{{ t('Status', 'Statut') }}<select v-model="state" @change="loadQueue"><option v-for="(text, key) in states" :key="key" :value="key">{{ text }}</option></select></label>
-        <button type="button" class="secondary" :disabled="loading" @click="loadQueue">{{ t('Refresh applications', 'Actualiser les candidatures') }}</button>
+        <label>{{ t('Status', 'Statut') }}<select v-model="state" @change="loadQueue()"><option v-for="(text, key) in states" :key="key" :value="key">{{ text }}</option></select></label>
+        <button type="button" class="secondary" :disabled="loading" @click="loadQueue()">{{ t('Refresh applications', 'Actualiser les candidatures') }}</button>
       </div>
       <p v-if="loading" role="status">{{ t('Loading applications…', 'Chargement des candidatures…') }}</p>
       <p v-else-if="!error && !rows.length" class="subtle">{{ emptyQueueText }}</p>
@@ -508,7 +570,7 @@ defineExpose({ open })
       <p v-if="applicantEmail"><strong>{{ t('Email recipient', 'Destinataire de l’e-mail') }}</strong> {{ applicantEmail }}{{ t('. The rejection email uses the reason below.', '. Le motif ci-dessous sera inclus dans l’e-mail de refus.') }}</p>
       <p v-else>{{ t('Email unavailable. The reason is still recorded with the application.', 'Aucune adresse e-mail disponible. Le motif sera tout de même enregistré avec la candidature.') }}</p>
       <label>{{ t('Reason shown to the applicant', 'Motif communiqué à la personne candidate') }}<textarea v-model="reason" required :maxlength="declineReasonLimit" rows="3" /></label>
-      <div class="partner-actions"><button type="submit">{{ t('Review rejection', 'Vérifier le refus') }}</button><button type="button" class="secondary" @click="returnToQueue(true)">{{ t('Review later', 'Examiner plus tard') }}</button></div>
+      <div class="partner-actions"><button type="submit" :aria-disabled="reviewChanged">{{ t('Review rejection', 'Vérifier le refus') }}</button><button type="button" class="secondary" @click="returnToQueue(true)">{{ t('Review later', 'Examiner plus tard') }}</button></div>
     </form>
 
     <form v-else @submit.prevent="review">
@@ -534,7 +596,7 @@ defineExpose({ open })
         </div>
       </fieldset>
       <div class="partner-actions">
-        <button type="submit" :disabled="locked">{{ busy ? t('Checking…', 'Vérification…') : reviewingApplication ? t('Review approval', 'Vérifier l’approbation') : t(`Review new ${label}`, `Vérifier le nouveau ${frenchLabel}`) }}</button>
+        <button type="submit" :disabled="locked" :aria-disabled="reviewChanged">{{ busy ? t('Checking…', 'Vérification…') : reviewingApplication ? t('Review approval', 'Vérifier l’approbation') : t(`Review new ${label}`, `Vérifier le nouveau ${frenchLabel}`) }}</button>
         <button v-if="reviewingApplication" type="button" class="secondary" :disabled="locked" @click="returnToQueue(true)">{{ t('Review later', 'Examiner plus tard') }}</button>
       </div>
     </form>

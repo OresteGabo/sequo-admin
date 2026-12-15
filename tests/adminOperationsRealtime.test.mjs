@@ -4,6 +4,7 @@ import { adminOperationsWebSocketUrl, createAdminOperationsRealtime } from '../s
 
 const topic = '/topic/admin/operations/changes'
 const notificationQueue = '/user/queue/admin-notification-changes'
+const partnerApplicationsTopic = '/topic/admin/partner-applications/changes'
 
 function fixture(t) {
   const sockets = []
@@ -51,7 +52,9 @@ function fixture(t) {
   t.mock.method(Math, 'random', () => 0)
   let bearer = 'fixture-token'
   let notificationsAvailable = false
+  let partnerApplicationChangesAvailable = false
   const notificationChanges = []
+  const partnerApplicationChanges = []
   const subscribed = []
   const disconnected = []
   const changes = []
@@ -63,11 +66,14 @@ function fixture(t) {
     onAreas: areas => changes.push(areas),
     notificationsAvailable: () => notificationsAvailable,
     onNotificationsChanged: () => notificationChanges.push(sockets.length),
+    partnerApplicationChangesAvailable: () => partnerApplicationChangesAvailable,
+    onPartnerApplicationsChanged: kinds => partnerApplicationChanges.push(kinds),
   })
   return {
-    sockets, changes, notificationChanges, subscribed, disconnected, realtime,
+    sockets, changes, notificationChanges, partnerApplicationChanges, subscribed, disconnected, realtime,
     setBearer: value => { bearer = value },
     enableNotifications: () => { notificationsAvailable = true },
+    enablePartnerApplicationChanges: () => { partnerApplicationChangesAvailable = true },
   }
 }
 
@@ -235,6 +241,52 @@ test('private inbox hints use the existing connection after the API reports supp
   assert.equal(reconnected.sent[2], socket.sent[2])
   reconnected.receive(hint)
   assert.deepEqual(notificationChanges, [1, 2])
+  realtime.stop()
+  reconnected.finishClose()
+})
+
+test('application hints use the shared socket only after staff capability is available', t => {
+  const {
+    sockets, realtime, changes, partnerApplicationChanges, enablePartnerApplicationChanges, enableNotifications,
+  } = fixture(t)
+  const subscription = 'admin-partner-applications'
+  const hint = message({ version: 1, kinds: ['VENDOR', 'VENDOR', 'RIDER', 'HUB'] }, partnerApplicationsTopic, subscription)
+  realtime.start()
+  const [socket] = sockets
+  socket.open()
+  socket.receive(connected)
+  assert.equal(realtime.subscribeToPartnerApplications(), false)
+  socket.receive(hint)
+  assert.deepEqual(partnerApplicationChanges, [])
+
+  enableNotifications()
+  enablePartnerApplicationChanges()
+  assert.equal(realtime.subscribeToNotifications(), true)
+  assert.equal(realtime.subscribeToPartnerApplications(), true)
+  assert.equal(realtime.subscribeToPartnerApplications(), false)
+  assert.equal(sockets.length, 1)
+  assert.equal(socket.sent[3],
+    `SUBSCRIBE\nid:${subscription}\ndestination:${partnerApplicationsTopic}\nack:auto\n\n\0`)
+  socket.receive(message({ version: 1, kinds: ['VENDOR'], applicationId: 'private' }, partnerApplicationsTopic, subscription))
+  socket.receive(message({ version: 1, kinds: [] }, partnerApplicationsTopic, subscription))
+  socket.receive(message({ version: 1, kinds: ['VENDOR', 'UNKNOWN'] }, partnerApplicationsTopic, subscription))
+  socket.receive(message({ version: 1, kinds: ['VENDOR'] }, topic, subscription))
+  socket.receive(message({ version: 1, kinds: ['VENDOR'] }, partnerApplicationsTopic, 'admin-operations'))
+  assert.deepEqual(partnerApplicationChanges, [])
+
+  socket.receive(hint)
+  assert.deepEqual(partnerApplicationChanges, [['VENDOR', 'RIDER', 'HUB']])
+  assert.deepEqual(changes, [])
+  realtime.reconnect()
+  assert.equal(socket.sent.at(-1), `UNSUBSCRIBE\nid:${subscription}\n\n\0`)
+  socket.finishClose()
+
+  const [, reconnected] = sockets
+  reconnected.open()
+  reconnected.receive(connected)
+  assert.equal(reconnected.sent[3], socket.sent[3])
+  reconnected.receive(hint)
+  assert.deepEqual(partnerApplicationChanges, [['VENDOR', 'RIDER', 'HUB'], ['VENDOR', 'RIDER', 'HUB']])
   realtime.stop()
   reconnected.finishClose()
 })

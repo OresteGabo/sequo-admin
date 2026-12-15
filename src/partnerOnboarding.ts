@@ -1,7 +1,8 @@
 import { t } from './adminLocale.ts'
 import { AdminDisplayError } from './adminErrors.ts'
 import type { AdminControlRequest } from './adminControls'
-export type PartnerKind = 'VENDOR' | 'RIDER' | 'HUB'
+export const partnerKinds = ['VENDOR', 'RIDER', 'HUB'] as const
+export type PartnerKind = typeof partnerKinds[number]
 export type PartnerDraft = { displayName: string; email: string; phoneNumber: string; businessName: string; city: string; neighborhood: string; landmark: string; latitude: string; longitude: string; vehicleType: string }
 export type PartnerDetails = { displayName: string; email: string | null; phoneNumber: string | null; businessName: string | null; city: string; neighborhood: string; landmark: string | null; latitude: number | null; longitude: number | null; vehicleType: string | null }
 export type PartnerPreview = { details: PartnerDetails; existingAccount: { id: string; publicReference: string; displayName: string | null; email: string | null; phoneNumber: string | null; roles: string[]; updatedAt: string } | null }
