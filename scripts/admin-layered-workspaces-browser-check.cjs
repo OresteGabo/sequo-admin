@@ -7,7 +7,10 @@ const puppeteer = require('puppeteer-core')
 const { readWorkspaceSection } = require('../src/workspaceRoutes.ts')
 
 const dist = fs.realpathSync(process.env.ADMIN_FIXTURE_DIST || path.join(process.cwd(), 'dist'))
-const rolesByToken = { 'fixture-owner': ['SUPER_ADMIN'], 'fixture-operations': ['ADMIN'], 'fixture-customer': ['CUSTOMER'] }
+const rolesByToken = { 'fixture-owner': ['SUPER_ADMIN'], 'fixture-operations': ['ADMIN'], 'fixture-manager': ['STAFF_MANAGER'], 'fixture-customer': ['CUSTOMER'] }
+const staffManager = { id: 'fixture-manager', displayName: 'Fixture manager', roles: ['STAFF_MANAGER'], status: 'ACTIVE', active: true }
+const personnel = { id: 'fixture-personnel', displayName: 'Fixture personnel', roles: ['COURIER'], status: 'ACTIVE', active: true }
+const customer = { id: 'fixture-customer-account', displayName: 'Fixture customer', roles: ['CUSTOMER'], status: 'ACTIVE', active: true }
 const requestLog = []
 const assetTypes = { '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png' }
 const courier = { id: 'fixture-courier', publicReference: 'TZ9-X8W-791', displayName: 'Fixture courier', status: 'ACTIVE', workforceType: 'Freelancer' }
@@ -25,6 +28,10 @@ const missionBase = {
   customerDeliveryFeeCfa: 500, courierFeeCfa: 450, shortfallCfa: 0, createdAt: '2026-03-05T13:00:00Z', updatedAt: '2026-03-05T13:10:00Z',
 }
 const { encodeReference } = require('../src/humanReference.ts')
+const merchant = { id: 'fixture-merchant', name: 'Fixture merchant', publicReference: encodeReference('MERCHANT', '000045'),
+  commissionRateBps: 1500, ownerUserId: staff.id, ownerReference: staff.publicReference, status: 'ACTIVE' }
+const shopStaff = { id: 'fixture-shop-staff', displayName: 'Fixture shop staff', publicReference: encodeReference('USER', '000046'),
+  roles: ['MERCHANT_STAFF'], status: 'ACTIVE', active: true }
 const pickupPlace = { name: 'Fixture merchant', area: 'Adidogomé, Lomé' }
 const relayPlace = { name: 'Fixture relay', area: 'Tokoin, Lomé' }
 const relayEvents = [
@@ -83,7 +90,7 @@ const server = http.createServer(async (request, response) => {
   if (pathname === '/api/admin-auth/development-access') return json({ enabled: false })
   if (pathname === '/api/admin/web/partner-applications/pending-counts') return json({ HUB: 0, RIDER: 0, VENDOR: 0 })
 
-  if (pathname.startsWith('/api/') && !roles?.some(role => role === 'SUPER_ADMIN' || role === 'ADMIN')) {
+  if (pathname.startsWith('/api/') && !roles?.some(role => ['ADMIN', 'STAFF_MANAGER', 'SUPER_ADMIN'].includes(role))) {
     return json({ message: 'Fixture admin role required' }, 403)
   }
   if (pathname === '/api/admin/web/deliveries') return json({ missions, merchantSubOrderCounts: { PACKED_READY: 2 } })
@@ -101,17 +108,25 @@ const server = http.createServer(async (request, response) => {
     payOverview: { riderId: 'hidden-rider-id', earnedTotalCfa: 1500, message: 'HIDDEN_RAW_PAY' },
     history: workforceHistory,
   })
+  if (pathname === '/api/admin/web/merchants/search') return json({ items: [merchant], page: 0, limit: 50, hasNext: false })
+  if (pathname === '/api/admin/web/merchants') return json([merchant])
+  if (pathname === '/api/admin/web/users') return json([staff, shopStaff])
+  if (pathname === '/api/admin/web/merchant-memberships' && method === 'GET') {
+    return json({ merchantId: merchant.id, merchantReference: merchant.publicReference, updatedAt: staff.updatedAt, memberships: [], history: [] })
+  }
   if (pathname === '/api/admin/web/users/search') {
-    return json({ items: [staff],
+    return json({ items: token === 'fixture-manager' ? [staff, personnel, customer, staffManager] : [staff],
       page: Number(searchParams.get('page') ?? 0), limit: 50, hasNext: false })
   }
-  if (pathname === '/api/admin/web/users/fixture-staff/access') {
-    return json({ user: staff, memberships: [], history: [] })
+  const accountAccess = pathname.match(/^\/api\/admin\/web\/users\/([^/]+)\/access$/)
+  if (accountAccess && method === 'GET') {
+    const user = [staff, personnel, customer, staffManager, shopStaff].find(item => item.id === accountAccess[1])
+    return user ? json({ user: { updatedAt: staff.updatedAt, ...user }, memberships: [], history: [] }) : json({}, 404)
   }
   if (pathname === '/api/consolidations') return json([])
   if (pathname === '/api/references/resolve' && method === 'POST') {
     const body = await requestBody(request)
-    const records = { COURIER: [courier], DELIVERY: missions, USER: [staff] }[body.kind] ?? []
+    const records = { COURIER: [courier], DELIVERY: missions, USER: [staff, shopStaff], MERCHANT: [merchant] }[body.kind] ?? []
     const record = records.find(item => body.reference === (body.legacyId ? item.id : item.publicReference))
     return record ? json({ kind: body.kind, id: record.id, publicReference: record.publicReference }) : json({ message: 'Fixture reference unavailable' }, 404)
   }
@@ -412,10 +427,28 @@ async function run() {
     await page.goto(`${origin}/#users`)
     await waitForText(page, 'Fixture staff')
     assert.equal(await visibleCount(page, '.action-form'), 0)
+    const userSearch = '.workspace-primary .filters input[type="search"]'
+    await page.click(userSearch)
+    const searchResponse = page.waitForResponse(response => {
+      const url = new URL(response.url())
+      return url.pathname === '/api/admin/web/users/search' && url.searchParams.get('q') === 'staff' && response.ok()
+    })
+    for (const letter of 'staff') {
+      await page.keyboard.type(letter)
+      assert.equal(await page.$eval(userSearch, input => input === document.activeElement), true, 'Typing keeps focus while results are loading')
+    }
+    await searchResponse
+    await waitForText(page, 'Fixture staff')
+    assert.deepEqual(await page.$eval(userSearch, input => ({ text: input.value, focused: input === document.activeElement })),
+      { text: 'staff', focused: true }, 'Rendering search results keeps the same field focused')
     await page.locator('.user-row-select').click()
     await button(page, 'See more').click()
     await waitForText(page, 'Account access and roles')
     assert.equal(requestLog.some(item => item.pathname === '/api/admin/web/users/fixture-staff/access' && item.token === 'fixture-owner'), true)
+    await page.waitForFunction(() => {
+      const grantRole = document.querySelector('.workspace-layer .control-action-area option[value="grant-role"]')
+      return grantRole && !grantRole.disabled
+    })
 
     await page.reload()
     await waitForText(page, 'Fixture staff')
@@ -429,6 +462,80 @@ async function run() {
     await waitForText(operator, 'Account tools')
     await operator.waitForSelector('.workspace-tool-picker select', { visible: true })
     assert.equal(await operator.$eval('.workspace-tool-picker select', select => select.textContent.includes('Add personnel account')), false)
+    await operator.keyboard.press('Escape')
+    await button(operator, 'See more').click()
+    await operator.waitForSelector('.workspace-layer .permission-notice', { visible: true })
+    assert.match(await operator.$eval('.workspace-layer .permission-notice', notice => notice.textContent), /staff manager|owner|permission/i)
+    assert.equal(await visibleCount(operator, '.workspace-layer .control-action-buttons, .workspace-layer .action-form'), 0)
+    await operator.click('.admin-language-switch button[aria-label="Français"]')
+    await operator.waitForFunction(() => /responsable du personnel|propriétaire|autorisation/i.test(
+      document.querySelector('.workspace-layer .permission-notice')?.textContent ?? ''))
+    await operator.click('.admin-language-switch button[aria-label="English"]')
+
+    await operator.goto(`${origin}/#merchants`)
+    await button(operator, 'View team').click()
+    await operator.waitForSelector('.workspace-layer .permission-notice', { visible: true })
+    assert.match(await operator.$eval('.workspace-layer .permission-notice', notice => notice.textContent), /change the merchant team/i)
+    assert.equal(await visibleCount(operator, '.workspace-layer .control-action-buttons, .workspace-layer .action-form'), 0)
+
+    const manager = await newFixturePage(browser, origin, 'fixture-manager', errors)
+    await manager.goto(`${origin}/#users`)
+    for (const [name, editable, signInEditable] of [
+      ['Fixture staff', false, false], ['Fixture personnel', true, true],
+      ['Fixture customer', true, false], ['Fixture manager', false, false],
+    ]) {
+      const row = await manager.waitForFunction(displayName => [...document.querySelectorAll('.user-row-select')]
+        .find(item => item.getClientRects().length && item.querySelector('strong')?.textContent === displayName), {}, name)
+      await row.asElement().click()
+      await button(manager, 'See more').click()
+      if (editable) {
+        await manager.waitForFunction(() => {
+          const grantRole = document.querySelector('.workspace-layer .control-action-area option[value="grant-role"]')
+          return grantRole && !grantRole.disabled
+        })
+        assert.equal(await manager.$eval('.workspace-layer .control-action-area select', select =>
+          [...select.options].some(option => option.value === 'access' && !option.disabled)), signInEditable)
+        await manager.select('.workspace-layer .control-action-area select', 'grant-role')
+        await manager.waitForSelector('.workspace-layer .action-form', { visible: true })
+        assert.equal(await manager.$eval('.workspace-layer .action-form', form =>
+          [...form.querySelectorAll('option')].some(option => ['ADMIN', 'STAFF_MANAGER', 'SUPER_ADMIN'].includes(option.value))), false)
+      } else {
+        await manager.waitForSelector('.workspace-layer .permission-notice', { visible: true })
+        assert.equal(await visibleCount(manager, '.workspace-layer .control-action-buttons, .workspace-layer .action-form'), 0)
+      }
+      await manager.keyboard.press('Escape')
+      await manager.waitForSelector('.users-table', { visible: true })
+    }
+
+    await manager.goto(`${origin}/#merchants`)
+    await button(manager, 'Manage team').click()
+    await manager.waitForFunction(() => {
+      const setMembership = document.querySelector('.workspace-layer .control-action-area option[value="set-membership"]')
+      return setMembership && !setMembership.disabled
+    })
+    await manager.select('.workspace-layer .control-action-area select', 'set-membership')
+    await manager.waitForSelector('.workspace-layer .action-form option[value="MERCHANT_STAFF"]')
+    const memberField = '.workspace-layer .action-form .reference-input input:not([type="checkbox"])'
+    const targetInput = '.action-form .action-field-grid > label:nth-of-type(2) .reference-input input:not([type="checkbox"])'
+    await manager.waitForSelector(targetInput, { visible: true })
+    await manager.locator('.workspace-layer .action-form textarea').fill('Review the team membership of the selected account')
+    const chooseTeamAccount = async (target) => {
+      await Promise.all([
+        manager.waitForResponse(response => new URL(response.url()).pathname === '/api/references/resolve' &&
+          response.ok() && JSON.parse(response.request().postData()).reference === target.publicReference),
+        manager.locator(targetInput).fill(target.publicReference),
+      ])
+      await manager.waitForFunction(selector => [...document.querySelectorAll(selector)].every(input =>
+        !input.parentElement.textContent.includes('Verifying reference')), {}, memberField)
+      await manager.select('.workspace-layer .action-form select:has(option[value="MERCHANT_STAFF"])', 'MERCHANT_STAFF')
+      await button(manager, 'Review action').click()
+    }
+    await chooseTeamAccount(staff)
+    await waitForText(manager, 'You do not have permission to change merchant access for this account.')
+    assert.equal(await visibleCount(manager, '.workspace-layer [role="dialog"]'), 0)
+    await chooseTeamAccount(shopStaff)
+    await manager.waitForSelector('[role="dialog"]', { visible: true })
+    await button(manager, 'Cancel').click()
 
     await operator.goto(`${origin}/#riders`)
     await waitForText(operator, 'Fixture courier')
@@ -445,7 +552,7 @@ async function run() {
     assert.equal(requestLog.some(item => item.method !== 'GET' && item.pathname !== '/api/references/resolve'), false)
 
     assert.deepEqual(errors, [])
-    console.log('PASS clean URLs, reload, browser history and legacy bookmarks, layered Deliveries, Riders and Accounts, reports, curated rider history and keyboard tabs, isolated role controls, and zero operational writes')
+    console.log('PASS clean URLs, reload, browser history and legacy bookmarks, layered deliveries, riders, reports and history, keyboard tabs, bilingual role and account-scope controls, and zero operational writes')
   } finally {
     await browser?.close()
     server.close()

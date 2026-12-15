@@ -1796,10 +1796,9 @@ const partnerSections: Partial<Record<SectionId, { kind: PartnerKind; label: str
 };
 const partnerKinds: readonly PartnerKind[] = ["VENDOR", "RIDER", "HUB"];
 const partnerEntry = computed(() => partnerSections[activeSection.value]);
-const partnerReviewerId = computed(() => {
-  const user = currentUser.value;
-  return user?.active && canManagePersonnel(user.roles) ? user.id : null;
-});
+const canManagePartnerPersonnel = computed(() => Boolean(currentUser.value?.active && canManagePersonnel(currentUser.value.roles)));
+const canEditPersonnelProfiles = computed(() => Boolean(currentUser.value?.active && isOwner(currentUser.value.roles)));
+const partnerReviewerId = computed(() => canManagePartnerPersonnel.value ? currentUser.value?.id ?? null : null);
 const pendingApplications = ref<Partial<Record<PartnerKind, number>>>({});
 let pendingApplicationsRequest = 0;
 
@@ -2169,6 +2168,7 @@ const workspaceBackLabel = computed(() => {
 const workspaceLayerTitle = computed(() => {
   const layer = workspaceLayer.value;
   if (layer?.kind === "user-account") return t("User account details", "Détails du compte utilisateur");
+  if (layer?.kind === "controls" && layer.control === "merchant-memberships") return t("Merchant team", "Équipe du commerçant");
   if (layer?.kind === "catalog-create") return t("Create product", "Créer un produit");
   if (layer?.kind === "catalog-rider-record")
     return layer.name || (layer.category === "catalog" ? t("Product details", "Détails du produit") : t("Rider details", "Détails du livreur"));
@@ -2226,7 +2226,7 @@ function openUserAccount(userId: string) {
 
 function switchUserAccountPane(pane: "access" | "profile") {
   const layer = workspaceLayer.value;
-  if (layer?.kind !== "user-account" || layer.pane === pane) return;
+  if (layer?.kind !== "user-account" || layer.pane === pane || (pane === "profile" && !canEditPersonnelProfiles.value)) return;
   showWorkspaceLayer({ ...layer, pane });
 }
 
@@ -3676,7 +3676,7 @@ function onWorkspaceLocation() {
                     })
                   "
                 >
-                  {{ w("Manage team") }}<AdminIcon name="chevron_right" :size="14" />
+                  {{ canManagePartnerPersonnel ? w("Manage team") : t("View team", "Voir l’équipe") }}<AdminIcon name="chevron_right" :size="14" />
                 </button>
                 <dl>
                   <div>
@@ -4095,7 +4095,7 @@ function onWorkspaceLocation() {
               @open-account="openUserAccount"
             />
             <template v-else-if="workspaceLayer.kind === 'user-account' && currentUser">
-              <nav v-if="isOwner(currentUser.roles)" class="user-account-tabs" :aria-label="t('User account tools', 'Outils du compte utilisateur')">
+              <nav v-if="canEditPersonnelProfiles" class="user-account-tabs" :aria-label="t('User account tools', 'Outils du compte utilisateur')">
                 <button type="button" class="secondary" :aria-current="workspaceLayer.pane === 'access' ? 'page' : undefined"
                   :disabled="workspaceWorking" @click="switchUserAccountPane('access')">
                   {{ t("Access and roles", "Accès et rôles") }}
@@ -4113,13 +4113,13 @@ function onWorkspaceLocation() {
                 :actor-id="currentUser.id"
                 :roles="currentUser.roles"
                 :refresh-key="controlRefreshKey"
-                :control-ids="[workspaceLayer.pane === 'access' ? 'user-access-management' : 'owner-accounts']"
+                :control-ids="[workspaceLayer.pane === 'profile' && canEditPersonnelProfiles ? 'owner-accounts' : 'user-access-management']"
                 :record-id="workspaceLayer.userId"
                 :record-values="{ userId: workspaceLayer.userId }"
                 tool-layer
                 @changed="onControlChanged"
               >
-                <template v-if="workspaceLayer.pane === 'access'" #record-context="{ record }">
+                <template v-if="workspaceLayer.pane === 'access' || !canEditPersonnelProfiles" #record-context="{ record }">
                   <AccountProviderCard :provider="accountProvider(record)" />
                 </template>
               </OperationsControlPanel>

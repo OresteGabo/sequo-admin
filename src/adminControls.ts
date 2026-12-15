@@ -638,4 +638,8 @@ export async function runAdminControlAction(controlId: string, actionId: string,
   return result
 }
 
-export const adminControlsFor = (group: string, roles: readonly string[]) => adminControlCatalog.filter(item => item.group === group && (!item.allowedRoles?.length || item.allowedRoles.some(role => hasAdminRole(roles, role))))
+export const permitsControlRole = (item: Pick<AdminControlAction, 'allowedRoles'>, roles: readonly string[]) =>
+  !item.allowedRoles?.length || item.allowedRoles.some(role => hasAdminRole(roles, role))
+
+export const adminControlsFor = (group: string, roles: readonly string[]) =>
+  adminControlCatalog.filter(item => item.group === group && permitsControlRole(item, roles))

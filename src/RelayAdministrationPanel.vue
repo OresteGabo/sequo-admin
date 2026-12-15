@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { AdminDisplayError, displayAdminError } from './adminErrors'
 import { referenceText } from "./adminReferences";
+import AdminPermissionNotice from './AdminPermissionNotice.vue'
 import AdminReferenceInput from './AdminReferenceInput.vue'
 import RelayCustomerReturns from './RelayCustomerReturns.vue'
 import RelayLockerGrid from './RelayLockerGrid.vue'
@@ -45,7 +46,7 @@ const tabs = [
 ] as const
 type RelayTab = (typeof tabs)[number]['id']
 const tab = ref<RelayTab>('parcels')
-const visibleTabs = computed(() => canOperateHandoffs.value ? tabs : tabs.filter(item => item.id !== 'handoffs'))
+const visibleTabs = computed(() => canOperateHandoffs.value ? tabs : tabs.filter(item => item.id !== 'handoffs' && item.id !== 'receive'))
 const handoffModes = [
   { id: 'pickup', label: 'Customer pickup', french: 'Retrait client' },
   { id: 'customer-return', label: 'Receive customer return', french: 'Recevoir un retour client' },
@@ -98,8 +99,11 @@ const canReviewLocker = computed(() => {
   return editor.kind === 'report' ? canChangeLockerAvailability(editor.slot) && Boolean(maintenanceReason.value)
     : editor.slot.status === 'MAINTENANCE' && !lockerHasParcel(editor.slot)
 })
-const canReviewDeposit = computed(() => canWriteSelected.value && missionEligible.value && depositSlot.value &&
+const canReviewDeposit = computed(() => canOperateHandoffs.value && canWriteSelected.value && missionEligible.value && depositSlot.value &&
   physicalReceipt.value && Boolean(receiptReason.value.trim()))
+function canPerformAction(action: RelayAction) {
+  return action === 'CREATE_SITE' || action === 'UPDATE_SITE' ? canManageSite.value : canOperateHandoffs.value
+}
 const operator = computed(() => {
   const site = selected.value?.site as (RelaySite & { operatorDisplayName?: string | null }) | undefined
   return site?.operatorUserId ? site.operatorDisplayName || relayReference(site, 'operatorUserId') : t('Unassigned', 'Non affecté')
@@ -173,7 +177,7 @@ const operationTabs: Record<string, RelayTab> = {
   'relay-overdue': 'parcels', 'relay-fees': 'activity', 'relay-pickup-proof': 'parcels',
 }
 function selectTab(next: RelayTab) {
-  if (navigationLocked.value) return
+  if (navigationLocked.value || !visibleTabs.value.some(item => item.id === next)) return
   const reopenLockers = next === 'slots' && tab.value !== next
   tab.value = next
   if (next === 'parcels' && selected.value) openControl('relay-parcels')
@@ -237,12 +241,12 @@ async function run(action: () => Promise<void>, reading = false) {
   try { await action() } catch (failure) {
     if (!disposed) {
       stale.value = true
-      const retrySavedAction = Boolean(pending.value)
+      const savedAction = pending.value?.action
       error.value = () => {
         const message = displayAdminError(failure, reading
           ? t('Relay records could not be loaded.', 'Impossible de charger les données du point relais.')
           : t('Action was not confirmed.', 'L’action n’a pas été confirmée.'))
-        const next = retrySavedAction
+        const next = savedAction && canPerformAction(savedAction)
           ? t('Retry the same action or refresh the history.', 'Réessayez la même action ou actualisez l’historique.')
           : t('Refresh before another action.', 'Actualisez les données avant une nouvelle action.')
         return `${message} ${next}`
@@ -350,7 +354,7 @@ function handoffChanged() {
   emit('changed')
 }
 function newSite() {
-  if (pending.value || busy.value) return
+  if (!canManageSite.value || pending.value || busy.value) return
   selected.value = null; siteId.value = ''; name.value = ''; latitude.value = ''; longitude.value = ''; city.value = ''; neighborhood.value = ''; landmark.value = ''; reason.value = ''
   clearReceipt(); operationsTab.value = null; selectTab('site'); siteEditorOpen.value = true
 }
@@ -360,9 +364,8 @@ function clearDrafts() {
   missionId.value = ''; clearReceipt(); siteEditorOpen.value = false
 }
 async function write(action: RelayAction, body?: Record<string, unknown>, targetId?: string) {
-  if (['CREATE_SITE', 'UPDATE_SITE'].includes(action) && !canManageSite.value) throw new AdminDisplayError('Staff manager or owner access is required to manage relay sites.', 'La gestion des points relais est réservée au responsable du personnel et au propriétaire.')
-  if (['CREATE_SLOT', 'SET_SLOT_AVAILABILITY', 'SET_GRID_AVAILABILITY'].includes(action) && !canOperateHandoffs.value) {
-    throw new AdminDisplayError('Your account does not have access to manage lockers.', 'Votre compte ne permet pas de gérer les casiers.')
+  if (!canPerformAction(action)) {
+    throw new AdminDisplayError('Your account cannot make this change at the relay point.', 'Votre compte ne permet pas cette modification au point relais.')
   }
   if (!pending.value) {
     if (stale.value || !body) return
@@ -577,9 +580,12 @@ defineExpose({ openSite, openLockers, showOperations, handoffWorking, refreshLiv
     <p v-if="busy" role="status" class="relay-message">{{ t('Loading relay point…', 'Chargement du point relais…') }}</p>
     <div v-if="pending" class="pending">
       <strong>{{ t('Unconfirmed saved action:', 'Action enregistrée à confirmer :') }} {{ t(...actionLabels[pending.action]) }}</strong>
-      <p>{{ t('Relay point', 'Point relais') }} {{ selected ? relayReference(selected.site) : t('Selected relay point', 'Point relais sélectionné') }}{{ t('. Refresh or retry before editing.', '. Actualisez ou réessayez avant de modifier.') }}</p>
+      <p>{{ t('Relay point', 'Point relais') }} {{ selected ? relayReference(selected.site) : t('Selected relay point', 'Point relais sélectionné') }}<template v-if="canPerformAction(pending.action)">{{ t('. Refresh or retry before editing.', '. Actualisez ou réessayez avant de modifier.') }}</template></p>
+      <AdminPermissionNotice v-if="!canPerformAction(pending.action)">
+        {{ t('Your current role cannot retry this change. Check the site history before clearing the saved retry.', 'Votre rôle actuel ne permet pas de relancer cette modification. Consultez l’historique du site avant d’abandonner la relance.') }}
+      </AdminPermissionNotice>
       <div class="relay-tools">
-        <button type="button" :disabled="busy" @click="run(() => write(pending!.action))">{{ t('Retry saved action unchanged', 'Réessayer l’action à l’identique') }}</button>
+        <button v-if="canPerformAction(pending.action)" type="button" :disabled="busy" @click="run(() => write(pending!.action))">{{ t('Retry saved action unchanged', 'Réessayer l’action à l’identique') }}</button>
         <button class="secondary" type="button" :disabled="busy" @click="discard">{{ t('Discard saved retry', 'Abandonner la relance enregistrée') }}</button>
       </div>
     </div>
@@ -645,6 +651,10 @@ defineExpose({ openSite, openLockers, showOperations, handoffWorking, refreshLiv
         <button v-if="selected && canManageSite" class="secondary" type="button" :disabled="!canWriteSelected" :aria-expanded="siteEditorOpen" @click="siteEditorOpen = !siteEditorOpen">{{ t('Edit site details', 'Modifier le site') }}</button>
         <button v-else-if="canManageSite && !managedOnboarding" class="secondary" type="button" :disabled="busy || !!pending" @click="newSite">{{ t('Prepare new site', 'Préparer un nouveau site') }}</button>
       </header>
+      <AdminPermissionNotice v-if="selected && !canManageSite" class="relay-permission-note">
+        {{ t('Changing site details or assigning an operator requires a Staff manager or Owner.',
+          'La modification du site et l’affectation d’un opérateur nécessitent un responsable du personnel ou un propriétaire.') }}
+      </AdminPermissionNotice>
       <dl v-if="selected" class="relay-site-details">
         <div><dt>{{ t('Recorded operator', 'Opérateur enregistré') }}</dt><dd>{{ operator }}</dd></div>
         <div><dt>{{ t('Access instructions', 'Indications d’accès') }}</dt><dd>{{ selected.site.landmark || '—' }}</dd></div>
@@ -678,7 +688,7 @@ defineExpose({ openSite, openLockers, showOperations, handoffWorking, refreshLiv
       <slot name="onboarding" />
     </section>
 
-    <section v-show="inSiteWorkspace && tab === 'receive'" id="relay-panel-receive" class="relay-panel panel" role="tabpanel" aria-labelledby="relay-tab-receive">
+    <section v-if="canOperateHandoffs && inSiteWorkspace" v-show="tab === 'receive'" id="relay-panel-receive" class="relay-panel panel" role="tabpanel" aria-labelledby="relay-tab-receive">
       <header class="relay-panel-heading">
         <div><h2>{{ t('Receive parcel', 'Réceptionner un colis') }}</h2><p v-if="selected">{{ t('Record physical receipt at', 'Enregistrer la réception physique au point relais') }} <strong>{{ selected.site.name }}</strong>.</p></div>
       </header>
@@ -854,6 +864,7 @@ defineExpose({ openSite, openLockers, showOperations, handoffWorking, refreshLiv
 }
 .relay-panel-heading h2 { font-size: 19px; line-height: 1.3; }
 .relay-panel-heading p, .relay-empty, .relay-footer, .relay-message { color: var(--muted); font-size: 13px; }
+.relay-permission-note { margin: 0 18px 12px; }
 .relay-panel-heading p { margin-top: 4px; }
 .relay-panel > .relay-empty, .relay-site-details { padding: 0 18px 17px; }
 .relay-table-wrap { overflow-x: auto; }

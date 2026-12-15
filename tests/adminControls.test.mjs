@@ -4,15 +4,33 @@ import test from 'node:test'
 import { adminReasonSuggestions } from '../src/adminActionReasons.ts'
 import {
   adminControlCatalog,
+  adminControlsFor,
   getAdminControl,
   buildAdminControlRequest,
   availableDeletionReviewStatuses,
   availableMerchantCancellationDecisions,
+  permitsControlRole,
   readAdminControl,
   runAdminControlAction,
 } from '../src/adminControls.ts'
 
 const groups = ['users', 'merchants', 'catalog', 'riders', 'orders', 'deliveries', 'relay', 'returns', 'payments', 'commissions', 'negotiations', 'cooperatives', 'benefits', 'notifications', 'audit', 'settings']
+
+test('role filters keep readable workspaces and reserve supervisor or Owner controls', () => {
+  const operations = ['ADMIN'];
+  const staffManager = ['STAFF_MANAGER'];
+  const owner = ['SUPER_ADMIN'];
+  assert.ok(adminControlsFor('users', operations).some(control => control.id === 'user-access-management'));
+  assert.ok(!adminControlsFor('users', staffManager).some(control => control.id === 'owner-create-personnel'));
+  assert.ok(adminControlsFor('users', owner).some(control => control.id === 'owner-create-personnel'));
+
+  const membership = getAdminControl('merchant-memberships').actions[0];
+  const deletion = getAdminControl('account-deletion-case').actions[0];
+  assert.equal(permitsControlRole(membership, operations), false);
+  assert.equal(permitsControlRole(membership, staffManager), true);
+  assert.equal(permitsControlRole(deletion, staffManager), false);
+  assert.equal(permitsControlRole(deletion, owner), true);
+});
 
 test('Activity history requests the operational feed and offers human-facing columns', () => {
   const { path } = buildAdminControlRequest('activity-journal', null, {

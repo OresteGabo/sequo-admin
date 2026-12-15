@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, useId } from 'vue'
+import AdminPermissionNotice from './AdminPermissionNotice.vue'
 import AdminProductMediaPanel from './AdminProductMediaPanel.vue'
 import CatalogOptionsEditor from './CatalogOptionsEditor.vue'
 import OperationsControlPanel from './OperationsControlPanel.vue'
@@ -119,6 +120,10 @@ defineExpose({ working, refreshRiderData, refreshVisible, showingLiveRiderData }
   <div v-for="item in inactivePanes" :id="panelId(item.id)" :key="item.id" role="tabpanel"
     :aria-labelledby="tabId(item.id)" hidden />
   <section :id="panelId(pane)" role="tabpanel" :aria-labelledby="tabId(pane)" tabindex="0">
+    <AdminPermissionNotice v-if="!isProduct && pane === 'details' && !isOwner(roles)">
+      {{ t('Only an Owner can edit this rider’s profile or remove it from service.',
+        'Seul un propriétaire peut modifier le profil de ce livreur ou le retirer du service.') }}
+    </AdminPermissionNotice>
     <AdminProductMediaPanel v-if="isProduct && pane === 'photos'" ref="media"
       :request="request" :actor-id="actorId" :product-id="recordId" @changed="emit('changed')" />
     <CatalogOptionsEditor v-else-if="isProduct && pane === 'options'" ref="options"

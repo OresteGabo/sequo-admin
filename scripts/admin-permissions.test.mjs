@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { accountAccessShortcut, canChangeAccountAccess, hasAdminAccess, canManagePersonnel, canManageAccount, grantableRoles, adminTierLabel, hasAdminRole } from '../src/adminPermissions.ts'
+import { accountAccessNotice, accountAccessShortcut, canChangeAccountAccess, canChangeAccountRoles, hasAdminAccess, canManagePersonnel, canManageAccount, grantableRoles, adminTierLabel, hasAdminRole } from '../src/adminPermissions.ts'
 const person = { id: 'person', roles: ['COURIER', 'CUSTOMER'] }
 test('three tiers merge support into operations without promoting legacy support', () => {
   assert.equal(adminTierLabel(['ADMIN']), 'Operations · support included')
@@ -48,4 +48,39 @@ test('account access shortcuts follow record state and current authority', () =>
   assert.equal(canChangeAccountAccess(['SUPER_ADMIN'], 'owner', { ...active, user: { ...active.user, status: 'PENDING' } }), false)
   assert.equal(canChangeAccountAccess(['STAFF_MANAGER'], 'manager', { ...active, user: { ...active.user, roles: ['ADMIN', 'COURIER'] } }), false)
   assert.equal(canChangeAccountAccess(['STAFF_MANAGER'], 'manager', { user: active.user }), true)
+})
+
+test('role changes require an eligible active account, independently of sign-in permissions', () => {
+  const active = { user: { id: 'customer', roles: ['CUSTOMER'], active: true, status: 'ACTIVE' }, canChangeAccess: false }
+  assert.equal(canChangeAccountAccess(['STAFF_MANAGER'], 'manager', active), false)
+  assert.equal(canChangeAccountRoles(['STAFF_MANAGER'], 'manager', active), true)
+  assert.equal(canChangeAccountRoles(['ADMIN'], 'operator', active), false)
+  assert.equal(canChangeAccountRoles(['SUPER_ADMIN'], 'customer', active), false)
+  assert.equal(canChangeAccountRoles(['STAFF_MANAGER'], 'manager', { user: { ...active.user, roles: ['ADMIN'] } }), false)
+  for (const [status, authenticated] of [['ACTIVE', false], ['LOCKED', true], ['SUSPENDED', false], ['PENDING', false], ['DELETED', false]]) {
+    assert.equal(canChangeAccountRoles(['SUPER_ADMIN'], 'owner', { user: { ...active.user, status, active: authenticated } }), false)
+  }
+})
+
+test('account notices distinguish role and target restrictions from account lifecycle', () => {
+  const active = { user: { ...person, active: true, status: 'ACTIVE' }, canChangeAccess: true }
+  assert.equal(accountAccessNotice(['SUPER_ADMIN'], 'owner', active), undefined)
+  assert.equal(accountAccessNotice(['SUPER_ADMIN'], 'owner', null), undefined)
+  const notice = accountAccessNotice(['ADMIN'], 'operator', active)
+  assert.equal(notice.permission, true)
+  assert.match(notice.message[0], /staff manager or owner/)
+  assert.match(notice.message[1], /responsable du personnel/)
+  assert.match(accountAccessNotice(['SUPER_ADMIN'], 'person', active).message[0], /another authorized administrator/)
+  assert.match(accountAccessNotice(['STAFF_MANAGER'], 'manager', { user: { ...active.user, roles: ['ADMIN'] } }).message[0], /this administrator/)
+  assert.match(accountAccessNotice(['STAFF_MANAGER'], 'manager', { user: { ...active.user, roles: ['CUSTOMER'] } }).message[0], /Only an owner/)
+  assert.match(accountAccessNotice(['SUPER_ADMIN'], 'owner', { ...active, canChangeAccess: false }).message[0], /don’t have permission/)
+
+  const suspended = accountAccessNotice(['SUPER_ADMIN'], 'owner', {
+    ...active, user: { ...active.user, active: false, status: 'SUSPENDED' },
+  })
+  assert.equal(suspended.permission, false)
+  assert.match(suspended.message[0], /Restore sign-in/)
+  const pending = accountAccessNotice(['SUPER_ADMIN'], 'owner', { user: { ...active.user, status: 'PENDING' } })
+  assert.equal(pending.permission, false)
+  assert.match(pending.message[0], /status prevents/)
 })

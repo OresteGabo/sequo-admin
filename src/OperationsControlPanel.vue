@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { AdminDisplayError, AdminRequestError, displayAdminError } from './adminErrors'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, useId, watch } from "vue";
-import { accountAccessShortcut, canChangeAccountAccess, canManageAccount, grantableRoles, hasAdminRole, isOwner } from "./adminPermissions";
+import { accountAccessNotice, accountAccessShortcut, canChangeAccountAccess, canChangeAccountRoles, canManageAccount, grantableRoles, isOwner } from "./adminPermissions";
 import AdminActionReasonField from "./AdminActionReasonField.vue";
+import AdminPermissionNotice from "./AdminPermissionNotice.vue";
 import { adminReasonSuggestions } from "./adminActionReasons";
 import ActivityHistorySearch from "./ActivityHistorySearch.vue";
 import { activityActionLabel, activityResultLabel, isOperationalActivity } from "./activityHistory";
@@ -22,9 +23,9 @@ import PaymentTechnicalDetails from "./PaymentTechnicalDetails.vue";
 import { formatPaymentCfa, paymentMode, paymentModeLabel, paymentReconciliationLabel, paymentReconciliationReason } from "./paymentDisplay";
 import {
   adminControlCatalog,
-  adminControlsFor,
   availableDeletionReviewStatuses,
   availableMerchantCancellationDecisions,
+  permitsControlRole,
   readAdminControl,
   runAdminControlAction,
   buildAdminControlRequest,
@@ -56,15 +57,19 @@ const props = defineProps<{
   openRecords?: boolean;
 }>();
 const emit = defineEmits<{ changed: []; recordOpened: [row: Record<string, unknown>] }>();
-const services = computed(() =>
-  adminControlsFor(props.category, props.roles).filter((control) => !props.controlIds || props.controlIds.includes(control.id)),
-);
+const scopedServices = computed(() => adminControlCatalog.filter(control =>
+  control.group === props.category && (!props.controlIds || props.controlIds.includes(control.id))));
+const services = computed(() => scopedServices.value.filter(control => permitsControlRole(control, props.roles)));
 const recordScope = computed(() => {
   const entries = Object.entries(props.recordValues ?? {}).sort(([first], [second]) => first.localeCompare(second));
   return entries.length || props.recordId ? `:record:${encodeURIComponent(JSON.stringify([props.recordId, entries]))}` : "";
 });
 const selectedId = ref(initialTool());
+const toolPermissionBlocked = computed(() => scopedServices.value.length > 0 && (
+  services.value.length === 0 || scopedServices.value.some(control =>
+    control.id === selectedId.value && !permitsControlRole(control, props.roles))));
 const selected = computed(() => {
+  if (toolPermissionBlocked.value) return undefined;
   if (props.toolLayer && services.value.length > 1 && !selectedId.value) return undefined;
   return services.value.find((item) => item.id === selectedId.value) ?? services.value[0];
 });
@@ -105,9 +110,11 @@ const inboxFiltersOpen = ref(false);
 const activityPage = computed(() => Number(readValues.page ?? 0));
 const hasOlderActivity = computed(() => activityPage.value < 100000 && records.value.length === Number(readValues.limit ?? 50));
 const actionId = ref("");
+const deniedActionId = ref("");
 const actionForm = ref<HTMLFormElement | null>(null);
 const confirmationOpen = ref(false);
-const working = computed(() => busy.value || confirmationOpen.value);
+const checkingTarget = ref(false);
+const working = computed(() => busy.value || confirmationOpen.value || checkingTarget.value);
 const reviewedValues = ref<AdminControlValues | null>(null);
 const confirmationDialog = ref<HTMLElement | null>(null);
 let confirmationTrigger: HTMLElement | null = null;
@@ -133,15 +140,44 @@ let readVersion = 0;
 let requestedPath: string | undefined;
 let loadedPath: string | undefined;
 const actions = computed(() =>
-  selected.value?.actions.filter((item) => !props.actionIds || props.actionIds.includes(item.id) || pending.value?.actionId === item.id) ?? [],
+  selected.value?.actions.filter(item => item.supported &&
+    (!props.actionIds || props.actionIds.includes(item.id) || pending.value?.actionId === item.id)) ?? [],
 );
 const action = computed(() => actions.value.find((item) => item.id === actionId.value));
+const permittedActions = computed(() => actions.value.filter(hasActionPermission));
+const restrictedActions = computed(() => actions.value.filter(item => !hasActionPermission(item)));
 const quickAccessAction = computed(() => {
   if (selected.value?.id !== "user-access-management") return;
   const shortcut = accountAccessShortcut(props.roles, props.actorId, selectedRecord.value);
-  return actions.value.find((item) => item.id === shortcut);
+  return permittedActions.value.find(item => item.id === shortcut && canAct(item));
 });
-const pickerActions = computed(() => actions.value.filter((item) => !isQuickAccessAction(item.id)));
+const pickerActions = computed(() => permittedActions.value.filter(item => !isQuickAccessAction(item.id)));
+const canChooseAnAction = computed(() => Boolean(quickAccessAction.value || pickerActions.value.some(canAct)));
+const showActionForm = computed(() => action.value && hasActionPermission(action.value) && (canAct(action.value) || completed.value));
+const canReviewPending = computed(() => Boolean(pending.value && action.value && !loading.value &&
+  hasActionPermission(action.value) && (!requiresKnownPermissionTarget(action.value) || selectedRecord.value) &&
+  action.value.fields.some(field => ['idempotencyKey', 'eventId'].includes(field.name))));
+const accessNotice = computed(() => selected.value?.id === 'user-access-management' && selectedRecord.value
+  ? accountAccessNotice(props.roles, props.actorId, selectedRecord.value) : undefined);
+const permissionNotice = computed(() => {
+  if (accessNotice.value?.permission) return t(...accessNotice.value.message);
+  if (!restrictedActions.value.length) return '';
+  switch (selected.value?.id) {
+    case 'merchant-memberships':
+      return t('Only staff managers and Owners can change the merchant team.', 'Seuls les responsables du personnel et les propriétaires peuvent modifier l’équipe du commerçant.');
+    case 'relay-site-detail':
+    case 'relay-site-management':
+      return t('Only staff managers and Owners can change the relay operator.', 'Seuls les responsables du personnel et les propriétaires peuvent modifier l’opérateur du point relais.');
+    case 'courier-detail':
+      return t('Only staff managers and Owners can change a rider’s employment type.', 'Seuls les responsables du personnel et les propriétaires peuvent modifier le statut professionnel d’un livreur.');
+    case 'account-deletion-case':
+      return selectedRecord.value?.userId === props.actorId && isOwner(props.roles)
+        ? t('Another Owner must decide your own deletion request.', 'Un autre propriétaire doit statuer sur votre demande de suppression.')
+        : t('Only an Owner can decide account deletion requests.', 'Seul un propriétaire peut statuer sur les demandes de suppression de compte.');
+    default:
+      return t('Your account does not have permission to make these changes.', 'Votre compte ne dispose pas des autorisations nécessaires pour effectuer ces modifications.');
+  }
+});
 const reasonSuggestions = computed(() => adminReasonSuggestions(selected.value?.id, action.value?.id));
 const needsActionReason = computed(() => reasonSuggestions.value.length > 0 && !String(actionValues.reason ?? '').trim());
 const readFields = computed(() => props.recordId ? [] : selected.value?.read?.fields?.filter((field) => !boundField(field.name)) ?? []);
@@ -526,9 +562,17 @@ function fieldOptions(field: AdminControlField, currentAction?: AdminControlActi
   }
   if (field.name !== 'roleCode') return field.options ?? [];
   const availableRoles = grantableRoles(props.roles);
+  if (currentAction?.id !== 'grant-role' && currentAction?.id !== 'revoke-role') {
+    return (field.options ?? []).filter(role => availableRoles.includes(role));
+  }
   const targetRoles = selectedRecord.value && readAt(selectedRecord.value, 'user.roles');
-  const canRevokeSupport = currentAction?.id === 'revoke-role' && isOwner(props.roles) && Array.isArray(targetRoles) && targetRoles.includes('SUPPORT_AGENT');
-  return (field.options ?? []).filter(role => availableRoles.includes(role) || (role === 'SUPPORT_AGENT' && canRevokeSupport));
+  if (!Array.isArray(targetRoles)) return [];
+  if (currentAction.id === 'grant-role') {
+    return (field.options ?? []).filter(role => availableRoles.includes(role) && !targetRoles.includes(role));
+  }
+  if (targetRoles.length < 2) return [];
+  return (field.options ?? []).filter(role => targetRoles.includes(role) &&
+    (availableRoles.includes(role) || (role === 'SUPPORT_AGENT' && isOwner(props.roles))));
 }
 const incidentHolders: Record<string, string> = {
   MERCHANT: 'Merchant at pickup', RIDER: 'Assigned rider', SEQUO: 'SEQUO', RELAY: 'Relay', UNKNOWN: 'Unconfirmed',
@@ -566,8 +610,21 @@ const selectedIncident = computed(() => {
         : 'Confirm the parcel holder with operations before taking a recovery action.',
   };
 });
+function hasActionPermission(item: AdminControlAction): boolean {
+  if (deniedActionId.value === item.id || !permitsControlRole(item, props.roles)) return false;
+  const record = selectedRecord.value;
+  if (!record) return true;
+  if (item.id === 'review-deletion') return record.userId !== props.actorId;
+  if (!item.path.startsWith('/api/admin/web/users/')) return true;
+  const editsSignIn = item.path.endsWith('/access');
+  if (editsSignIn && record.canChangeAccess === false && ['ACTIVE', 'LOCKED', 'SUSPENDED'].includes(String(readAt(record, 'user.status')))) return false;
+  return canManageAccount(props.roles, props.actorId, record.user, editsSignIn);
+}
+function requiresKnownPermissionTarget(item: AdminControlAction): boolean {
+  return item.id === 'review-deletion' || item.path.startsWith('/api/admin/web/users/');
+}
 function canAct(item: AdminControlAction): boolean {
-  if (!item.supported || (item.allowedRoles?.length && !item.allowedRoles.some(role => hasAdminRole(props.roles, role)))) return false;
+  if (!item.supported || !hasActionPermission(item)) return false;
   if (scopedRecord.value && selected.value?.read && !selectedRecord.value) return false;
   if (props.deliveryMission && selectedRecord.value?.id !== props.deliveryMission) return false;
   if (selectedIncident.value && ['assign', 'reassign', 'assign-policy', 'offer'].includes(item.id)) return false;
@@ -575,15 +632,14 @@ function canAct(item: AdminControlAction): boolean {
     return selectedRecord.value?.status === 'PROBLEM_REPORTED' && selectedIncident.value?.canResolveBeforePickup === true;
   }
   if (item.id === 'relay-reroute') return selectedIncident.value?.holder === 'RIDER' && hasIncidentRelayPath(selectedRecord.value);
-  if (item.id === 'review-deletion') return selectedRecord.value?.userId !== props.actorId && availableDeletionReviewStatuses(selectedRecord.value?.status).length > 0;
+  if (item.id === 'review-deletion') return availableDeletionReviewStatuses(selectedRecord.value?.status).length > 0;
   if (item.id === 'resolve-cancellation') return availableMerchantCancellationDecisions(selectedRecord.value).length > 0;
-  if (selected.value?.id === 'relay-site-detail') return Boolean(selectedRecord.value);
+  if (selected.value?.id === 'relay-site-detail' || item.id === 'set-membership') return Boolean(selectedRecord.value);
   if (item.path.startsWith('/api/admin/web/users/')) {
     if (item.path.endsWith('/access')) return canChangeAccountAccess(props.roles, props.actorId, selectedRecord.value);
-    const status = selectedRecord.value && readAt(selectedRecord.value, 'user.status');
-    if (status === 'PENDING' || status === 'DELETED') return false;
-    if (['grant-role', 'revoke-role'].includes(item.id) && (status !== 'ACTIVE' || selectedRecord.value && readAt(selectedRecord.value, 'user.active') !== true)) return false;
-    return canManageAccount(props.roles, props.actorId, selectedRecord.value?.user);
+    const roleField = item.fields.find(field => field.name === 'roleCode');
+    return Boolean(roleField && canChangeAccountRoles(props.roles, props.actorId, selectedRecord.value) &&
+      fieldOptions(roleField, item).length);
   }
   return true;
 }
@@ -622,6 +678,8 @@ function showActionField(field: AdminControlField) {
   return field.name !== 'completionEvidence' || actionValues.status === 'COMPLETED';
 }
 function chooseRecord(row: Record<string, unknown>) {
+  if (checkingTarget.value) return;
+  if (selectedRecord.value !== row && !pending.value) deniedActionId.value = '';
   selectedRecord.value = row;
   if (pending.value) return;
   result.value = null;
@@ -644,7 +702,7 @@ function chooseAction(id: string) {
     errorMessage.value = () => t("Review the pending action before starting another one.", "Examinez l’action en attente avant d’en commencer une autre.");
     return;
   }
-  actionId.value = id;
+  actionId.value = permittedActions.value.some(item => item.id === id && canAct(item)) ? id : '';
   confirmationOpen.value = false;
   result.value = null;
   noticeMessage.value = null;
@@ -752,32 +810,59 @@ async function refreshRecords(automatic: boolean) {
     }
   }
 }
-function prepareAction() {
+async function checkMerchantTeamTarget(values: AdminControlValues) {
+  if (values.userId === props.actorId) {
+    throw new AdminDisplayError('Another authorized administrator must change your own merchant access.', 'Un autre administrateur autorisé doit modifier votre accès commerçant.');
+  }
+  const { rows } = await readAdminControl('user-access-management', { userId: values.userId }, props.request);
+  const user = rows[0]?.user;
+  if (!operationalObject(user) || !canManageAccount(props.roles, props.actorId, user)) {
+    throw new AdminDisplayError('You do not have permission to change merchant access for this account.', 'Vous ne disposez pas des autorisations nécessaires pour modifier l’accès commerçant de ce compte.');
+  }
+  if (readAt(user, 'active') !== true || readAt(user, 'status') !== 'ACTIVE') {
+    throw new AdminDisplayError('Choose an active account for the merchant team.', 'Choisissez un compte actif pour l’équipe du commerçant.');
+  }
+  const roles = readAt(user, 'roles');
+  if (!Array.isArray(roles) || !roles.includes(values.roleCode)) {
+    throw new AdminDisplayError('This account needs the matching merchant role before it can join the team.', 'Le compte doit avoir le rôle commerçant correspondant avant de rejoindre l’équipe.');
+  }
+}
+async function prepareAction() {
+  const current = action.value;
   if (
     !selected.value ||
-    !action.value ||
-    !canAct(action.value) ||
-    busy.value ||
+    !current ||
+    !canAct(current) ||
+    working.value ||
     uncertain.value
   )
     return;
+  const requestGeneration = generation;
   try {
     const values = structuredClone({ ...readValues, ...actionValues, ...props.recordValues });
     verifyActionTarget(values);
-    if (action.value.id === 'resolve-cancellation' && !availableMerchantCancellationDecisions(selectedRecord.value).includes(String(values.decision))) {
+    if (current.id === 'resolve-cancellation' && !availableMerchantCancellationDecisions(selectedRecord.value).includes(String(values.decision))) {
       throw new AdminDisplayError("Choose a decision offered by the current cancellation case.", "Choisissez une décision proposée dans ce dossier d’annulation.");
     }
-    buildAdminControlRequest(selected.value.id, action.value.id, values);
+    buildAdminControlRequest(selected.value.id, current.id, values);
+    if (current.id === 'set-membership') {
+      checkingTarget.value = true;
+      await checkMerchantTeamTarget(values);
+      if (requestGeneration !== generation || current !== action.value || !canAct(current)) return;
+    }
     reviewedValues.value = values;
     errorMessage.value = null;
     confirmationOpen.value = true;
   } catch (failure) {
-    const needsRecord = action.value.fields.some((field) =>
+    if (requestGeneration !== generation) return;
+    const needsRecord = current.fields.some((field) =>
       ["expectedUpdatedAt", "expectedRevision"].includes(field.name) && !actionValues[field.name],
     );
     errorMessage.value = needsRecord
         ? () => t("Select the current record above before reviewing this action.", "Sélectionnez le dossier actuel ci-dessus avant d’examiner l’action.")
         : () => displayAdminError(failure, t("Check the highlighted details.", "Vérifiez les informations signalées."));
+  } finally {
+    if (requestGeneration === generation) checkingTarget.value = false;
   }
 }
 function storageKey(controlId = selected.value?.id, record = recordScope.value) {
@@ -811,12 +896,7 @@ function resolveAfterReview() {
   chooseAction(actionId.value);
 }
 function reviewRetry() {
-  if (
-    !pending.value ||
-    !action.value?.fields.some((field) => ["idempotencyKey", "eventId"].includes(field.name)) ||
-    busy.value
-  )
-    return;
+  if (!pending.value || !canReviewPending.value || busy.value) return;
   reviewedValues.value = structuredClone({ ...pending.value.values });
   confirmationOpen.value = true;
 }
@@ -825,11 +905,12 @@ async function confirmAction() {
     !selected.value ||
     !action.value ||
     busy.value ||
-    !canAct(action.value) ||
+    !(pending.value ? canReviewPending.value : canAct(action.value)) ||
     (!pending.value && !reviewedValues.value)
   )
     return;
   const requestGeneration = generation;
+  const retryingPending = Boolean(pending.value);
   if (refreshing.value) {
     readVersion++;
     refreshing.value = false;
@@ -893,6 +974,13 @@ async function confirmAction() {
     }
   } catch (failure) {
     if (requestGeneration !== generation) return;
+    if (failure instanceof AdminRequestError && failure.status === 403) {
+      deniedActionId.value = action.value.id;
+      if (!retryingPending) clearPending();
+      uncertain.value = retryingPending;
+      errorMessage.value = () => displayAdminError(failure, t('Your account does not have access to this action.', 'Votre compte ne permet pas cette action.'));
+      return;
+    }
     uncertain.value = true;
     errorMessage.value = () => `${displayAdminError(failure, t("The request was not confirmed.", "La demande n’a pas été confirmée."))} ${t("Refresh and check the record before retrying.", "Actualisez et vérifiez le dossier avant de réessayer.")}`;
   } finally {
@@ -904,6 +992,7 @@ function activateService(service?: AdminControlDescriptor) {
   loading.value = false;
   refreshing.value = false;
   busy.value = false;
+  checkingTarget.value = false;
   clearReadSnapshot();
   requestedPath = undefined;
   search.value = "";
@@ -912,6 +1001,7 @@ function activateService(service?: AdminControlDescriptor) {
   noticeMessage.value = null;
   result.value = null;
   actionId.value = "";
+  deniedActionId.value = "";
   uncertain.value = false;
   confirmationOpen.value = false;
   completed.value = false;
@@ -975,6 +1065,9 @@ watch(confirmationOpen, async (open) => {
     confirmationDialog.value?.querySelector<HTMLElement>("button")?.focus();
   } else if (confirmationTrigger?.isConnected) confirmationTrigger.focus();
 });
+watch(() => action.value && (pending.value ? canReviewPending.value : canAct(action.value)), allowed => {
+  if (!allowed) confirmationOpen.value = false;
+});
 function trapConfirmationFocus(event: KeyboardEvent) {
   if (event.key !== "Tab" || !confirmationDialog.value) return;
   const items = [
@@ -993,9 +1086,10 @@ function trapConfirmationFocus(event: KeyboardEvent) {
   }
 }
 async function openControl(controlId: string, values: AdminControlValues) {
-  if (!services.value.some((service) => service.id === controlId) || busy.value)
-    return;
+  const service = scopedServices.value.find(item => item.id === controlId);
+  if (!service || working.value) return;
   selectedId.value = controlId;
+  if (!permitsControlRole(service, props.roles)) return;
   await nextTick();
   Object.assign(readValues, values, props.recordValues);
   await refresh();
@@ -1026,11 +1120,14 @@ defineExpose({ refresh, refreshQuietly, openControl, working, activeControlId })
 
 <template>
   <section
-    v-if="services.length"
+    v-if="services.length || toolPermissionBlocked"
     class="operations-controls"
     :aria-label="t('Service controls', 'Commandes opérationnelles')"
   >
-    <div v-if="!toolLayer && !deliveryMission" class="section-caption">
+    <AdminPermissionNotice v-if="toolPermissionBlocked">
+      {{ t('Your role does not have access to this tool.', 'Votre rôle ne permet pas l’accès à cet outil.') }}
+    </AdminPermissionNotice>
+    <div v-if="services.length && !toolLayer && !deliveryMission" class="section-caption">
       <div>
         <span class="eyebrow">{{ t('Manage this service', 'Gérer ce service') }}</span>
         <h2>{{ t('Operational controls', 'Gestion opérationnelle') }}</h2>
@@ -1051,7 +1148,7 @@ defineExpose({ refresh, refreshQuietly, openControl, working, activeControlId })
       </select>
     </label>
     <div
-      v-else-if="!toolLayer && !deliveryMission"
+      v-else-if="services.length && !toolLayer && !deliveryMission"
       class="control-services"
       role="tablist"
       :aria-label="t('Service workspaces', 'Espaces de gestion')"
@@ -1416,14 +1513,20 @@ defineExpose({ refresh, refreshQuietly, openControl, working, activeControlId })
           "
           class="control-action-area"
         >
-          <div v-if="!actionOnly" class="section-caption">
+          <AdminPermissionNotice v-if="permissionNotice && !loading">{{ permissionNotice }}</AdminPermissionNotice>
+          <p v-if="accessNotice && !accessNotice.permission && !loading" class="notice-text" role="status">{{ t(...accessNotice.message) }}</p>
+          <div v-if="!actionOnly && (quickAccessAction || pickerActions.length)" class="section-caption">
             <div>
               <h3>{{ deliveryMission ? t('Delivery actions', 'Actions de livraison') : t('Actions', 'Actions') }}</h3>
               <p>
                 {{
-                  selectedRecord
-                    ? t('Review the selected record, then choose an action.', 'Examinez le dossier sélectionné puis choisissez une action.')
-                    : t('Select a record above or choose a creation action.', 'Sélectionnez un dossier ou choisissez une action de création.')
+                  canChooseAnAction
+                    ? selectedRecord
+                      ? t('Review the selected record, then choose an action.', 'Examinez le dossier sélectionné puis choisissez une action.')
+                      : t('Select a record above or choose a creation action.', 'Sélectionnez un dossier ou choisissez une action de création.')
+                    : selectedRecord
+                      ? t('No actions are available in this record’s current status.', 'Aucune action n’est disponible dans l’état actuel de ce dossier.')
+                      : t('Load a record to see the available actions.', 'Chargez un dossier pour voir les actions disponibles.')
                 }}
               </p>
             </div>
@@ -1441,35 +1544,29 @@ defineExpose({ refresh, refreshQuietly, openControl, working, activeControlId })
               <select
                 v-if="pickerActions.length"
                 :value="isQuickAccessAction(actionId) ? '' : actionId"
-                :disabled="busy || confirmationOpen || !!pending"
+                :disabled="working || loading || !!pending"
                 :aria-label="t('Choose service action', 'Choisir une action')"
                 @change="chooseAction(($event.target as HTMLSelectElement).value)"
               >
                 <option value="">{{ quickAccessAction ? t('Other actions…', 'Autres actions…') : t('Choose an action…', 'Choisir une action…') }}</option>
-                <option v-for="item in pickerActions" :key="item.id" :value="item.id">
+                <option v-for="item in pickerActions" :key="item.id" :value="item.id" :disabled="!canAct(item)">
                   {{ controlCopy(item.label) }}{{ canAct(item) ? "" : t(' · unavailable', ' · indisponible') }}
                 </option>
               </select>
             </div>
           </div>
           <form
-            v-if="action"
+            v-if="action && showActionForm"
             ref="actionForm"
             class="action-form"
             @submit.prevent="prepareAction"
           >
-            <p v-if="!canAct(action)" class="notice-text">
-              {{
-                action.reason ? controlCopy(action.reason) : (selectedIncident ? t("Review the recorded parcel holder before taking this action.", "Vérifiez qui détient le colis avant cette action.") : t("This action needs an additional administrator permission.", "Cette action exige une autorisation supplémentaire."))
-              }}
-            </p>
-            <p v-else-if="action.description" class="subtle">
+            <p v-if="action.description" class="subtle">
               {{ controlCopy(action.description) }}
             </p>
             <fieldset
               :disabled="
-                busy ||
-                confirmationOpen ||
+                working ||
                 !canAct(action) ||
                 uncertain ||
                 completed
@@ -1561,17 +1658,27 @@ defineExpose({ refresh, refreshQuietly, openControl, working, activeControlId })
                 </p>
                 <button
                   type="submit"
-                  :disabled="busy || !canAct(action) || uncertain || completed || needsActionReason"
+                  :disabled="working || !canAct(action) || uncertain || completed || needsActionReason"
                 >
-                  <span v-if="busy" class="loader small" /><AdminIcon
+                  <span v-if="busy || checkingTarget" class="loader small" /><AdminIcon
                     v-else
                     name="check"
                     :size="16"
-                  />{{ busy ? t('Saving…', 'Enregistrement…') : t('Review action', 'Examiner l’action') }}
+                  />{{ busy ? t('Saving…', 'Enregistrement…') : checkingTarget
+                    ? t('Checking account…', 'Vérification du compte…') : t('Review action', 'Examiner l’action') }}
                 </button>
               </div>
             </fieldset>
-            <div v-if="uncertain" class="pending-action-tools">
+            <button
+              v-if="completed"
+              type="button"
+              class="secondary"
+              @click="chooseAction(isQuickAccessAction(actionId) ? '' : actionId)"
+            >
+              {{ t('Start another action', 'Commencer une autre action') }}
+            </button>
+          </form>
+          <div v-if="uncertain && pending" class="pending-action-tools">
               <p v-if="actionOnly" class="subtle">
                 {{ t('Search the catalog for this product before starting over.', 'Recherchez ce produit dans le catalogue avant de recommencer.') }}
               </p>
@@ -1584,10 +1691,7 @@ defineExpose({ refresh, refreshQuietly, openControl, working, activeControlId })
               >
                 {{ t('Refresh record', 'Actualiser le dossier') }}</button
               ><button
-                v-if="
-                  pending &&
-                  action.fields.some((field) => field.name === 'idempotencyKey')
-                "
+                v-if="canReviewPending"
                 type="button"
                 class="secondary"
                 :disabled="busy"
@@ -1595,7 +1699,6 @@ defineExpose({ refresh, refreshQuietly, openControl, working, activeControlId })
               >
                 {{ t('Review and retry the same action', 'Vérifier et relancer la même action') }}</button
               ><button
-                v-if="pending"
                 type="button"
                 class="text-button"
                 :disabled="busy"
@@ -1603,16 +1706,7 @@ defineExpose({ refresh, refreshQuietly, openControl, working, activeControlId })
               >
                 {{ t('Close after checking', 'Clore après vérification') }}
               </button>
-            </div>
-            <button
-              v-if="completed"
-              type="button"
-              class="secondary"
-              @click="chooseAction(isQuickAccessAction(actionId) ? '' : actionId)"
-            >
-              {{ t('Start another action', 'Commencer une autre action') }}
-            </button>
-          </form>
+          </div>
         </div>
         <PaymentTechnicalDetails v-if="isPaymentRecord && selectedRecord && !loading && !error"
           :key="String(isPaymentUpdate ? selectedRecord.id : selectedRecord.checkoutId)"
