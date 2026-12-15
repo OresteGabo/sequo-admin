@@ -118,7 +118,7 @@ const production = http.createServer((req, res) => {
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: '/tmp/sequo-local-fixture-guide-mock-http.png', fullPage: true });
     await click(page, '.fixture-scenario:first-child > button', 'Open Relay');
-    await page.waitForFunction(() => location.hash === '#relay');
+    await page.waitForFunction(() => location.pathname === '/relay' && !location.hash);
     await page.waitForSelector('.control-workspace');
     await page.waitForFunction(() => [...document.querySelectorAll('.control-workspace')].some(workspace => workspace.innerText.includes('Deposited')));
     assert.ok(requests.some(row => row.path === '/api/relay/parcels/fixture-parcel-1'));

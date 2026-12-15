@@ -39,7 +39,7 @@ const server=http.createServer(async(req,res)=>{
     const page=await browser.newPage();await page.setViewport({width:1280,height:1300});page.setDefaultTimeout(10000);const errors=[];page.on('pageerror',error=>errors.push(error.message));
     await page.setRequestInterception(true);page.on('request',request=>request.url().startsWith('http://127.0.0.1:')?request.continue():request.abort());
     await page.evaluateOnNewDocument(()=>sessionStorage.setItem('sequo_admin_access_token','admin-fixture'));const root=`http://127.0.0.1:${server.address().port}/`;
-    const nav=async()=>{await page.waitForSelector('.nav-button strong');await page.evaluate(()=>[...document.querySelectorAll('.nav-button strong')].find(node=>node.textContent==='Commissions').closest('button').click());await page.waitForSelector('.commission-override');};
+    const nav=async()=>{await page.waitForSelector('.nav-button strong');await page.evaluate(()=>[...document.querySelectorAll('.nav-button strong')].find(node=>node.textContent==='Commissions').closest('.nav-button').click());await page.waitForSelector('.commission-override');};
     const click=async label=>page.evaluate(label=>[...document.querySelectorAll('.commission-override button')].find(node=>node.textContent.trim()===label).click(),label);
     const idle=()=>page.waitForFunction(()=>![...document.querySelectorAll('.commission-override button')].find(node=>node.textContent.includes('Reading or saving')));
     const field=async(label,value)=>page.evaluate((label,value)=>{const node=[...document.querySelectorAll('.commission-override label')].find(node=>node.textContent.startsWith(label)).querySelector('input,textarea');node.value=value;node.dispatchEvent(new Event('input',{bubbles:true}));},label,value);

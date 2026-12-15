@@ -68,7 +68,7 @@ const server = http.createServer(async(req,res)=>{
     await page.setRequestInterception(true);page.on('request',request=>request.url().startsWith('http://127.0.0.1:')?request.continue():request.abort());
     await page.evaluateOnNewDocument(()=>{sessionStorage.setItem('sequo_admin_access_token','admin-fixture');sessionStorage.setItem('sequo_admin_refresh_token','refresh-fixture');});
     const root=`http://127.0.0.1:${server.address().port}/`;
-    const navigateReturns=()=>[...document.querySelectorAll('.nav-button strong')].find(node=>node.textContent.trim()==='Returns').closest('button').click();
+    const navigateReturns=()=>[...document.querySelectorAll('.nav-button strong')].find(node=>node.textContent.trim()==='Returns').closest('.nav-button').click();
     const waitIdle=()=>page.waitForFunction(()=>![...document.querySelectorAll('.return-operations button')].find(node=>node.textContent.trim()==='Refresh returns')?.disabled);
     const click=async(label)=>page.evaluate(label=>[...document.querySelectorAll('.return-operations button')].find(node=>node.textContent.trim()===label).click(),label);
     const open=async(id)=>{await page.evaluate(id=>[...document.querySelectorAll('.return-operations li button')].find(node=>node.textContent.startsWith(id+' ·')).click(),id);await page.waitForSelector('.return-card h4');await waitIdle();};

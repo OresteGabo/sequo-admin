@@ -250,7 +250,7 @@ async function run() {
     })
     const page = await openPage(browser, origin, adminToken)
     const openTabs = (await browser.pages()).length
-    await click(page, 'Relay points')
+    await page.locator('.nav-button[href="/relay"]').click()
     await click(page, 'Open Fixture relay', '.relay-administration')
     await click(page, 'Pickups and returns', '.relay-tabs')
     await click(page, 'Customer pickup', '.relay-administration')

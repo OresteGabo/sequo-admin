@@ -4,6 +4,7 @@ const fs = require('node:fs')
 const http = require('node:http')
 const path = require('node:path')
 const puppeteer = require('puppeteer-core')
+const { readWorkspaceSection } = require('../src/workspaceRoutes.ts')
 
 const dist = fs.realpathSync(process.env.ADMIN_FIXTURE_DIST || path.join(process.cwd(), 'dist'))
 const types = { '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png' }
@@ -130,7 +131,7 @@ const server = http.createServer(async (request, response) => {
     if (pathname === '/api/admin/web/partner-applications/pending-counts') return json({ RIDER: 0, VENDOR: 0, HUB: 0 })
     if (pathname.startsWith('/api/')) return json({})
 
-    const file = path.resolve(dist, `.${pathname === '/' ? '/index.html' : pathname}`)
+    const file = path.resolve(dist, `.${readWorkspaceSection({ pathname, hash: '' }) ? '/index.html' : pathname}`)
     if (!file.startsWith(dist + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
       response.writeHead(404)
       response.end()
@@ -159,7 +160,7 @@ async function run() {
     const offsiteRequests = []
     let page
 
-    async function signInPage(mode) {
+    async function signInPage(mode, route = '/') {
       responseMode = mode
       const previous = page
       page = await browser.newPage()
@@ -174,7 +175,7 @@ async function run() {
           void request.abort()
         }
       })
-      await page.goto(origin)
+      await page.goto(`${origin}${route}`)
       await page.type('#work-email', owner.email)
     }
     const waitForText = (selector, text) => page.waitForFunction(
@@ -212,7 +213,7 @@ async function run() {
       assert.deepEqual(pixels, qrMatrix)
     }
 
-    await signInPage('qr')
+    await signInPage('qr', '/users?from=bookmark')
     await clickText('Continue with the Sequo app')
     await page.waitForSelector(qrSelector)
     await waitForText(auth, 'Settings → Admin login requests → Scan sign-in QR')
@@ -242,6 +243,8 @@ async function run() {
     qr.approved = true
     await page.waitForSelector('.admin-shell')
     assert.deepEqual(exchanged, [qrId])
+    await page.waitForSelector('.nav-button[href="/users"][aria-current="page"]')
+    assert.equal(page.url(), `${origin}/users?from=bookmark`)
     await assertSecretsAbsent()
 
     await signInPage('legacy')
@@ -258,7 +261,7 @@ async function run() {
     await page.waitForSelector('.admin-shell')
     assert.deepEqual(exchanged, [qrId, legacyId])
 
-    await signInPage('malformed')
+    await signInPage('malformed', '/?from=legacy#settings')
     await clickText('Continue with the Sequo app')
     await waitForText(auth, 'QR sign-in is unavailable for this request')
     assert.equal(await page.$(qrSelector), null)
@@ -273,6 +276,8 @@ async function run() {
     await page.type('.email-fallback-card input', emailCode)
     await clickText('Verify and open workspace')
     await page.waitForSelector('.admin-shell')
+    await page.waitForSelector('.nav-button[href="/settings"][aria-current="page"]')
+    assert.equal(page.url(), `${origin}/settings?from=legacy`)
     assert.deepEqual(emailSent, [{ email: owner.email }])
     assert.equal(emailVerified[0]?.code, emailCode)
     assert.equal(emailVerified[0]?.email, owner.email)
@@ -291,7 +296,7 @@ async function run() {
     assert.deepEqual(exchanged, [qrId, legacyId])
     assert.deepEqual(offsiteRequests, [])
     assert.deepEqual(errors, [])
-    console.log('PASS: QR pixels, explicit manual code, old and malformed responses, French switching, tab-held exchange proof, email fallback, expiry, and no offsite requests.')
+    console.log('PASS: QR pixels, explicit manual code, old and malformed responses, French switching, tab-held exchange proof, email fallback, direct and legacy deep links after sign-in, expiry, and no offsite requests.')
   } finally {
     await browser?.close()
     server.close()

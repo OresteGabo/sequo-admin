@@ -4,6 +4,7 @@ const fs = require('node:fs')
 const http = require('node:http')
 const path = require('node:path')
 const puppeteer = require('puppeteer-core')
+const { readWorkspaceSection } = require('../src/workspaceRoutes.ts')
 
 const dist = fs.realpathSync(process.env.ADMIN_FIXTURE_DIST || path.join(process.cwd(), 'dist'))
 const rolesByToken = { 'fixture-owner': ['SUPER_ADMIN'], 'fixture-operations': ['ADMIN'], 'fixture-customer': ['CUSTOMER'] }
@@ -123,7 +124,7 @@ const server = http.createServer(async (request, response) => {
   }
   if (pathname.startsWith('/api/')) return json({ message: 'Fixture route unavailable' }, 404)
 
-  const file = path.resolve(dist, `.${pathname === '/' ? '/index.html' : pathname}`)
+  const file = path.resolve(dist, `.${readWorkspaceSection({ pathname, hash: '' }) ? '/index.html' : pathname}`)
   if (!file.startsWith(`${dist}${path.sep}`) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
     response.writeHead(404)
     return response.end()
@@ -173,8 +174,33 @@ async function run() {
     })
     const errors = []
     const page = await newFixturePage(browser, origin, 'fixture-owner', errors)
-    await page.goto(`${origin}/#deliveries`)
+    assert.equal((await page.goto(`${origin}/deliveries`))?.status(), 200)
+    const deliveryLink = '.nav-button[href="/deliveries"]'
+    const riderLink = '.nav-button[href="/riders"]'
+    await page.waitForSelector(`${deliveryLink}[aria-current="page"]`, { visible: true })
+    assert.equal(new URL(page.url()).hash, '')
+    assert.equal((await page.reload())?.status(), 200)
+    await page.waitForSelector(`${deliveryLink}[aria-current="page"]`, { visible: true })
 
+    const documentRequests = []
+    page.on('request', request => { if (request.resourceType() === 'document') documentRequests.push(request.url()) })
+    await page.locator(riderLink).click()
+    await page.waitForSelector(`${riderLink}[aria-current="page"]`, { visible: true })
+    assert.equal(new URL(page.url()).pathname, '/riders')
+    await page.goBack()
+    await page.waitForSelector(`${deliveryLink}[aria-current="page"]`, { visible: true })
+    assert.equal(new URL(page.url()).pathname, '/deliveries')
+    await page.goForward()
+    await page.waitForSelector(`${riderLink}[aria-current="page"]`, { visible: true })
+    assert.equal(new URL(page.url()).pathname, '/riders')
+    assert.deepEqual(documentRequests, [], 'Sidebar navigation and history stay in the same document')
+
+    await page.goto(`${origin}/?from=bookmark#deliveries`)
+    await page.waitForSelector(`${deliveryLink}[aria-current="page"]`, { visible: true })
+    const bookmark = new URL(page.url())
+    assert.equal(bookmark.pathname, '/deliveries')
+    assert.equal(bookmark.search, '?from=bookmark')
+    assert.equal(bookmark.hash, '')
     await page.waitForSelector(`${deliveryTable} tbody tr`, { visible: true })
     assert.equal(await visibleCount(page, 'table'), 1)
     assert.equal(await page.$$eval(`${deliveryTable} tbody tr`, rows => rows.length), missions.length)
@@ -413,13 +439,13 @@ async function run() {
     assert.ok(!operatorTabs.includes('Edit profile'))
 
     const outsider = await newFixturePage(browser, origin, 'fixture-customer', errors)
-    await outsider.goto(`${origin}/#deliveries`)
+    await outsider.goto(`${origin}/deliveries`)
     await waitForText(outsider, 'This account is not allowed to use SEQUO Admin.')
     assert.equal(requestLog.some(item => item.pathname === '/api/admin/web/deliveries' && item.token === 'fixture-customer'), false)
     assert.equal(requestLog.some(item => item.method !== 'GET' && item.pathname !== '/api/references/resolve'), false)
 
     assert.deepEqual(errors, [])
-    console.log('PASS layered Deliveries, Riders and Accounts, reports, curated rider history and keyboard tabs, isolated role controls, and zero operational writes')
+    console.log('PASS clean URLs, reload, browser history and legacy bookmarks, layered Deliveries, Riders and Accounts, reports, curated rider history and keyboard tabs, isolated role controls, and zero operational writes')
   } finally {
     await browser?.close()
     server.close()

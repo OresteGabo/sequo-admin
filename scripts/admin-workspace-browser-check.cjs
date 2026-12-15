@@ -379,7 +379,7 @@ const server = http.createServer(async (req, res) => {
     await page.waitForFunction(() =>
       document.documentElement.lang === "fr" &&
       document.querySelector(".page-heading h1")?.textContent?.trim() === "Commandes" &&
-      location.hash === "#orders",
+      location.pathname === "/orders" && !location.hash,
     );
     await clickText(page, ".nav-button", "Livreurs");
     await page.waitForFunction(() =>

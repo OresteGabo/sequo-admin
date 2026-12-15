@@ -45,7 +45,7 @@ const server=http.createServer(async(req,res)=>{
     await page.setRequestInterception(true);page.on('request',request=>request.url().startsWith('http://127.0.0.1:')?request.continue():request.abort());
     await page.evaluateOnNewDocument(()=>{sessionStorage.setItem('sequo_admin_access_token','fixture-access');sessionStorage.setItem('sequo_admin_refresh_token','fixture-refresh');});
     await page.goto(`http://127.0.0.1:${server.address().port}/`);await page.waitForSelector('.nav-button strong');
-    await page.evaluate(()=>[...document.querySelectorAll('.nav-button strong')].find(node=>node.textContent==='Settings').closest('button').click());
+    await page.evaluate(()=>[...document.querySelectorAll('.nav-button strong')].find(node=>node.textContent==='Settings').closest('.nav-button').click());
     const engineeringCopy = /Runtime source|Verify the effective value|DeliveryPricingService|delivery_pricing_settings|GET\/PUT|basis points|\b13[1-9]\.|\b140\./;
     const mark = async (label, name) => page.evaluate((title, marker) => {
       const row = [...document.querySelectorAll('.parameter-inventory')].find(item => item.querySelector('h3')?.textContent === title);

@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
 const puppeteer = require("puppeteer-core");
+const { readWorkspaceSection } = require("../src/workspaceRoutes.ts");
 
 const dist = fs.realpathSync(process.env.ADMIN_FIXTURE_DIST || path.join(process.cwd(), "dist"));
 const now = "2026-11-08T12:00:00.123456Z";
@@ -202,7 +203,7 @@ function reply(request) {
 const formats = { ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml" };
 const server = http.createServer((request, response) => {
   const pathname = new URL(request.url, "http://127.0.0.1").pathname;
-  const file = path.resolve(dist, "." + (pathname === "/" ? "/index.html" : pathname));
+  const file = path.resolve(dist, "." + (readWorkspaceSection({ pathname, hash: "" }) ? "/index.html" : pathname));
   if (!file.startsWith(dist + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
     response.statusCode = 404;
     return response.end();
@@ -263,7 +264,7 @@ const server = http.createServer((request, response) => {
       [...document.querySelectorAll(`${root} button`)].find(node => node.textContent.trim() === wanted && node.getClientRects().length)?.disabled,
     text, parent);
     const nav = async () => {
-      await click("Relay points", "nav");
+      await page.locator('.nav-button[href="/relay"]').click();
       if (!await pending()) {
         await page.waitForSelector('button[aria-label*="Synthetic verified relay"]', { visible: true });
         assert.equal(await page.$("#relay-tab-slots"), null, "Site tools stay behind a directory record");

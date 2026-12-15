@@ -4,6 +4,7 @@ const fs = require('node:fs')
 const http = require('node:http')
 const path = require('node:path')
 const puppeteer = require('puppeteer-core')
+const { readWorkspaceSection } = require('../src/workspaceRoutes.ts')
 
 const dist = fs.realpathSync(process.env.ADMIN_FIXTURE_DIST || path.join(process.cwd(), 'dist'))
 const types = { '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png' }
@@ -68,7 +69,7 @@ const server = http.createServer((request, response) => {
   }
   if (pathname.startsWith('/api/')) return json({}, 404)
 
-  const file = path.resolve(dist, `.${pathname === '/' ? '/index.html' : pathname}`)
+  const file = path.resolve(dist, `.${readWorkspaceSection({ pathname, hash: '' }) ? '/index.html' : pathname}`)
   if (!file.startsWith(`${dist}${path.sep}`) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
     response.writeHead(404)
     return response.end()

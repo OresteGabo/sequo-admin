@@ -72,7 +72,7 @@ const server = http.createServer(async (req,res) => {
     await page.setRequestInterception(true);page.on('request',r=>r.url().startsWith('http://127.0.0.1:')?r.continue():r.abort());
     await page.evaluateOnNewDocument(()=>{sessionStorage.setItem('sequo_admin_access_token','fixture-access');sessionStorage.setItem('sequo_admin_refresh_token','fixture-refresh');});
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
-    const deliveries=()=>[...document.querySelectorAll('.nav-button strong')].find(b=>b.textContent.trim()==='Deliveries').closest('button').click();
+    const deliveries=()=>[...document.querySelectorAll('.nav-button strong')].find(b=>b.textContent.trim()==='Deliveries').closest('.nav-button').click();
     await page.waitForSelector('.nav-button strong');await page.evaluate(deliveries);
     await page.waitForFunction(()=>document.body.innerText.includes('Fixture cooperative'));
     const input=async(label,value)=>{await page.evaluate((label)=>{const node=[...document.querySelectorAll('label')].find(l=>l.textContent.startsWith(label)).querySelector('input');node.dataset.testInput='selected';},label);await page.type('[data-test-input="selected"]',value);await page.$eval('[data-test-input="selected"]',n=>delete n.dataset.testInput);};

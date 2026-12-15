@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { adminPublicEnv } from '../vite.config.ts'
+import { workspaceSections } from '../src/workspaceRoutes.ts'
 
 test('Admin builds expose only validated public configuration', () => {
   const publicId = '123456789-testclientid.apps.googleusercontent.com'
@@ -54,4 +55,11 @@ test('Vercel headers restrict scripts and framing and preserve the Google and ca
   assert.ok(csp.get('connect-src').includes('https://api.sequoservice.com'))
   assert.ok(csp.get('img-src').includes('blob:'))
   assert.ok(csp.get('img-src').includes('data:'))
+})
+
+test('Vercel serves the Admin shell for each workspace path and leaves other paths alone', () => {
+  const config = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'))
+  const shellRewrites = config.rewrites.filter(rule => rule.destination === '/index.html')
+  const sections = [...workspaceSections].sort().join('|')
+  assert.deepEqual(shellRewrites, [{ source: `/(${sections})(/?)`, destination: '/index.html' }])
 })

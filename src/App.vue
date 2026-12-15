@@ -54,25 +54,7 @@ import type { PartnerKind, PartnerOperation } from "./partnerOnboarding";
 import RelayAdministrationPanel from "./RelayAdministrationPanel.vue";
 import RecordOperationsWorkspace from "./RecordOperationsWorkspace.vue";
 import BusinessPolicyRows from "./BusinessPolicyRows.vue";
-
-type SectionId =
-  | "dashboard"
-  | "users"
-  | "merchants"
-  | "orders"
-  | "deliveries"
-  | "payments"
-  | "commissions"
-  | "returns"
-  | "relay"
-  | "settings"
-  | "catalog"
-  | "riders"
-  | "negotiations"
-  | "cooperatives"
-  | "benefits"
-  | "notifications"
-  | "audit";
+import { readWorkspaceSection, workspacePath, type SectionId } from "./workspaceRoutes";
 
 type Section = {
   id: SectionId;
@@ -749,8 +731,9 @@ function selectSection(section: SectionId, updateLocation = true) {
     localFixtureTarget.value = null;
   activeSection.value = section;
   mobileNavOpen.value = false;
-  if (updateLocation && window.location.hash !== `#${section}`)
-    window.history.pushState({}, "", `#${section}`);
+  const path = workspacePath(section);
+  if (updateLocation && (window.location.pathname !== path || window.location.hash))
+    window.history.pushState({}, "", `${path}${window.location.search}`);
   if (!isAuthenticated.value) return;
   sectionRequest++;
   sectionGroups.value = [];
@@ -776,6 +759,12 @@ function selectSection(section: SectionId, updateLocation = true) {
       void loadSection(section);
       break;
   }
+}
+
+function navigateWorkspace(event: MouseEvent, section: SectionId) {
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  selectSection(section);
 }
 
 async function openDashboardQueue(queue: DashboardQueue) {
@@ -857,7 +846,7 @@ async function verifySession() {
     resetWorkspaceBackoff();
     currentUser.value = user;
     persistTokens();
-    selectSection(activeSection.value);
+    selectSection(activeSection.value, false);
     scheduleWorkspacePoll();
   } catch (failure) {
     if (version === sessionVersion) {
@@ -2491,8 +2480,12 @@ function onWorkspacePageShow(event: PageTransitionEvent) {
   if (event.persisted) window.location.reload();
 }
 function onWorkspaceLocation() {
-  const id = window.location.hash.slice(1).split("/")[0] as SectionId;
-  if (sections.some((section) => section.id === id)) selectSection(id, false);
+  const section = readWorkspaceSection(window.location);
+  if (!section) return;
+  const path = workspacePath(section);
+  if (window.location.pathname !== path)
+    window.history.replaceState(window.history.state, "", `${path}${window.location.search}`);
+  selectSection(section, false);
 }
 </script>
 
@@ -2793,15 +2786,15 @@ function onWorkspaceLocation() {
           class="nav-group"
         >
           <p class="nav-group-label">{{ w(group.label) }}</p>
-          <button
+          <a
             v-for="section in group.items"
             :key="section.id"
             class="nav-button"
             :class="{ active: activeSection === section.id }"
             :aria-current="activeSection === section.id ? 'page' : undefined"
             :aria-describedby="pendingApplicationCount(partnerSections[section.id]?.kind) ? `partner-pending-${partnerSections[section.id]?.kind}` : undefined"
-            type="button"
-            @click="selectSection(section.id)"
+            :href="workspacePath(section.id)"
+            @click="navigateWorkspace($event, section.id)"
           >
             <AdminIcon :name="section.icon" :size="19" /><span class="nav-copy"
               ><strong>{{ w(section.label) }}</strong></span
@@ -2819,7 +2812,7 @@ function onWorkspaceLocation() {
               class="partner-count"
               aria-hidden="true"
             >{{ formatCount(pendingApplicationCount(partnerSections[section.id]?.kind)) }}</span>
-          </button>
+          </a>
         </div>
       </nav>
     </aside>

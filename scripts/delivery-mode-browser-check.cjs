@@ -37,7 +37,7 @@ const server = http.createServer(async (req,res) => {
     await page.evaluateOnNewDocument(()=>{sessionStorage.setItem('sequo_admin_access_token','fixture-access');sessionStorage.setItem('sequo_admin_refresh_token','fixture-refresh');});
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
     await page.waitForFunction(()=>[...document.querySelectorAll('.nav-button strong')].some(b=>b.textContent.trim()==='Deliveries'));
-    await page.evaluate(()=>[...document.querySelectorAll('.nav-button strong')].find(b=>b.textContent.trim()==='Deliveries').closest('button').click());
+    await page.evaluate(()=>[...document.querySelectorAll('.nav-button strong')].find(b=>b.textContent.trim()==='Deliveries').closest('.nav-button').click());
     await page.waitForFunction(()=>document.body.innerText.includes('LOCAL_FIXTURE_ONLY'));
     const input = await page.$('input[maxlength="128"]'); await input.type('mode-mission');
     async function clickByText(selector,text) { await page.evaluate((selector,text)=>[...document.querySelectorAll(selector)].find(b=>b.textContent.includes(text)).click(),selector,text); }
