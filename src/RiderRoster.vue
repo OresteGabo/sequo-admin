@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CopyableReference from './CopyableReference.vue'
 import { revealStackedRecord } from './recordPreview'
 import { displayAdminError } from './adminErrors'
 import { computed, onBeforeUnmount, reactive, ref, useId, watch } from 'vue'
@@ -96,8 +97,8 @@ function riderName(rider: RiderRosterRow): string {
   return rider.displayName?.trim() || t('Unnamed rider', 'Livreur sans nom')
 }
 
-function riderReference(rider: RiderRosterRow): string {
-  return referenceText({ courierId: rider.id, courierReference: rider.publicReference }, 'courierId', t('Reference unavailable', 'Référence indisponible'))
+function riderReference(rider: RiderRosterRow, fallback = t('Reference unavailable', 'Référence indisponible')): string {
+  return referenceText({ courierId: rider.id, courierReference: rider.publicReference }, 'courierId', fallback)
 }
 
 function missionReference(mission: RiderRosterMission): string {
@@ -305,7 +306,12 @@ onBeforeUnmount(() => { requestVersion++ })
         <header class="panel-heading">
           <div>
             <h2 :id="selectedHeadingId">{{ riderName(selectedRider) }}</h2>
-            <p>{{ riderReference(selectedRider) }}</p>
+            <p>
+              <CopyableReference plain :reference="riderReference(selectedRider, '')"
+                :label="t('Copy rider reference', 'Copier la référence du livreur')">
+                <template #empty>{{ riderReference(selectedRider) }}</template>
+              </CopyableReference>
+            </p>
           </div>
           <span class="status-pill" :class="states[selectedRider.dispatchStatus].tone">{{ stateLabel(selectedRider.dispatchStatus) }}</span>
         </header>

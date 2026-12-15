@@ -2,7 +2,7 @@
 import { AdminRequestError, displayAdminError } from './adminErrors'
 import { adminLanguage, formatAdminDateTime, t } from "./adminLocale";
 import AdminReferenceInput from './AdminReferenceInput.vue'
-import PaymentReferenceCopy from './PaymentReferenceCopy.vue'
+import CopyableReference from './CopyableReference.vue'
 import PaymentTechnicalDetails from './PaymentTechnicalDetails.vue'
 import { formatPaymentCfa, paymentMode, paymentModeLabel, paymentReconciliationLabel, paymentReconciliationReason } from './paymentDisplay'
 import { referenceText, referenceField } from "./adminReferences";
@@ -121,7 +121,7 @@ defineExpose({ openCheckout: lookup })
         <div>
           <dt>{{ t('Payment session reference', 'Référence de la session de paiement') }}</dt>
           <dd>
-            <PaymentReferenceCopy
+            <CopyableReference
               v-if="detailReference"
               :reference="detailReference"
               :label="t('Copy payment session reference', 'Copier la référence de la session de paiement')"
@@ -140,7 +140,10 @@ defineExpose({ openCheckout: lookup })
         <div>
           <dt>{{ t('Recorded order', 'Commande enregistrée') }}</dt>
           <dd v-if="detail.checkout.orderId">
-            {{ referenceText(detail.checkout, 'orderId') }}
+            <CopyableReference plain :reference="referenceText(detail.checkout, 'orderId', '')"
+              :label="t('Copy order reference', 'Copier la référence de la commande')">
+              <template #empty>{{ referenceText(detail.checkout, 'orderId') }}</template>
+            </CopyableReference>
             <small>{{ label(detail.checkout.orderStatus) }}</small>
             <button type="button" class="secondary" @click="emit('openOrder', detail.checkout.orderId)">{{ t('Open order', 'Ouvrir la commande') }}</button>
           </dd>
@@ -211,7 +214,7 @@ defineExpose({ openCheckout: lookup })
         </div>
         <div v-for="{ checkout, reference, mode } in paymentRows" :key="checkout.checkoutId" class="table-row" role="row">
           <span class="checkout-reference-cell" role="cell">
-            <PaymentReferenceCopy
+            <CopyableReference
               v-if="reference"
               :reference="reference"
               :label="t(`Copy payment session reference ${reference}`, `Copier la référence de la session de paiement ${reference}`)"

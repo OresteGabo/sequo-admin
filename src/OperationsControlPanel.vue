@@ -17,7 +17,7 @@ import { actionResultDetails, adminRecordDetails, type DisplayFact, type Display
 import { hasAdminReference, referenceText, referenceDisplayValue, referenceForId, referenceSearchQuery } from "./adminReferences";
 import CatalogOptionsEditor from "./CatalogOptionsEditor.vue";
 import MerchantStoreEditor from "./MerchantStoreEditor.vue";
-import PaymentReferenceCopy from "./PaymentReferenceCopy.vue";
+import CopyableReference from "./CopyableReference.vue";
 import PaymentTechnicalDetails from "./PaymentTechnicalDetails.vue";
 import { formatPaymentCfa, paymentMode, paymentModeLabel, paymentReconciliationLabel, paymentReconciliationReason } from "./paymentDisplay";
 import {
@@ -427,11 +427,11 @@ function displaySections(row: unknown, definitions: readonly RecordSection[]): D
   return definitions.flatMap(section => {
     const source = section.path ? readAt(row, section.path) : row;
     const records = Array.isArray(source) ? source : [source];
-    const rows = records.filter(operationalObject).map(record => section.fields.flatMap<DisplayFact>(([key, en, fr, kind]) => {
+    const rows = records.filter(operationalObject).map(record => section.fields.flatMap<DisplayFact>(([key, en, fr, kind, copyLabel]) => {
       const value = operationalValue(record, key, kind);
       if (!value || !meaningful(value)) return [];
       const at = kind === "date" ? optionalText(readAt(record, key)) : undefined;
-      return [{ key, label: t(en, fr), value, at }];
+      return [{ key, label: t(en, fr), value, at, copyLabel: copyLabel && t(...copyLabel) }];
     })).filter(facts => facts.length > 0);
     return rows.length ? [{ title: t(...section.title), rows, timeline: section.timeline, collapsed: section.collapsed }] : [];
   });
@@ -1009,7 +1009,13 @@ defineExpose({ refresh, openControl, working });
     <article v-if="selected" class="panel control-workspace">
       <div v-if="!actionOnly" class="panel-heading">
         <div>
-          <h3>{{ deliveryMission && selectedRecord ? referenceText(selectedRecord) : controlCopy(selected.label) }}</h3>
+          <h3>
+            <CopyableReference v-if="deliveryMission && selectedRecord" plain :reference="referenceText(selectedRecord, 'id', '')"
+              :label="t('Copy delivery reference', 'Copier la référence de la livraison')">
+              <template #empty>{{ referenceText(selectedRecord) }}</template>
+            </CopyableReference>
+            <template v-else>{{ controlCopy(selected.label) }}</template>
+          </h3>
           <p v-if="!deliveryMission">{{ controlCopy(selected.description) }}</p>
         </div>
         <div v-if="deliveryMission || isRecordView" class="record-refresh">
@@ -1213,7 +1219,7 @@ defineExpose({ refresh, openControl, working });
                 :aria-current="selectedRecord === row ? 'true' : undefined"
               >
                 <td v-for="column in selected.read.columns" :key="column.key">
-                  <PaymentReferenceCopy v-if="isPaymentRecord && column.key === 'checkoutId' && checkoutReference(row)"
+                  <CopyableReference v-if="isPaymentRecord && column.key === 'checkoutId' && checkoutReference(row)"
                     :reference="checkoutReference(row)" :label="t('Copy payment session reference', 'Copier la référence de la session de paiement')" />
                   <template v-else>{{ isActivityHistory ? activityCell(row, column) : columnValue(row, column) }}</template>
                 </td>

@@ -2,6 +2,7 @@
 import { AdminDisplayError, displayAdminError } from './adminErrors'
 import { formatAdminDateTime, t } from "./adminLocale";
 import { referenceText, referenceField } from "./adminReferences";
+import CopyableReference from "./CopyableReference.vue";
 import { hasAdminRole } from './adminPermissions'
 import AdminReferenceInput from './AdminReferenceInput.vue'
 import AdminRecordHistory, { type AdminHistoryEntry } from './AdminRecordHistory.vue'
@@ -312,12 +313,24 @@ onMounted(() => { void run(() => readback(pending.value?.returnId ?? props.initi
       <div class="panel-heading">
         <div>
           <button class="secondary" type="button" :disabled="busy || Boolean(pending)" @click="closeCase">{{ t('Back to return queue', 'Retour à la file des retours') }}</button>
-          <h3 ref="caseHeading" tabindex="-1">{{ referenceText(selected) }} · {{ label(selected.status) }}</h3>
+          <h3 ref="caseHeading" tabindex="-1">
+            <CopyableReference :reference="referenceText(selected, 'id', '')" :label="t('Copy return reference', 'Copier la référence du retour')" plain>
+              <template #empty>{{ referenceText(selected) }}</template>
+            </CopyableReference>
+            · {{ label(selected.status) }}
+          </h3>
         </div>
         <button class="secondary" type="button" :disabled="busy" @click="refresh">{{ t('Refresh case', 'Actualiser le dossier') }}</button>
       </div>
       <dl class="operational-facts">
-        <div><dt>{{ t('Order', 'Commande') }}</dt><dd>{{ referenceText(selected, 'orderId') }}</dd></div>
+        <div>
+          <dt>{{ t('Order', 'Commande') }}</dt>
+          <dd>
+            <CopyableReference :reference="referenceText(selected, 'orderId', '')" :label="t('Copy order reference', 'Copier la référence de la commande')" plain>
+              <template #empty>{{ referenceText(selected, 'orderId') }}</template>
+            </CopyableReference>
+          </dd>
+        </div>
         <div><dt>{{ t('Requested refund', 'Remboursement demandé') }}</dt><dd>{{ money(selected.requestedRefundCfa) }}</dd></div>
       </dl>
       <p v-if="selected.reason"><strong>{{ t('Return reason', 'Motif du retour') }}</strong> {{ selected.reason }}</p>

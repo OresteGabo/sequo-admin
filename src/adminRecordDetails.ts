@@ -2,7 +2,8 @@ import { networkRecordDetails } from './adminNetworkRecordDetails.ts'
 
 export type RecordFormat = 'code' | 'date' | 'money' | 'count' | 'role-list' | 'text' | 'pricing' |
   'history-value' | 'notification-body' | 'notification-title'
-export type RecordField = readonly [key: string, english: string, french: string, format?: RecordFormat]
+export type RecordField = readonly [key: string, english: string, french: string, format?: RecordFormat,
+  copyLabel?: readonly [english: string, french: string]]
 export type RecordSection = {
   title: readonly [english: string, french: string]
   path?: string
@@ -10,7 +11,7 @@ export type RecordSection = {
   timeline?: boolean
   collapsed?: boolean
 }
-export type DisplayFact = { key: string; label: string; value: string; at?: string }
+export type DisplayFact = { key: string; label: string; value: string; at?: string; copyLabel?: string }
 export type DisplaySection = { title: string; rows: DisplayFact[][]; timeline?: boolean; collapsed?: boolean }
 
 const paymentSession: RecordSection = {
@@ -54,8 +55,8 @@ export const adminRecordDetails: Record<string, readonly RecordSection[]> = {
     title: ['Listing', 'Produit'],
     fields: [
       ['name', 'Product', 'Produit'],
-      ['id', 'Product reference', 'Référence du produit'],
-      ['merchantId', 'Merchant reference', 'Référence du commerçant'],
+      ['id', 'Product reference', 'Référence du produit', undefined, ['Copy product reference', 'Copier la référence du produit']],
+      ['merchantId', 'Merchant reference', 'Référence du commerçant', undefined, ['Copy merchant reference', 'Copier la référence du commerçant']],
       ['status', 'Listing status', 'État du produit', 'code'],
       ['priceCfa', 'Price', 'Prix', 'money'],
       ['outOfStock', 'Out of stock', 'En rupture de stock'],
@@ -140,7 +141,9 @@ export const adminRecordDetails: Record<string, readonly RecordSection[]> = {
     {
       title: ['Cooperative', 'Coopérative'],
       fields: [
-        ['code', 'Code', 'Code'], ['name', 'Name', 'Nom'], ['city', 'City', 'Ville'], ['area', 'Area', 'Quartier'],
+        ['code', 'Cooperative code', 'Code de la coopérative', undefined, ['Copy cooperative code', 'Copier le code de la coopérative']],
+        ['id', 'Cooperative reference', 'Référence de la coopérative', undefined, ['Copy cooperative reference', 'Copier la référence de la coopérative']],
+        ['name', 'Name', 'Nom'], ['city', 'City', 'Ville'], ['area', 'Area', 'Quartier'],
         ['status', 'Status', 'État', 'code'], ['reviewReason', 'Decision reason', 'Motif de la décision'],
       ],
     },

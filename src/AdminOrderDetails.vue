@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CopyableReference from './CopyableReference.vue'
 import { computed } from 'vue'
 import { adminLanguage, formatAdminDateTime, t } from './adminLocale'
 import { referenceText } from './adminReferences'
@@ -129,7 +130,11 @@ const orderNote = computed(() => orderStatusMessage(order.value.customerFacingSt
 <template>
   <section class="order-details" :aria-label="t('Order information', 'Informations de la commande')">
     <header class="order-summary-header">
-      <h3>{{ [t('Order', 'Commande'), orderReference].filter(value => value && value !== '—').join(' ') }}</h3>
+      <h3>
+        {{ t('Order', 'Commande') }}
+        <CopyableReference v-if="orderReference && orderReference !== '—'" plain :reference="orderReference"
+          :label="t('Copy order reference', 'Copier la référence de la commande')" />
+      </h3>
       <span class="order-state" :class="{ 'order-state--cancelled': order.orderStatus === 'CANCELLED' }">
         {{ label(order.orderStatus, orderStatuses) }}
       </span>
@@ -140,7 +145,10 @@ const orderNote = computed(() => orderStatusMessage(order.value.customerFacingSt
       <section>
         <h4>{{ t('Summary', 'Récapitulatif') }}</h4>
         <dl>
-          <div><dt>{{ t('Customer reference', 'Référence client') }}</dt><dd>{{ customerReference }}</dd></div>
+          <div>
+            <dt>{{ t('Customer reference', 'Référence client') }}</dt>
+            <dd><CopyableReference plain :reference="customerReference" :label="t('Copy customer reference', 'Copier la référence client')" /></dd>
+          </div>
           <div><dt>{{ t('Service', 'Service') }}</dt><dd>{{ label(order.serviceLevel, serviceLevels) }}</dd></div>
           <div><dt>{{ t('Fulfillment priority', 'Priorité de traitement') }}</dt><dd>{{ label(order.fulfillmentPriority, priorities) }}</dd></div>
           <div><dt>{{ t('Created', 'Créée le') }}</dt><dd>{{ date(order.createdAt) }}</dd></div>

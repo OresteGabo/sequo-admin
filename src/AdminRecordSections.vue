@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import AdminRecordHistory, { type AdminHistoryEntry } from './AdminRecordHistory.vue'
+import CopyableReference from './CopyableReference.vue'
 import { t } from './adminLocale'
 import type { DisplayFact, DisplaySection } from './adminRecordDetails'
 
@@ -30,7 +31,11 @@ function timelineEntry(facts: DisplayFact[], index: number): AdminHistoryEntry {
       <dl v-for="(row, index) in section.timeline ? [] : section.rows" :key="index" class="operational-facts">
         <div v-for="fact in row" :key="fact.key">
           <dt>{{ fact.label }}</dt>
-          <dd><time v-if="fact.at" :datetime="fact.at">{{ fact.value }}</time><template v-else>{{ fact.value }}</template></dd>
+          <dd>
+            <time v-if="fact.at" :datetime="fact.at">{{ fact.value }}</time>
+            <CopyableReference v-else-if="fact.copyLabel" :reference="fact.value" :label="fact.copyLabel" plain />
+            <template v-else>{{ fact.value }}</template>
+          </dd>
         </div>
       </dl>
     </component>

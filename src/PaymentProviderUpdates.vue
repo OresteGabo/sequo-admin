@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { adminLanguage, t } from './adminLocale'
 import { paymentUpdateSummary, type AdminReadGroup } from './adminReads'
-import PaymentReferenceCopy from './PaymentReferenceCopy.vue'
+import CopyableReference from './CopyableReference.vue'
 import PaymentTechnicalDetails from './PaymentTechnicalDetails.vue'
 
 const props = defineProps<{ report: AdminReadGroup }>()
@@ -28,7 +28,7 @@ const rows = computed(() => (props.report.paymentUpdates ?? []).map(event => ({
         </div>
         <div v-for="{ event, summary } in rows" :key="event.id" class="table-row" role="row">
           <span role="cell">
-            <PaymentReferenceCopy v-if="summary.checkoutReference && summary.checkoutReference !== '—'"
+            <CopyableReference v-if="summary.checkoutReference && summary.checkoutReference !== '—'"
               :reference="summary.checkoutReference" :label="t('Copy payment session reference', 'Copier la référence de la session de paiement')" />
             <strong v-else>{{ t('Reference unavailable', 'Référence indisponible') }}</strong>
             <small v-if="summary.mode" class="payment-update-mode">{{ summary.mode }}</small>

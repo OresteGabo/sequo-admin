@@ -4,6 +4,7 @@ import { AdminDisplayError, AdminRequestError, appendRequestId, displayAdminErro
 import { formatAdminDateTime, t } from './adminLocale'
 import { referenceSearchQuery, referenceText } from './adminReferences'
 import type { AdminControlRequest } from './adminControls'
+import CopyableReference from './CopyableReference.vue'
 
 type Mode = 'pickup' | 'seller-return'
 type Parcel = {
@@ -37,6 +38,7 @@ const methodName = useId()
 const detailHeading = ref<HTMLElement>()
 const rows = shallowRef<Parcel[]>([])
 const selected = shallowRef<Parcel>()
+const selectedOrderReference = computed(() => referenceText(selected.value, 'orderId', ''))
 const pending = shallowRef<PendingAction>()
 const readBusy = ref(false)
 const writeBusy = ref(false)
@@ -408,7 +410,16 @@ onUnmounted(() => {
     </p>
 
     <section v-if="selected" class="handoff-detail">
-      <h3 ref="detailHeading" tabindex="-1">{{ parcelReference(selected) }} · {{ statusLabel(selected.status) }}</h3>
+      <h3 ref="detailHeading" tabindex="-1">
+        <CopyableReference :reference="referenceText(selected, 'parcelId', '')" :label="t('Copy parcel reference', 'Copier la référence du colis')" plain>
+          <template #empty>{{ parcelReference(selected) }}</template>
+        </CopyableReference>
+        · {{ statusLabel(selected.status) }}
+      </h3>
+      <p v-if="selectedOrderReference && selectedOrderReference !== '—'">
+        {{ t('Order', 'Commande') }}
+        <CopyableReference :reference="selectedOrderReference" :label="t('Copy order reference', 'Copier la référence de la commande')" plain />
+      </p>
       <p v-if="selected.riderPickup?.customerReleaseBlocked">{{ t('This parcel is reserved for an assigned rider.', 'Ce colis est réservé à un livreur affecté.') }}</p>
 
       <div v-if="pending" class="handoff-retry">

@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { formatAdminDateTime, t } from './adminLocale'
 import { isValidReference, normalizeReference } from './humanReference'
 import { revealStackedRecord } from './recordPreview'
+import CopyableReference from './CopyableReference.vue'
 import {
   canChangeLockerAvailability, lockerAcceptsDeposit, lockerDoorPositions, lockerGridLabels, lockerHasParcel,
   lockerState, maintenanceOptions, maintenanceReasons,
@@ -115,13 +116,19 @@ function closeDetails() {
     <aside v-show="selected" id="relay-locker-details" class="locker-inspector record-preview" tabindex="-1" aria-labelledby="relay-locker-heading">
       <template v-if="selected && selectedState">
         <header class="locker-group-heading">
-          <h3 id="relay-locker-heading">{{ t('Locker', 'Casier') }} {{ selected.lockerCode }}</h3>
+          <h3 id="relay-locker-heading">
+            {{ t('Locker', 'Casier') }}
+            <CopyableReference :reference="selected.lockerCode" :label="t('Copy locker code', 'Copier le code du casier')" plain />
+          </h3>
           <button type="button" class="text-button locker-dismiss" :aria-label="t('Close locker details', 'Fermer les détails du casier')" @click="closeDetails">×</button>
         </header>
         <dl>
           <div><dt>{{ t('Status', 'Statut') }}</dt><dd>{{ t(...statusNames[selectedState]) }}</dd></div>
           <div v-if="selected.status === 'MAINTENANCE' && lockerHasParcel(selected)"><dt>{{ t('Contents', 'Contenu') }}</dt><dd>{{ t('Parcel stored', 'Colis présent') }}</dd></div>
-          <div v-if="parcelReference"><dt>{{ t('Parcel reference', 'Référence du colis') }}</dt><dd>{{ parcelReference }}</dd></div>
+          <div v-if="parcelReference">
+            <dt>{{ t('Parcel reference', 'Référence du colis') }}</dt>
+            <dd><CopyableReference :reference="parcelReference" :label="t('Copy parcel reference', 'Copier la référence du colis')" /></dd>
+          </div>
           <div v-if="selectedReason"><dt>{{ t('Issue', 'Problème') }}</dt><dd>{{ selectedReason }}</dd></div>
           <div v-if="selected.expectedAvailableAt && selected.status === 'MAINTENANCE'"><dt>{{ t('Expected to reopen', 'Réouverture prévue') }}</dt><dd>{{ formatAdminDateTime(selected.expectedAvailableAt) }}</dd></div>
           <div><dt>{{ t('Last updated', 'Dernière mise à jour') }}</dt><dd>{{ formatAdminDateTime(selected.updatedAt) }}</dd></div>

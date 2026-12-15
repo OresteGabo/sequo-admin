@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CopyableReference from './CopyableReference.vue'
 import { computed } from 'vue'
 import AdminIcon from './AdminIcon.vue'
 import { t } from './adminLocale'
@@ -73,8 +74,9 @@ const destinationLabel = computed(() => relay.value ? t('Relay point', 'Point re
   : consolidation.value ? t('Sequo consolidation', 'Regroupement Sequo')
   : props.record.destinationType === 'CUSTOMER_ADDRESS' ? t('Customer address', 'Adresse du client')
   : t('Location not recorded', 'Lieu non enregistré'))
-const order = computed(() => referenceText(props.record, 'orderId'))
-const courier = computed(() => props.record.courierId || props.record.courierReference
+const order = computed(() => referenceText(props.record, 'orderId', ''))
+const courier = computed(() => referenceText(props.record, 'courierId', ''))
+const riderReferenceFallback = computed(() => props.record.courierId || props.record.courierReference
   ? referenceText(props.record, 'courierId') : t('No rider assigned', 'Aucun livreur affecté'))
 const quote = computed(() => quotedDeliveryMinutes(props.record))
 const elapsed = computed(() => recordedTransitMinutes(journey.value.events))
@@ -208,8 +210,22 @@ function duration(minutes: number) {
           </div>
         </dl>
         <dl class="journey-references">
-          <div><dt>{{ t('Order reference', 'Référence de commande') }}</dt><dd>{{ order }}</dd></div>
-          <div><dt>{{ t('Rider reference', 'Référence du livreur') }}</dt><dd>{{ courier }}</dd></div>
+          <div>
+            <dt>{{ t('Order reference', 'Référence de commande') }}</dt>
+            <dd>
+              <CopyableReference plain :reference="order" :label="t('Copy order reference', 'Copier la référence de la commande')">
+                <template #empty>{{ referenceText(record, 'orderId') }}</template>
+              </CopyableReference>
+            </dd>
+          </div>
+          <div>
+            <dt>{{ t('Rider reference', 'Référence du livreur') }}</dt>
+            <dd>
+              <CopyableReference plain :reference="courier" :label="t('Copy rider reference', 'Copier la référence du livreur')">
+                <template #empty>{{ riderReferenceFallback }}</template>
+              </CopyableReference>
+            </dd>
+          </div>
           <div v-if="quote">
             <dt>{{ t('Quoted delivery duration', 'Durée de livraison annoncée') }}</dt>
             <dd>{{ quote.min === quote.max ? duration(quote.min) : `${duration(quote.min)} – ${duration(quote.max)}` }}</dd>

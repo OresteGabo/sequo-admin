@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import AdminIcon from './AdminIcon.vue'
+import CopyableReference from './CopyableReference.vue'
 import { formatAdminCode } from './adminControlCopy'
 import type { AdminControlRequest } from './adminControls'
 import { parseAdminDirectoryPage, readAdminDirectory, type AdminDirectoryPage } from './adminDirectory'
@@ -121,7 +122,9 @@ watch([view, filters, includeArchived, () => props.refreshKey, () => props.activ
       <div>
         <h2 id="catalog-view-heading">{{ heading }}</h2>
         <p v-if="browsing">{{ t('Choose a shop to manage its listings.', 'Choisissez une boutique pour gérer ses produits.') }}</p>
-        <p v-else-if="shop">{{ referenceText(shop, 'id', '') }}</p>
+        <p v-else-if="shop">
+          <CopyableReference :reference="referenceText(shop, 'id', '')" :label="t('Copy merchant reference', 'Copier la référence du commerçant')" plain />
+        </p>
       </div>
       <button type="button" class="primary" @click="emit('createProduct', shop)">
         <span aria-hidden="true">+</span> {{ t('Create product', 'Créer un produit') }}

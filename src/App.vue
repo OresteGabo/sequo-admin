@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CopyableReference from "./CopyableReference.vue";
 import AdminLanguageSwitch from "./AdminLanguageSwitch.vue";
 import AdminSignInQr from "./AdminSignInQr.vue";
 import { readAdminSignInQr } from "./adminSignInQr";
@@ -3360,6 +3361,10 @@ function onWorkspaceLocation() {
               <aside v-if="selectedMerchant" class="detail-card record-preview" tabindex="-1" :aria-label="w('Merchant detail')">
                 <p class="eyebrow">{{ w("Merchant detail") }}</p>
                 <h3>{{ selectedMerchant.name }}</h3>
+                <p v-if="referenceText(selectedMerchant, 'id', '')" class="subtle">
+                  <CopyableReference plain :reference="referenceText(selectedMerchant, 'id', '')"
+                    :label="t('Copy merchant reference', 'Copier la référence du commerçant')" />
+                </p>
                 <button
                   class="text-button"
                   type="button"
@@ -3388,7 +3393,10 @@ function onWorkspaceLocation() {
                   <div>
                     <dt>{{ w("Owner") }}</dt>
                     <dd>
-                      {{ referenceText(selectedMerchant, "ownerUserId") }}
+                      <CopyableReference plain :reference="referenceText(selectedMerchant, 'ownerUserId', '')"
+                        :label="t('Copy owner account reference', 'Copier la référence du compte du propriétaire')">
+                        <template #empty>{{ referenceText(selectedMerchant, 'ownerUserId') }}</template>
+                      </CopyableReference>
                     </dd>
                   </div>
                   <div>
@@ -3513,6 +3521,10 @@ function onWorkspaceLocation() {
               <aside v-if="selectedOrder" class="detail-card record-preview" tabindex="-1" :aria-label="w('Order detail')">
                 <p class="eyebrow">{{ w("Order detail") }}</p>
                 <h3>{{ formatAdminCode(selectedOrder.orderStatus, adminLanguage) }}</h3>
+                <p v-if="referenceText(selectedOrder, 'id', '')" class="subtle">
+                  <CopyableReference plain :reference="referenceText(selectedOrder, 'id', '')"
+                    :label="t('Copy order reference', 'Copier la référence de la commande')" />
+                </p>
                 <p v-if="orderStatusMessage(selectedOrder.customerFacingStatus, selectedOrder.orderStatus)" class="subtle">
                   {{ orderStatusMessage(selectedOrder.customerFacingStatus, selectedOrder.orderStatus) }}
                 </p>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { AdminDisplayError, displayAdminError } from './adminErrors'
 import AdminRecordHistory from './AdminRecordHistory.vue'
+import CopyableReference from './CopyableReference.vue'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import type { AdminControlRequest } from './adminControls'
 import { formatAdminDateTime, t } from './adminLocale'
@@ -26,6 +27,7 @@ const actionLabels: Readonly<Record<string, readonly [string, string]>> = {
   REGISTER: ['Registered', 'Inscription enregistrée'],
 }
 const declineReasonLimit = 240
+const copyApplicationLabel = computed(() => t('Copy application ID', 'Copier l’identifiant de la candidature'))
 const dialog = ref<HTMLDialogElement | null>(null)
 const focusTarget = ref<HTMLElement | null>(null)
 const mode = ref<'DIRECT' | 'APPLICATIONS'>('DIRECT')
@@ -369,7 +371,10 @@ defineExpose({ open })
       <p>{{ result.reason }}</p>
       <details v-if="!result.entityReference && result.applicationId">
         <summary>{{ t('Support details', 'Détails pour l’assistance') }}</summary>
-        <p>{{ t('Application identifier', 'Identifiant de la candidature') }} <code>{{ result.applicationId }}</code></p>
+        <p>
+          {{ t('Application identifier', 'Identifiant de la candidature') }}
+          <CopyableReference :reference="result.applicationId" :label="copyApplicationLabel" />
+        </p>
       </details>
       <p v-if="rejectionEmailMessage(result)">{{ rejectionEmailMessage(result) }}</p>
       <div class="partner-actions">
@@ -384,7 +389,10 @@ defineExpose({ open })
       <p>{{ pending.body.details?.businessName || pending.body.details?.email || actionLabel(pending.action) }}</p>
       <details v-if="pending.applicationId">
         <summary>{{ t('Support details', 'Détails pour l’assistance') }}</summary>
-        <p>{{ t('Application identifier', 'Identifiant de la candidature') }} <code>{{ pending.applicationId }}</code></p>
+        <p>
+          {{ t('Application identifier', 'Identifiant de la candidature') }}
+          <CopyableReference :reference="pending.applicationId" :label="copyApplicationLabel" />
+        </p>
       </details>
       <p>{{ pending.body.reason }}</p>
       <p>{{ t('Check the application history before editing these details.', 'Vérifiez l’historique de la candidature avant de modifier ces informations.') }}</p>
@@ -477,7 +485,10 @@ defineExpose({ open })
       </details>
       <details>
         <summary>{{ t('Support details', 'Détails pour l’assistance') }}</summary>
-        <p>{{ t('Application identifier', 'Identifiant de la candidature') }} <code>{{ selected.id }}</code></p>
+        <p>
+          {{ t('Application identifier', 'Identifiant de la candidature') }}
+          <CopyableReference :reference="selected.id" :label="copyApplicationLabel" />
+        </p>
       </details>
       <div class="partner-actions">
         <template v-if="selected.state === 'PENDING'">

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CopyableReference from './CopyableReference.vue'
 import { computed, useId } from 'vue'
 import AccountProviderCard from './AccountProviderCard.vue'
 import AdminIcon from './AdminIcon.vue'
@@ -30,7 +31,7 @@ const initials = computed(() => props.user.displayName?.trim().split(/\s+/u).sli
   .map(word => [...word][0]?.toLocaleUpperCase()).join('') || '')
 const publicReference = computed(() => referenceText({
   userId: props.user.id, userReference: props.user.publicReference,
-}, 'userId', t('Reference unavailable', 'Référence indisponible')))
+}, 'userId', ''))
 
 const state = computed(() => {
   const { active, status } = props.user
@@ -71,7 +72,12 @@ const roles = computed(() => props.user.roles.map(role =>
       </span>
       <div>
         <h3 :id="titleId">{{ name }}</h3>
-        <p class="user-summary-reference">{{ publicReference }}</p>
+        <p class="user-summary-reference">
+          <CopyableReference plain :reference="publicReference"
+            :label="t('Copy account reference', 'Copier la référence du compte')">
+            <template #empty>{{ t('Reference unavailable', 'Référence indisponible') }}</template>
+          </CopyableReference>
+        </p>
       </div>
     </div>
     <span class="status-pill" :class="state.tone">{{ state.label }}</span>
@@ -79,11 +85,11 @@ const roles = computed(() => props.user.roles.map(role =>
     <dl class="user-summary-details">
       <div v-if="user.email && user.email !== name">
         <dt>{{ t('Email', 'E-mail') }}</dt>
-        <dd>{{ user.email }}</dd>
+        <dd><CopyableReference plain :reference="user.email" :label="t('Copy email address', 'Copier l’adresse e-mail')" /></dd>
       </div>
       <div v-if="user.phoneNumber && user.phoneNumber !== name">
         <dt>{{ t('Phone', 'Téléphone') }}</dt>
-        <dd>{{ user.phoneNumber }}</dd>
+        <dd><CopyableReference plain :reference="user.phoneNumber" :label="t('Copy phone number', 'Copier le numéro de téléphone')" /></dd>
       </div>
       <div v-if="roles">
         <dt>{{ t('Roles', 'Rôles') }}</dt>

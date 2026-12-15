@@ -4,6 +4,7 @@ import AdminReferenceInput from './AdminReferenceInput.vue'
 import { AdminDisplayError, AdminRequestError, appendRequestId, displayAdminError, isTemporaryAdminFailure } from './adminErrors'
 import { formatAdminDateTime, t } from './adminLocale'
 import { referenceField, referenceText } from './adminReferences'
+import CopyableReference from './CopyableReference.vue'
 import type { AdminControlRequest } from './adminControls'
 
 const props = defineProps<{ siteId: string; siteName: string; request: AdminControlRequest; disabled?: boolean }>()
@@ -303,8 +304,18 @@ onBeforeUnmount(() => {
       <p v-if="error" class="error-text" role="alert">{{ error() }}</p>
       <p v-if="notice" role="status">{{ notice() }}</p>
       <div v-if="selected" class="return-preview">
-        <strong>{{ referenceText(selected) }} · {{ label(selected.status) }}</strong>
-        <p v-if="selected.orderId">{{ t('Order', 'Commande') }} {{ referenceText(selected, 'orderId') }}</p>
+        <strong>
+          <CopyableReference :reference="referenceText(selected, 'id', '')" :label="t('Copy return reference', 'Copier la référence du retour')" plain>
+            <template #empty>{{ referenceText(selected) }}</template>
+          </CopyableReference>
+          · {{ label(selected.status) }}
+        </strong>
+        <p v-if="selected.orderId">
+          {{ t('Order', 'Commande') }}
+          <CopyableReference :reference="referenceText(selected, 'orderId', '')" :label="t('Copy order reference', 'Copier la référence de la commande')" plain>
+            <template #empty>{{ referenceText(selected, 'orderId') }}</template>
+          </CopyableReference>
+        </p>
       </div>
       <div v-if="pending" class="return-pending">
         <button class="secondary" type="button" :disabled="disabled || busy" @click="handlePending('verify')">{{ t('Check receipt', 'Vérifier la réception') }}</button>

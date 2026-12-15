@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import PaymentReferenceCopy from './PaymentReferenceCopy.vue'
+import CopyableReference from './CopyableReference.vue'
 import { t } from './adminLocale'
 
 defineProps<{
@@ -21,15 +21,15 @@ function syncDisclosure(event: Event) {
     <dl v-if="expanded">
       <div v-if="paymentReference">
         <dt>{{ t('Full payment reference', 'Référence complète du paiement') }}</dt>
-        <dd><PaymentReferenceCopy :reference="paymentReference" :label="t('Copy full payment reference', 'Copier la référence complète du paiement')" /></dd>
+        <dd><CopyableReference :reference="paymentReference" :label="t('Copy full payment reference', 'Copier la référence complète du paiement')" /></dd>
       </div>
       <div v-if="providerReference && providerReference !== paymentReference">
         <dt>{{ t('Provider transaction reference', 'Référence de transaction du prestataire') }}</dt>
-        <dd><PaymentReferenceCopy :reference="providerReference" :label="t('Copy provider transaction reference', 'Copier la référence de transaction du prestataire')" /></dd>
+        <dd><CopyableReference :reference="providerReference" :label="t('Copy provider transaction reference', 'Copier la référence de transaction du prestataire')" /></dd>
       </div>
       <div v-if="eventId">
         <dt>{{ t('Payment update ID', 'Identifiant de la mise à jour du paiement') }}</dt>
-        <dd><PaymentReferenceCopy :reference="eventId" :label="t('Copy payment update ID', 'Copier l’identifiant de la mise à jour du paiement')" /></dd>
+        <dd><CopyableReference :reference="eventId" :label="t('Copy payment update ID', 'Copier l’identifiant de la mise à jour du paiement')" /></dd>
       </div>
     </dl>
   </details>
