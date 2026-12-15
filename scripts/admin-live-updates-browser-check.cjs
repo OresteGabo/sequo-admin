@@ -50,7 +50,7 @@ let rejectedRead
 const workspaceCoverage = [
   { page: 'dashboard', areas: ['DASHBOARD'], reads: ['/api/admin/web/overview', '/api/admin/monitoring/operations'] },
   { page: 'relay', areas: ['LOCKERS'], reads: [relaySitesPath] },
-  { page: 'orders', areas: ['ORDERS'], reads: ['/api/admin/web/orders'] },
+  { page: 'orders', areas: ['ORDERS'], reads: ['/api/admin/web/orders/queue'] },
   { page: 'returns', areas: ['RETURNS'], reads: ['/api/returns', inspectionCountPath] },
   { page: 'merchants', areas: ['MERCHANTS'], reads: ['/api/admin/web/merchants/search'] },
   { page: 'catalog', areas: ['CATALOG'], reads: [catalogPath], prepare: 'catalog' },
@@ -67,6 +67,7 @@ const workspaceCoverage = [
 const emptyDirectory = { items: [], page: 0, limit: 50, hasNext: false }
 const workspaceResponses = new Map([
   ['/api/admin/web/orders', []],
+  ['/api/admin/web/orders/queue', { rows: [], page: 0, pageSize: 50, total: 0, pendingCount: 0, attentionCount: 0, evaluatedAt: fixtureTimestamp, nextDeadlineAt: null }],
   ['/api/admin/web/overview', {}],
   ['/api/admin/monitoring/operations', {}],
   ['/api/returns', []],

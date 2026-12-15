@@ -5,7 +5,8 @@ import AdminSignInQr from "./AdminSignInQr.vue";
 import { readAdminSignInQr } from "./adminSignInQr";
 import AdminProfileMenu from "./AdminProfileMenu.vue";
 import { formatAdminCode } from "./adminControlCopy";
-import { orderStatusMessage } from "./orderStatusCopy";
+import AdminOrdersWorkspace from "./AdminOrdersWorkspace.vue";
+import type { OrderSummary } from "./orderQueues";
 import AdminErrorBoundary from "./AdminErrorBoundary.vue";
 import { AdminNetworkError, AdminRequestError, browserIsOnline, displayAdminError, isTemporaryAdminFailure, readAdminJson, responseRequestId, withAdminDeadline } from "./adminErrors";
 import { pollDelay } from "./adminPolling";
@@ -15,7 +16,7 @@ import { useVisibleDeadline } from "./adminVisibleDeadline";
 import { adminLanguage, t } from "./adminLocale";
 import { workspaceText as w } from "./workspaceFrench";
 import { inspectForbiddenSession } from "./forbiddenSession";
-import { referenceText, clearAdminReferenceCache, referenceSearchQuery } from "./adminReferences";
+import { referenceText, clearAdminReferenceCache } from "./adminReferences";
 import { readAdminDirectory, type AdminDirectoryPage } from "./adminDirectory";
 import {
   computed,
@@ -238,23 +239,6 @@ type AdminMerchantRow = {
   updatedAt?: string;
 };
 
-type AdminOrderRow = {
-  id: string;
-  customerId: string;
-  serviceLevel: string;
-  route: string;
-  fulfillmentPriority: string;
-  customerFacingStatus: string;
-  itemSubtotalCfa: number;
-  deliveryFeeCfa: number;
-  totalCfa: number;
-  paymentProvider: string;
-  paymentStatus: string;
-  orderStatus: string;
-  createdAt?: string;
-  updatedAt?: string;
-};
-
 const apiBaseUrl =
   import.meta.env.VITE_SEQUO_API_BASE_URL ??
   (import.meta.env.DEV ? "http://localhost:8080" : "https://api.sequoservice.com");
@@ -345,9 +329,7 @@ const directoryLoaded = ref({ users: false, merchants: false });
 const ordersLoading = ref(false);
 const ordersLoaded = ref(false);
 const ordersError = ref<WorkspaceMessage>("");
-const orderSearch = ref("");
-const selectedOrderId = ref("");
-const adminOrders = ref<AdminOrderRow[]>([]);
+const adminOrders = ref<OrderSummary[]>([]);
 const sectionLoading = ref(false);
 const sectionError = ref<WorkspaceMessage>("");
 const sectionGroups = ref<AdminReadGroup[]>([]);
@@ -706,32 +688,6 @@ const selectedMerchant = computed(
     adminMerchants.value[0] ??
     null,
 );
-const displayedOrders = computed(() => {
-  const source = adminOrders.value;
-  const query = referenceSearchQuery(orderSearch.value);
-  return source.filter((order) => {
-    if (!query) return true;
-    return [
-      order.id,
-      referenceText(order),
-      referenceText(order, "customerId"),
-      order.customerId,
-      order.serviceLevel,
-      order.route,
-      order.paymentStatus,
-      order.orderStatus,
-      orderStatusMessage(order.customerFacingStatus, order.orderStatus),
-      ...[order.serviceLevel, order.route, order.paymentStatus, order.orderStatus]
-        .flatMap(value => [formatAdminCode(value, "en"), formatAdminCode(value, "fr")]),
-    ].some((value) => String(value).toLowerCase().includes(query));
-  });
-});
-const selectedOrder = computed(
-  () =>
-    displayedOrders.value.find((order) => order.id === selectedOrderId.value) ??
-    displayedOrders.value[0] ??
-    null,
-);
 function selectSection(section: SectionId, updateLocation = true) {
   dashboardQueue.value = null;
   workspaceLayer.value = null;
@@ -759,9 +715,6 @@ function selectSection(section: SectionId, updateLocation = true) {
     case "merchants":
       void loadMerchants();
       break;
-    case "orders":
-      void loadOrders();
-      break;
     case "commissions":
     case "relay":
     case "settings":
@@ -785,7 +738,10 @@ async function openDashboardQueue(queue: DashboardQueue) {
   if (queue === "merchant-payouts") {
     showWorkspaceLayer({ kind: "merchant-payouts", candidatesOnly: true });
   } else {
-    if (queue === "merchant-preparation" && !dashboardSnapshot.value) void loadPreparationQueue();
+    if (queue === "merchant-preparation") {
+      if (!dashboardSnapshot.value) void loadPreparationQueue();
+      if (!ordersLoaded.value) void loadOrders();
+    }
     workspaceHeading.value?.focus();
   }
 }
@@ -1342,10 +1298,9 @@ function loadOrders() {
   return loadRead(
     ordersLoading,
     ordersError,
-    () => apiRequest<AdminOrderRow[]>("/api/admin/web/orders"),
+    () => apiRequest<OrderSummary[]>("/api/admin/web/orders"),
     (rows) => {
       if (!Array.isArray(rows)) throw new Error("invalid_orders_response");
-      if (!selectedOrderId.value && !orderSearch.value) selectedOrderId.value = selectedOrder.value?.id ?? "";
       adminOrders.value = rows;
       ordersLoaded.value = true;
     },
@@ -1733,7 +1688,6 @@ function clearSession() {
   ordersLoaded.value = false;
   directoryLoaded.value = { users: false, merchants: false };
   selectedMerchantId.value = "";
-  selectedOrderId.value = "";
   sectionGroups.value = [];
   workspaceLayer.value = null;
   workspaceReturnFocus = null;
@@ -1944,6 +1898,7 @@ const catalogWorkspace = ref<InstanceType<typeof AdminCatalogWorkspace>>();
 const groupedDeliveries = ref<InstanceType<typeof ConsolidationPanel>>();
 const deliveryQueue = ref<InstanceType<typeof DeliveryQueue>>();
 const riderRoster = ref<InstanceType<typeof RiderRoster>>();
+const ordersWorkspace = ref<InstanceType<typeof AdminOrdersWorkspace>>();
 const recordOperations = ref<InstanceType<typeof RecordOperationsWorkspace>>();
 const commissionOverrides = ref<InstanceType<typeof CommissionOverridePanel>>();
 const relayAdministration = ref<InstanceType<typeof RelayAdministrationPanel> | null>(null);
@@ -2081,7 +2036,7 @@ const activeLoading = computed(() =>
   activeSection.value === "dashboard"
     ? dashboardLoading.value
     : activeSection.value === "orders"
-      ? dashboardQueue.value === "merchant-preparation" ? dashboardLoading.value : ordersLoading.value
+      ? dashboardQueue.value === "merchant-preparation" ? dashboardLoading.value : ordersWorkspace.value?.loading ?? false
       : activeSection.value === "merchants"
         ? merchantsLoading.value
         : activeSection.value === "users"
@@ -2101,7 +2056,7 @@ const workspaceRefreshNotice = computed(() => {
   const stale = layer === "reports" || layer === "merchant-payouts" ? staleSection
     : layer ? false
       : section === "dashboard" ? staleDashboard || staleOrders
-        : section === "orders" ? (dashboardQueue.value === "merchant-preparation" ? staleDashboard : staleOrders)
+        : section === "orders" ? (dashboardQueue.value === "merchant-preparation" ? staleDashboard : ordersWorkspace.value?.stale)
           : section === "users" ? directoryLoaded.value.users && usersError.value
             : section === "merchants" ? directoryLoaded.value.merchants && merchantsError.value
               : staleSection;
@@ -2174,9 +2129,9 @@ const exportRows = computed<Record<string, unknown>[]>(() =>
     ? (usersLoading.value || usersError.value ? [] : adminUsers.value)
     : activeSection.value === "merchants"
       ? (merchantsLoading.value || merchantsError.value ? [] : adminMerchants.value)
-      : ["orders", "dashboard"].includes(activeSection.value) && dashboardQueue.value !== "merchant-preparation"
-        ? displayedOrders.value
-        : [],
+      : activeSection.value === "orders"
+        ? ordersWorkspace.value?.exportRows ?? []
+        : activeSection.value === "dashboard" ? adminOrders.value : [],
 );
 const isLoopback = (hostname: string) =>
   ["localhost", "127.0.0.1", "[::1]", "::1"].includes(hostname.toLowerCase());
@@ -2425,8 +2380,7 @@ async function openLocalFixtureScenario(
   const control = controls[section];
   if (control) await openWorkspaceControl(control, ids);
 }
-function openOrder(order: AdminOrderRow) {
-  selectedOrderId.value = order.id;
+function openOrder(order: OrderSummary) {
   void openService("orders", "order-detail", { orderId: order.id });
 }
 function stopWorkspaceReads(reason?: AdminNetworkError) {
@@ -2658,7 +2612,10 @@ function visibleOperationsRefresh(areas: ReadonlySet<AdminOperationsArea>): (() 
       };
       return;
     case "orders":
-      if (changed("ORDERS", "DELIVERIES")) return dashboardQueue.value === "merchant-preparation" ? loadPreparationQueue : loadOrders;
+      if (changed("ORDERS", "DELIVERIES")) {
+        return dashboardQueue.value === "merchant-preparation" ? loadPreparationQueue
+          : () => { void ordersWorkspace.value?.refreshQuietly(); };
+      }
       return;
     case "deliveries":
       if (changed("DELIVERIES")) return () => { void deliveryQueue.value?.refreshQuietly(); };
@@ -3886,119 +3843,15 @@ function onWorkspaceLocation() {
               </table>
             </div>
           </article>
-          <article v-else-if="active.id === 'orders'" class="panel">
-            <div class="panel-heading">
-              <div>
-                <p class="eyebrow">{{ w("Internal logistics") }}</p>
-                <h2>{{ w("Orders and delivery tracking") }}</h2>
-              </div>
-              <button
-                class="secondary"
-                type="button"
-                :aria-disabled="ordersLoading"
-                @click="loadOrders"
-              >
-                <AdminIcon name="refresh" :size="16" :class="{ spinning: ordersLoading }" />
-                {{ w("Refresh") }}
-              </button>
-            </div>
-            <p v-if="ordersError && !ordersLoaded" class="error-text" role="alert">
-              {{ messageText(ordersError) }}
-            </p>
-            <p v-else-if="ordersLoading && !ordersLoaded" role="status">{{ w("Loading orders…") }}</p>
-            <p v-else-if="!displayedOrders.length" role="status">
-              {{ w("No orders to display.") }}
-            </p>
-            <input
-              v-model="orderSearch"
-              type="search"
-              :aria-label="t('Search orders', 'Rechercher des commandes')"
-              :placeholder="w('Search order, customer, route, payment, status')"
-            />
-            <div
-              v-if="displayedOrders.length"
-              class="split-panel orders-split-panel record-split-view"
-            >
-              <div class="table" role="table" :aria-label="w('Order list')">
-                <div class="table-row order-row table-head" role="row">
-                  <span role="columnheader">{{ w("Order") }}</span>
-                  <span role="columnheader">{{ w("Payment") }}</span>
-                  <span role="columnheader">{{ t("Total", "Total") }}</span>
-                  <span role="columnheader">{{ w("Status") }}</span>
-                </div>
-                <button
-                  v-for="order in displayedOrders"
-                  :key="order.id"
-                  class="table-row order-row selectable-row"
-                  :class="{ 'row-selected': selectedOrder?.id === order.id }"
-                  :aria-current="selectedOrder?.id === order.id ? 'true' : undefined"
-                  type="button"
-                  @click="selectedOrderId = order.id; revealStackedRecord($event)"
-                >
-                  <span>
-                    <strong>{{ referenceText(order) }}</strong>
-                    <small
-                      >{{ referenceText(order, "customerId") }} ·
-                      {{ formatAdminCode(order.route, adminLanguage) }}</small
-                    >
-                  </span>
-                  <span>{{ formatAdminCode(order.paymentStatus, adminLanguage) }}</span>
-                  <span>{{ formatAmount(order.totalCfa, "en-US") }} CFA</span>
-                  <span>{{ formatAdminCode(order.orderStatus, adminLanguage) }}</span>
-                </button>
-              </div>
-              <aside v-if="selectedOrder" class="detail-card record-preview" tabindex="-1" :aria-label="w('Order detail')">
-                <p class="eyebrow">{{ w("Order detail") }}</p>
-                <h3>{{ formatAdminCode(selectedOrder.orderStatus, adminLanguage) }}</h3>
-                <p v-if="referenceText(selectedOrder, 'id', '')" class="subtle">
-                  <CopyableReference plain :reference="referenceText(selectedOrder, 'id', '')"
-                    :label="t('Copy order reference', 'Copier la référence de la commande')" />
-                </p>
-                <p v-if="orderStatusMessage(selectedOrder.customerFacingStatus, selectedOrder.orderStatus)" class="subtle">
-                  {{ orderStatusMessage(selectedOrder.customerFacingStatus, selectedOrder.orderStatus) }}
-                </p>
-                <button
-                  class="text-button"
-                  type="button"
-                  @click="openOrder(selectedOrder)"
-                >
-                  {{ t("View order details", "Voir le détail de la commande") }}<AdminIcon
-                    name="chevron_right"
-                    :size="14"
-                  />
-                </button>
-                <dl>
-                  <div>
-                    <dt>{{ t("Service", "Service") }}</dt>
-                    <dd>
-                      {{ formatAdminCode(selectedOrder.serviceLevel, adminLanguage) }} ·
-                      {{ formatAdminCode(selectedOrder.fulfillmentPriority, adminLanguage) }}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>{{ w("Items") }}</dt>
-                    <dd>
-                      {{
-                        formatAmount(selectedOrder.itemSubtotalCfa, "en-US")
-                      }}
-                      CFA
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>{{ w("Delivery") }}</dt>
-                    <dd>
-                      {{ formatAmount(selectedOrder.deliveryFeeCfa, "en-US") }}
-                      CFA
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>{{ w("Provider") }}</dt>
-                    <dd>{{ formatAdminCode(selectedOrder.paymentProvider, adminLanguage) }}</dd>
-                  </div>
-                </dl>
-              </aside>
-            </div>
-          </article>
+          <AdminOrdersWorkspace
+            v-else-if="active.id === 'orders'"
+            ref="ordersWorkspace"
+            :key="currentUser?.id"
+            :request="apiRequest"
+            :active="!workspaceLayer"
+            :online="browserOnline"
+            @open-order="openOrder"
+          />
 
           <RelayAdministrationPanel
             v-else-if="active.id === 'relay' && currentUser"
