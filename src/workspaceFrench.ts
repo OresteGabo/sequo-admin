@@ -184,7 +184,6 @@ const french: Readonly<Record<string, string>> = {
   "Status": "Statut",
   "Open order": "Ouvrir la commande",
   "Open order details": "Ouvrir le détail de la commande",
-  "Overview refreshes every 30 seconds while visible": "La vue d’ensemble s’actualise toutes les 30 secondes tant qu’elle reste visible",
   "Accounts": "Comptes",
   "Users and roles": "Utilisateurs et rôles",
   "Loading users…": "Chargement des utilisateurs…",

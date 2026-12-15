@@ -129,7 +129,10 @@ function riderOptions(field: 'vehicleType' | 'workforceType', selected: string) 
 const vehicleOptions = computed(() => riderOptions('vehicleType', filters.vehicle))
 const workforceOptions = computed(() => riderOptions('workforceType', filters.workforce))
 const visibleRiders = computed(() => filterRiderRoster(roster.value, filters, rider => label(vehicles, riderFilterValue(rider.vehicleType))))
-const selectedRider = computed(() => visibleRiders.value.find(row => row.id === selectedId.value) ?? visibleRiders.value[0])
+const selectedRider = computed(() => roster.value.find(row => row.id === selectedId.value) ?? visibleRiders.value[0])
+watch(filters, () => {
+  if (!visibleRiders.value.some(row => row.id === selectedId.value)) selectedId.value = ''
+})
 const hasFilters = computed(() => Boolean(filters.search.trim() || filters.dispatchStatus || filters.vehicle || filters.workforce))
 const summary = computed(() => [
   { filter: '' as const, label: t('All riders', 'Tous les livreurs'), icon: 'groups', count: roster.value.length },
@@ -157,11 +160,12 @@ function selectSummary(dispatchStatus: DispatchStatus | '' = '') {
 async function load() {
   const version = ++requestVersion
   loading.value = true
-  failed.value = null
   try {
     const data = await readRiderRoster(props.request)
     if (version === requestVersion) {
+      selectedId.value = selectedRider.value?.id ?? ''
       roster.value = data
+      failed.value = null
       loaded.value = true
     }
   } catch (failure) {
@@ -175,14 +179,17 @@ async function load() {
 
 watch(() => props.request, () => {
   roster.value = []
+  failed.value = null
   loaded.value = false
   selectedId.value = ''
   void load()
 }, { immediate: true })
-watch(() => props.refreshKey, () => {
-  if (!loading.value) void load()
-})
+function refreshQuietly() {
+  if (!loading.value) return load()
+}
+watch(() => props.refreshKey, () => { void refreshQuietly() })
 onBeforeUnmount(() => { requestVersion++ })
+defineExpose({ refreshQuietly })
 </script>
 
 <template>
@@ -201,7 +208,7 @@ onBeforeUnmount(() => { requestVersion++ })
       </button>
     </div>
 
-    <div v-if="loaded && roster.length" class="roster-filters">
+    <div v-if="loaded" class="roster-filters">
       <label class="roster-search">
         {{ t('Search', 'Recherche') }}
         <input v-model="filters.search" type="search" :placeholder="t('Name, reference or vehicle', 'Nom, référence ou véhicule')" />
@@ -240,15 +247,14 @@ onBeforeUnmount(() => { requestVersion++ })
             {{ t(count(visibleRiders.length) + ' of ' + count(roster.length), count(visibleRiders.length) + ' sur ' + count(roster.length)) }}
           </p>
         </header>
-        <div v-if="failed" class="roster-load-error">
+        <div v-if="failed && !loaded" class="roster-load-error">
           <p class="error-text" role="alert">
             {{ failed() }}
-            <template v-if="roster.length">{{ t('Showing the last loaded roster.', 'La dernière liste chargée reste affichée.') }}</template>
           </p>
           <button type="button" class="secondary" :disabled="loading" @click="load">
             <AdminIcon name="refresh" :size="16" />{{ t('Retry', 'Réessayer') }}
           </button>
-          <button v-if="!loaded" type="button" class="text-button" @click="emit('openDirectory')">
+          <button type="button" class="text-button" @click="emit('openDirectory')">
             {{ t('Open rider directory', 'Ouvrir le répertoire des livreurs') }}
           </button>
         </div>
@@ -300,6 +306,9 @@ onBeforeUnmount(() => { requestVersion++ })
             </tbody>
           </table>
         </div>
+        <p v-if="failed && loaded" class="subtle" role="status">
+          {{ t('The rider roster could not be refreshed. Showing the last loaded roster.', 'Impossible d’actualiser la liste des livreurs. La dernière liste chargée reste affichée.') }}
+        </p>
       </section>
 
       <aside v-if="selectedRider" class="panel roster-profile record-preview" tabindex="-1" :aria-labelledby="selectedHeadingId">

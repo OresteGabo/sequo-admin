@@ -25,7 +25,8 @@ const canOperateHandoffs = computed(() => hasAdminRole(props.roles, 'ADMIN'))
 const emit = defineEmits<{ changed: []; openControl: [id: string, values: Record<string, unknown>]; openAccount: [userId: string] }>()
 const storageKey = `sequo_relay_admin_pending:${props.actorId}`
 const rows = ref<RelaySite[]>([]), selected = ref<RelaySetup | null>(null), siteId = ref(''), error = ref<(() => string) | null>(null), notice = ref(false), busy = ref(false), stale = ref(true)
-const backgroundReading = ref(false)
+const lockerRefreshing = ref(false)
+const lockerRefreshFailed = ref(false)
 const directoryLoaded = ref(false)
 const switcherOpen = ref(false)
 const directoryRefreshing = ref(false)
@@ -213,6 +214,7 @@ function backToSites() {
   siteId.value = ''
   operationsTab.value = null
   directoryView.value = 'sites'
+  void refreshSwitcher()
   void nextTick(() => directoryHeading.value?.focus())
 }
 function clearReceipt() {
@@ -222,15 +224,16 @@ function clearReceipt() {
 }
 watch(missionId, clearReceipt)
 let disposed = false
+let foregroundVersion = 0
 onUnmounted(() => { disposed = true })
 function restore(): RelayIntent | null {
   try { const value: unknown = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null'); return validRelayIntent(value, props.actorId) ? value : null } catch { return null }
 }
 function save(intent: RelayIntent | null) { pending.value = intent; if (intent) sessionStorage.setItem(storageKey, JSON.stringify(intent)); else sessionStorage.removeItem(storageKey) }
-async function run(action: () => Promise<void>, reading = false, automatic = false) {
+async function run(action: () => Promise<void>, reading = false) {
   if (busy.value) return
-  busy.value = true; backgroundReading.value = automatic; error.value = null
-  if (!automatic) notice.value = false
+  foregroundVersion++
+  busy.value = true; error.value = null; notice.value = false
   try { await action() } catch (failure) {
     if (!disposed) {
       stale.value = true
@@ -247,10 +250,7 @@ async function run(action: () => Promise<void>, reading = false, automatic = fal
     }
   }
   finally {
-    if (!disposed) {
-      busy.value = false
-      backgroundReading.value = false
-    }
+    if (!disposed) busy.value = false
   }
 }
 let directoryRequest: Promise<RelaySite[]> | undefined
@@ -260,6 +260,10 @@ function fetchSites() {
   })
   return directoryRequest
 }
+function initializeSiteFields(site: RelaySite) {
+  name.value = site.name; latitude.value = String(site.latitude ?? ''); longitude.value = String(site.longitude ?? '')
+  city.value = site.city ?? ''; neighborhood.value = site.neighborhood ?? ''; landmark.value = site.landmark ?? ''
+}
 async function load(id = siteId.value) {
   stale.value = true
   if (selected.value?.site.id !== id) selected.value = null
@@ -268,21 +272,22 @@ async function load(id = siteId.value) {
   if (disposed) return
   rows.value = checkedSites; directoryLoaded.value = true
   selected.value = checkedDetail; stale.value = false; siteId.value = checkedDetail?.site.id ?? ''
+  lockerRefreshFailed.value = false
   const current = checkedDetail
-  if (current) {
-    name.value = current.site.name; latitude.value = String(current.site.latitude ?? ''); longitude.value = String(current.site.longitude ?? '')
-    city.value = current.site.city ?? ''; neighborhood.value = current.site.neighborhood ?? ''; landmark.value = current.site.landmark ?? ''
-  }
+  if (current) initializeSiteFields(current.site)
   if (pending.value?.operationId && current && relayConfirmed(current, pending.value)) { save(null); notice.value = true; emit('changed') }
 }
 function refresh() { void run(() => load(), true) }
 async function refreshSwitcher() {
   if (directoryRefreshing.value) return
   directoryRefreshing.value = true
-  directoryRefreshFailed.value = false
   try {
     const sites = await fetchSites()
-    if (!disposed) rows.value = sites
+    if (!disposed) {
+      rows.value = sites
+      directoryLoaded.value = true
+      directoryRefreshFailed.value = false
+    }
   } catch {
     if (!disposed) directoryRefreshFailed.value = true
   } finally {
@@ -293,20 +298,53 @@ function setSwitcherOpen(open: boolean) {
   switcherOpen.value = open
   if (open) void refreshSwitcher()
 }
-function refreshLockerInventory() {
+async function refreshSiteSnapshot(pane: RelayTab) {
   const id = selected.value?.site.id
-  if (!id || tab.value !== 'slots' || slotDialog.value?.open || pending.value || navigationLocked.value) return
-  void run(async () => {
+  const version = foregroundVersion
+  const canRefresh = () => !disposed && !busy.value && tab.value === pane && !slotDialog.value?.open &&
+    (pane !== 'site' || !siteEditorOpen.value) &&
+    (pane !== 'receive' || (!depositSlotId.value && !physicalReceipt.value && !receiptReason.value.trim())) &&
+    !pending.value && !navigationLocked.value && selected.value?.site.id === id && version === foregroundVersion
+  if (!id || lockerRefreshing.value || !canRefresh()) return
+  lockerRefreshing.value = true
+  try {
     const snapshot = await props.request<RelaySetup>(`/api/admin/web/relay-sites/${encodeURIComponent(id)}/setup`)
-    if (disposed || selected.value?.site.id !== id) return
-    selected.value = parseRelaySetup(snapshot, id)
+    if (!canRefresh()) return
+    const detail = parseRelaySetup(snapshot, id)
+    selected.value = detail
+    if (pane === 'site') initializeSiteFields(detail.site)
     stale.value = false
-  }, true, true)
+    lockerRefreshFailed.value = false
+  } catch {
+    if (canRefresh()) lockerRefreshFailed.value = true
+  } finally {
+    if (!disposed) lockerRefreshing.value = false
+  }
 }
+function refreshLockerInventory() { return refreshSiteSnapshot('slots') }
 watch(() => props.refreshKey, () => {
   if (switcherOpen.value) void refreshSwitcher()
   else refreshLockerInventory()
 })
+const showingLiveView = computed(() => !inSiteWorkspace.value || switcherOpen.value ||
+  Boolean(selected.value && (operationsTab.value === tab.value || tab.value !== 'handoffs')))
+function refreshLive(): 'parcel-summary' | 'parcel-controls' | undefined {
+  if (disposed || busy.value || pending.value || navigationLocked.value) return
+  if (!inSiteWorkspace.value) {
+    if (directoryView.value === 'parcels') return 'parcel-summary'
+    if (directoryView.value === 'controls') return 'parcel-controls'
+    void refreshSwitcher()
+    return
+  }
+  if (switcherOpen.value) {
+    void refreshSwitcher()
+    return
+  }
+  if (operationsTab.value === tab.value) return 'parcel-controls'
+  if (tab.value === 'slots' || tab.value === 'site' || tab.value === 'receive' || tab.value === 'activity') {
+    void refreshSiteSnapshot(tab.value)
+  }
+}
 function handoffChanged() {
   refresh()
   emit('changed')
@@ -451,7 +489,7 @@ function openLockers(id: string) {
   if (selected.value?.site.id === id) openControl('relay-logical-slots')
   else void openSite(id, 'relay-logical-slots')
 }
-defineExpose({ openSite, openLockers, showOperations, handoffWorking });
+defineExpose({ openSite, openLockers, showOperations, handoffWorking, refreshLive, showingLiveView });
 </script>
 <template>
   <section class="relay-administration">
@@ -536,7 +574,7 @@ defineExpose({ openSite, openLockers, showOperations, handoffWorking });
       <template v-if="selected">{{ t('Showing the last loaded site details.', 'Les dernières informations chargées sur le site restent affichées.') }}</template>
     </p>
     <p v-if="notice" role="status" class="relay-message">{{ t('Action confirmed in the history.', 'Action confirmée dans l’historique.') }}</p>
-    <p v-if="busy && !backgroundReading" role="status" class="relay-message">{{ t('Loading relay point…', 'Chargement du point relais…') }}</p>
+    <p v-if="busy" role="status" class="relay-message">{{ t('Loading relay point…', 'Chargement du point relais…') }}</p>
     <div v-if="pending" class="pending">
       <strong>{{ t('Unconfirmed saved action:', 'Action enregistrée à confirmer :') }} {{ t(...actionLabels[pending.action]) }}</strong>
       <p>{{ t('Relay point', 'Point relais') }} {{ selected ? relayReference(selected.site) : t('Selected relay point', 'Point relais sélectionné') }}{{ t('. Refresh or retry before editing.', '. Actualisez ou réessayez avant de modifier.') }}</p>
@@ -561,6 +599,9 @@ defineExpose({ openSite, openLockers, showOperations, handoffWorking });
         @manage-grid="grid => openLockerEditor({ kind: 'grid', grid })"
         @manage-slot="(slot, mode) => openLockerEditor({ kind: mode, slot })"
         @show-parcels="openControl('relay-parcels')" />
+      <p v-if="lockerRefreshFailed" class="relay-empty subtle" role="status">
+        {{ t('Locker status could not be refreshed. Showing the last loaded status.', 'Impossible d’actualiser l’état des casiers. Le dernier état chargé reste affiché.') }}
+      </p>
       <footer class="relay-footer">{{ t('Physical locker access is managed on site.', 'L’accès physique aux casiers est géré sur place.') }}</footer>
     </section>
 

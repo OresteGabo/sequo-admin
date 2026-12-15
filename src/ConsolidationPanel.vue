@@ -45,12 +45,14 @@ const finalHandoff = ref<FinalHandoff | null>(null)
 const finalHandoffNote = ref('')
 const finalHandoffLoadFailed = ref(false)
 const busy = ref(false)
+const liveRefreshing = ref(false)
 const stale = ref(true)
 const pending = ref<PendingAction | null>(null)
 const mayRevise = ref(false)
 const error = ref<(() => string) | null>(null)
 const message = ref<(() => string) | null>(null)
 let disposed = false
+let foregroundVersion = 0
 onUnmounted(() => { disposed = true })
 const timestamp = (value: string | null | undefined) => value ? formatAdminDateTime(value) : '—'
 const groupingStatuses: Record<string, readonly [string, string]> = {
@@ -139,17 +141,22 @@ function selectManifest(manifest: Manifest | null) {
   selected.value = manifest
   if (changed || manifest?.finalPackageId) finalPackageId.value = manifest?.finalPackageId ?? ''
 }
+async function readReceiptReadiness(manifest: Manifest) {
+  if (manifest.status !== 'ReadyForSequoPickup') return new Set<string>()
+  const pickedUp = await props.request<ReceiptMission[]>('/api/delivery/missions?status=PICKED_UP_FROM_SELLER')
+  return new Set(pickedUp.flatMap(mission =>
+    mission.orderId === manifest.orderId && mission.destinationType === 'SEQUO_CONSOLIDATION' &&
+    mission.status === 'PICKED_UP_FROM_SELLER' && mission.pickupAt && mission.merchantSubOrderId ? [mission.merchantSubOrderId] : []))
+}
 async function refreshReceiptReadiness() {
   const manifest = selected.value
   readyReceipts.value = new Set()
   receiptReadFailed.value = false
   if (manifest?.status !== 'ReadyForSequoPickup') return
   try {
-    const pickedUp = await props.request<ReceiptMission[]>('/api/delivery/missions?status=PICKED_UP_FROM_SELLER')
+    const ready = await readReceiptReadiness(manifest)
     if (disposed || selected.value?.manifestId !== manifest.manifestId) return
-    readyReceipts.value = new Set(pickedUp.flatMap(mission =>
-      mission.orderId === manifest.orderId && mission.destinationType === 'SEQUO_CONSOLIDATION' &&
-      mission.status === 'PICKED_UP_FROM_SELLER' && mission.pickupAt && mission.merchantSubOrderId ? [mission.merchantSubOrderId] : []))
+    readyReceipts.value = ready
   } catch {
     if (!disposed && selected.value?.manifestId === manifest.manifestId) receiptReadFailed.value = true
   }
@@ -181,6 +188,7 @@ async function viewManifest(manifest: Manifest) {
 }
 async function run(operation: () => Promise<void>) {
   if (busy.value) return
+  foregroundVersion++
   busy.value = true; error.value = null; message.value = null; mayRevise.value = false
   try {
     await operation()
@@ -213,6 +221,44 @@ async function refresh() {
   if (pending.value) {
     if (pending.value.applied()) pending.value = null
     else mayRevise.value = pending.value.canRevise?.() ?? true
+  }
+}
+async function refreshDeliveries() {
+  if (disposed || busy.value || pending.value || liveRefreshing.value) return
+  const version = foregroundVersion
+  const previous = selected.value
+  const canApply = () => !disposed && !busy.value && !pending.value && version === foregroundVersion
+  liveRefreshing.value = true
+  try {
+    const groups = await props.request<Manifest[]>('/api/consolidations')
+    if (!canApply()) return
+    manifests.value = groups
+    if (!previous) return
+    const manifest = groups.find(item => item.manifestId === previous.manifestId)
+    if (!manifest) return
+    const [ready, handoff] = await Promise.all([
+      readReceiptReadiness(manifest),
+      manifest.status === 'Dispatched'
+        ? props.request<FinalHandoff>(finalHandoffPath(manifest.manifestId))
+        : Promise.resolve(null),
+    ])
+    if (!canApply()) return
+    const previousHandoff = finalHandoff.value
+    // Keep an in-progress custody note attached to the rider assignment it was entered for.
+    if (finalHandoffNote.value.trim() && (handoff?.pickupAt || handoff?.courierId !== previousHandoff?.courierId ||
+      handoff?.assignmentAttempt !== previousHandoff?.assignmentAttempt || handoff?.holder !== previousHandoff?.holder)) return
+    selected.value = manifest
+    readyReceipts.value = ready
+    receiptReadFailed.value = false
+    finalHandoff.value = handoff
+    finalHandoffLoadFailed.value = false
+    if (!finalPackageId.value.trim() || finalPackageId.value === previous.finalPackageId) {
+      finalPackageId.value = manifest.finalPackageId ?? ''
+    }
+  } catch {
+    // The operator keeps the last snapshot and their drafts if a background read fails.
+  } finally {
+    liveRefreshing.value = false
   }
 }
 async function execute(action: PendingAction) {
@@ -334,7 +380,7 @@ onMounted(() => { void run(async () => {
   }
 }) })
 
-defineExpose({ busy })
+defineExpose({ busy, refreshDeliveries })
 </script>
 
 <template>

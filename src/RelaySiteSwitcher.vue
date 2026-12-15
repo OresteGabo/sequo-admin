@@ -139,9 +139,6 @@ watch(() => props.disabled, disabled => { if (disabled) close() })
           :placeholder="t('Search by name or area', 'Rechercher par nom ou quartier')" />
       </div>
       <p v-if="refreshing" class="sr-only" role="status">{{ t('Updating locker counts…', 'Actualisation du nombre de casiers…') }}</p>
-      <p v-if="refreshFailed" class="relay-site-switcher-message" role="status">
-        {{ t('Locker counts could not be refreshed.', 'Impossible d’actualiser le nombre de casiers.') }}
-      </p>
       <ul v-if="filteredSites.length" ref="optionList" class="relay-site-switcher-list">
         <li v-for="site in filteredSites" :key="site.id">
           <button type="button" class="relay-site-switcher-option" :data-site-id="site.id"
@@ -164,6 +161,9 @@ watch(() => props.disabled, disabled => { if (disabled) close() })
       </ul>
       <p v-else-if="!refreshing" class="relay-site-switcher-message" role="status">
         {{ t('No relay points found.', 'Aucun point relais trouvé.') }}
+      </p>
+      <p v-if="refreshFailed" class="relay-site-switcher-message" role="status">
+        {{ t('Locker counts could not be refreshed.', 'Impossible d’actualiser le nombre de casiers.') }}
       </p>
     </section>
   </div>

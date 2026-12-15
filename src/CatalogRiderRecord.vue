@@ -85,7 +85,15 @@ function openHistoryMission(row: Record<string, unknown>) {
   if (typeof row.id === 'string' && row.id) emit('openMission', row.id)
 }
 
-defineExpose({ working })
+const liveRiderControls = ['courier-detail', 'courier-availability', 'rider-delivery-history']
+const showingLiveRiderData = computed(() => liveRiderControls.includes(controlId.value))
+function refreshRiderData() {
+  return controls.value?.refreshQuietly(liveRiderControls)
+}
+function refreshVisible() {
+  return controls.value?.refreshQuietly()
+}
+defineExpose({ working, refreshRiderData, refreshVisible, showingLiveRiderData })
 </script>
 
 <template>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { AdminDisplayError, displayAdminError } from './adminErrors'
+import { AdminDisplayError, AdminRequestError, displayAdminError } from './adminErrors'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, useId, watch } from "vue";
 import { accountAccessShortcut, canChangeAccountAccess, canManageAccount, grantableRoles, hasAdminRole, isOwner } from "./adminPermissions";
 import AdminActionReasonField from "./AdminActionReasonField.vue";
@@ -73,11 +73,15 @@ const readValues = reactive<AdminControlValues>({});
 const actionValues = reactive<AdminControlValues>({});
 const records = ref<Record<string, unknown>[]>([]);
 const selectedRecord = ref<Record<string, unknown> | null>(null);
+const workspacePanel = ref<HTMLElement | null>(null);
 const loading = ref(false);
+const refreshing = ref(false);
+const refreshFailed = ref(false);
 const busy = ref(false);
+const readErrorMessage = ref<(() => string) | null>(null);
 const errorMessage = ref<(() => string) | null>(null);
 const noticeMessage = ref<(() => string) | null>(null);
-const error = computed(() => errorMessage.value?.() ?? "");
+const error = computed(() => errorMessage.value?.() ?? readErrorMessage.value?.() ?? "");
 const notice = computed(() => noticeMessage.value?.() ?? "");
 const search = ref("");
 const isRecordView = computed(() => scopedRecord.value || selected.value?.read?.shape === "record");
@@ -125,6 +129,9 @@ const lastReadTime = computed(() => lastReadAt.value === undefined ? "" : new Da
   t("en-US", "fr-FR"), { hour: "2-digit", minute: "2-digit" },
 ));
 let generation = 0;
+let readVersion = 0;
+let requestedPath: string | undefined;
+let loadedPath: string | undefined;
 const actions = computed(() =>
   selected.value?.actions.filter((item) => !props.actionIds || props.actionIds.includes(item.id) || pending.value?.actionId === item.id) ?? [],
 );
@@ -652,56 +659,97 @@ async function openQuickAccessAction() {
   await nextTick();
   actionForm.value?.querySelector<HTMLTextAreaElement>('textarea[name="reason"]')?.focus();
 }
-async function refresh() {
+function clearReadSnapshot() {
+  records.value = [];
+  selectedRecord.value = null;
+  loadedProductId.value = "";
+  loadedMerchantId.value = "";
+  lastReadAt.value = undefined;
+  refreshFailed.value = false;
+  loadedPath = undefined;
+}
+function refresh() {
+  return refreshRecords(false);
+}
+function refreshQuietly(controlIds?: readonly string[]) {
+  if (controlIds && !controlIds.includes(selected.value?.id ?? "")) return;
+  return refreshRecords(true);
+}
+async function refreshRecords(automatic: boolean) {
   const service = selected.value;
-  if (props.actionOnly || !service?.supported || !service.read || loading.value || busy.value || negotiationReferencePending.value)
+  if (props.actionOnly || !service?.supported || !service.read || working.value || negotiationReferencePending.value)
     return;
-  const requestGeneration = generation;
   const parameters = structuredClone({ ...readValues });
+  let path: string;
   try {
-    buildAdminControlRequest(service.id, null, readValues);
+    path = buildAdminControlRequest(service.id, null, parameters).path;
   } catch (failure) {
-    errorMessage.value = () => displayAdminError(failure, t("Choose a record to continue.", "Sélectionnez un dossier pour continuer."));
+    if (!automatic) readErrorMessage.value = () => displayAdminError(failure, t("Choose a record to continue.", "Sélectionnez un dossier pour continuer."));
     return;
   }
-  loading.value = true;
-  errorMessage.value = null;
+  if (automatic && path !== requestedPath) return;
+  if ((loading.value || refreshing.value) && path === requestedPath) return;
+
+  const quiet = path === loadedPath;
+  const requestGeneration = generation;
+  const requestVersion = ++readVersion;
+  const requestIsCurrent = () => requestGeneration === generation && requestVersion === readVersion;
+  const filtersAreCurrent = () => JSON.stringify(parameters) === JSON.stringify({ ...readValues });
+  requestedPath = path;
+  loading.value = !quiet;
+  refreshing.value = quiet;
+  readErrorMessage.value = null;
+  if (!quiet) {
+    clearReadSnapshot();
+    errorMessage.value = null;
+  }
   try {
     const response = await readAdminControl(
       service.id,
       parameters,
       props.request,
     );
-    if (requestGeneration !== generation) return;
-    if (JSON.stringify(parameters) !== JSON.stringify({ ...readValues }))
-      return;
+    if (!requestIsCurrent() || !filtersAreCurrent() || working.value) return;
+    const focused = document.activeElement;
     records.value = scopedRows(response.rows, service.read.rowId);
-    const oldId =
-      selectedRecord.value &&
-      rowKey(readAt(selectedRecord.value, service.read.rowId));
+    const previous = selectedRecord.value;
+    const oldId = previous && rowKey(readAt(previous, service.read.rowId));
     const sameRecord = records.value.find(
       (row) => rowKey(readAt(row, service.read!.rowId)) === oldId,
     );
     const singleRecord = service.read.shape === "record" || !!props.recordId;
-    selectedRecord.value = sameRecord ?? (singleRecord ? records.value[0] ?? null : null);
+    selectedRecord.value = sameRecord ?? (singleRecord ? records.value[0] ?? null : quiet ? previous : null);
     if (!sameRecord && !pending.value && action.value && singleRecord) {
       reset(actionValues, action.value.fields, selectedRecord.value);
     }
+    refreshFailed.value = false;
+    loadedPath = path;
     lastReadAt.value = Date.now();
     loadedProductId.value =
       typeof parameters.productId === "string" ? parameters.productId : "";
     loadedMerchantId.value =
       typeof parameters.merchantId === "string" ? parameters.merchantId : "";
     if (!pending.value) uncertain.value = false;
+    if (quiet && focused instanceof HTMLElement && workspacePanel.value?.contains(focused)) {
+      void nextTick(() => {
+        if (requestIsCurrent() && focused.isConnected && focused.getClientRects().length && document.activeElement === document.body)
+          focused.focus({ preventScroll: true });
+      });
+    }
   } catch (failure) {
-    if (requestGeneration !== generation) return;
-    records.value = [];
-    selectedRecord.value = null;
-    loadedProductId.value = "";
-    loadedMerchantId.value = "";
-    errorMessage.value = () => displayAdminError(failure, t("Could not load these records. Try again.", "Impossible de charger ces dossiers. Réessayez."));
+    if (!requestIsCurrent() || !filtersAreCurrent()) return;
+    const accessDenied = failure instanceof AdminRequestError && (failure.status === 401 || failure.status === 403);
+    if (quiet && !accessDenied) {
+      refreshFailed.value = true;
+      return;
+    }
+    clearReadSnapshot();
+    readErrorMessage.value = () => displayAdminError(failure, t("Could not load these records. Try again.", "Impossible de charger ces dossiers. Réessayez."));
   } finally {
-    if (requestGeneration === generation) loading.value = false;
+    if (requestIsCurrent()) {
+      loading.value = false;
+      refreshing.value = false;
+    }
   }
 }
 function prepareAction() {
@@ -782,6 +830,10 @@ async function confirmAction() {
   )
     return;
   const requestGeneration = generation;
+  if (refreshing.value) {
+    readVersion++;
+    refreshing.value = false;
+  }
   busy.value = true;
   confirmationOpen.value = false;
   errorMessage.value = null;
@@ -850,10 +902,12 @@ async function confirmAction() {
 function activateService(service?: AdminControlDescriptor) {
   generation++;
   loading.value = false;
+  refreshing.value = false;
   busy.value = false;
-  records.value = [];
-  selectedRecord.value = null;
+  clearReadSnapshot();
+  requestedPath = undefined;
   search.value = "";
+  readErrorMessage.value = null;
   errorMessage.value = null;
   noticeMessage.value = null;
   result.value = null;
@@ -862,9 +916,6 @@ function activateService(service?: AdminControlDescriptor) {
   confirmationOpen.value = false;
   completed.value = false;
   pending.value = null;
-  loadedProductId.value = "";
-  loadedMerchantId.value = "";
-  lastReadAt.value = undefined;
   reset(readValues, service?.read?.fields);
   if (service?.id === props.initialControl) Object.assign(readValues, props.initialValues);
   Object.assign(readValues, props.recordValues);
@@ -963,13 +1014,14 @@ watch(
 watch(
   () => props.refreshKey,
   () => {
-    if (!busy.value && !confirmationOpen.value) void refresh();
+    void refreshQuietly();
   },
 );
 onBeforeUnmount(() => {
   generation++;
 });
-defineExpose({ refresh, openControl, working });
+const activeControlId = computed(() => selected.value?.id ?? "");
+defineExpose({ refresh, refreshQuietly, openControl, working, activeControlId });
 </script>
 
 <template>
@@ -1023,7 +1075,7 @@ defineExpose({ refresh, openControl, working });
         ><AdminIcon name="chevron_right" :size="16" />
       </button>
     </div>
-    <article v-if="selected" class="panel control-workspace">
+    <article v-if="selected" ref="workspacePanel" class="panel control-workspace">
       <div v-if="!actionOnly" class="panel-heading">
         <div>
           <h3>
@@ -1035,16 +1087,18 @@ defineExpose({ refresh, openControl, working });
           </h3>
           <p v-if="!deliveryMission">{{ controlCopy(selected.description) }}</p>
         </div>
-        <div v-if="deliveryMission || isRecordView" class="record-refresh">
-          <span v-if="lastReadTime" class="subtle">{{ t("Updated", "Mis à jour à") }} {{ lastReadTime }}</span>
-          <button v-if="!orderLookup" class="icon-button secondary" type="button" :disabled="loading || busy"
+        <div v-if="lastReadTime || ((deliveryMission || isRecordView) && !orderLookup)" class="record-refresh">
+          <span v-if="refreshFailed" class="subtle control-refresh-status" role="status">
+            {{ t("Refresh failed. Showing last loaded data.", "Échec de l’actualisation. Affichage des dernières données chargées.") }}
+          </span>
+          <span v-else-if="lastReadTime" class="subtle">{{ t("Updated", "Mis à jour à") }} {{ lastReadTime }}</span>
+          <button v-if="(deliveryMission || isRecordView) && !orderLookup" class="icon-button secondary" type="button" :disabled="loading || busy"
             :aria-label="deliveryMission ? t('Refresh delivery details', 'Actualiser le détail de la livraison')
               : isOrderDetail ? t('Refresh order details', 'Actualiser le détail de la commande')
               : t('Refresh service records', 'Actualiser les dossiers')" @click="refresh">
             <AdminIcon name="refresh" :size="17" :class="{ spinning: loading }" />
           </button>
         </div>
-        <span v-else-if="lastReadTime" class="subtle">{{ t("Updated", "Mis à jour à") }} {{ lastReadTime }}</span>
       </div>
       <div v-if="!selected.supported" class="empty-state compact-empty">
         <AdminIcon name="lock" :size="28" />

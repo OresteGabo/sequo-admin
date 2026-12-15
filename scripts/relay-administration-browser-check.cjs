@@ -68,6 +68,7 @@ const snapshot = (row = site, lockers = slots, banks = grids, events = history) 
   slots: lockers.map(slot => ({ ...slot, acceptsDeposits: depositReady(slot, banks) })),
 });
 const setupReads = [];
+let heldSetupRead;
 let directoryReads = 0;
 const stamp = () => new Date(Date.parse(now) + ++revision * 1000).toISOString();
 
@@ -102,6 +103,11 @@ function reply(request) {
     if (failReadback && writes.length > 0) {
       failReadback = false;
       return json({ message: "Fixture readback unavailable" }, 503);
+    }
+    if (heldSetupRead) {
+      const read = heldSetupRead;
+      heldSetupRead = undefined;
+      return read.then(status => status === 503 ? json({}, status) : json(snapshot()));
     }
     return json(snapshot());
   }
@@ -237,7 +243,23 @@ const server = http.createServer((request, response) => {
         return request.abort().catch(() => {});
       });
     });
-    await page.evaluateOnNewDocument(() => sessionStorage.setItem("sequo_admin_access_token", "admin-fixture"));
+    await page.evaluateOnNewDocument(() => {
+      sessionStorage.setItem("sequo_admin_access_token", "admin-fixture");
+      const currentTime = Date.now.bind(Date);
+      let elapsed = 0;
+      let hidden = false;
+      Date.now = () => currentTime() + elapsed;
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true, get: () => hidden ? "hidden" : "visible",
+      });
+      window.fixtureReturnToStaleTab = () => {
+        hidden = true;
+        document.dispatchEvent(new Event("visibilitychange"));
+        elapsed += 61_000;
+        hidden = false;
+        document.dispatchEvent(new Event("visibilitychange"));
+      };
+    });
     const scope = ".relay-administration";
     const pending = () => page.evaluate(() => JSON.parse(sessionStorage.getItem("sequo_relay_admin_pending:admin-fixture")));
     const idle = () => page.waitForFunction(() => {
@@ -407,7 +429,26 @@ const server = http.createServer((request, response) => {
     stored.hasRecordedCustody = false;
     stored.parcelReference = null;
     stored.updatedAt = stamp();
-    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    const pauseGrid = `${mainGrid} .locker-group-heading button`;
+    await page.focus(pauseGrid);
+    let releaseSetupRead;
+    heldSetupRead = new Promise(resolve => { releaseSetupRead = resolve; });
+    const refreshingLocker = page.waitForRequest(request =>
+      new URL(request.url()).pathname === "/api/admin/web/relay-sites/site-A/setup");
+    await page.evaluate(() => window.fixtureReturnToStaleTab());
+    try {
+      await refreshingLocker;
+      assert.equal(await page.$eval(pauseGrid, node => document.activeElement === node && !node.disabled), true,
+        "Reading the selected relay point must leave the focused locker action available");
+      assert.match(await page.$eval(inspector, node => node.textContent), /Locker B1/);
+    } finally {
+      releaseSetupRead(503);
+    }
+    await page.waitForFunction(() => [...document.querySelectorAll("#relay-panel-slots [role=status]")]
+      .some(node => node.textContent.includes("Locker status could not be refreshed")));
+    assert.equal(await page.$eval(pauseGrid, node => document.activeElement === node && !node.disabled), true);
+    assert.match(await page.$eval(inspector, node => node.textContent), /Locker B1/);
+    await page.evaluate(() => window.fixtureReturnToStaleTab());
     await page.waitForFunction(() => document.querySelector("#relay-locker-details")?.textContent.includes("Restore locker"));
     assert.match(await page.$eval(inspector, node => node.textContent), /Locker B1/);
     await click("Restore locker", inspector);
@@ -473,7 +514,7 @@ const server = http.createServer((request, response) => {
     await click("Refresh relay point");
     await page.waitForFunction(() => !document.querySelector(".relay-administration"));
     assert.deepEqual(errors, []);
-    console.log("PASS: Relay workspace, hub switching and live counts, real status on the locker grid, site-scoped pause and resume, reasons, occupied locker issue, preserved parcel, automatic refresh, repair, bilingual labels, physical receipt retry, activity and expired-session clearing.");
+    console.log("PASS: Relay workspace, hub switching and live counts, real status on the locker grid, site-scoped pause and resume, reasons, occupied locker issue, preserved parcel, stale-tab refresh, repair, bilingual labels, physical receipt retry, activity and expired-session clearing.");
 
   } finally {
     await browser.close();

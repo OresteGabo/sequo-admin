@@ -26,7 +26,9 @@ const layer = ref<WorkspaceLayer | null>(null)
 const canWriteCooperative = computed(() => cooperatives.value && hasAdminAccess(props.roles))
 const form = ref<InstanceType<typeof AdminCooperativeForm> | null>(null)
 const notice = ref<(() => string)>()
+const directory = ref<InstanceType<typeof OperationsControlPanel>>()
 const detail = ref<InstanceType<typeof OperationsControlPanel> | null>(null)
+const policy = ref<InstanceType<typeof BenefitPolicyPanel>>()
 const heading = ref<HTMLElement | null>(null)
 const working = computed(() => Boolean(form.value?.busy || detail.value?.working))
 let returnFocus: HTMLElement | null = null
@@ -84,8 +86,23 @@ function close() {
   }
   layer.value = null
   notice.value = undefined
+  void directory.value?.refreshQuietly()
   void nextTick(() => returnFocus?.focus())
 }
+function refreshDeliveries() {
+  if (layer.value?.kind === 'grouped') return detail.value?.refreshQuietly(['consolidations'])
+}
+const showingGroupedDeliveries = computed(() => layer.value?.kind === 'grouped')
+function refreshVisible() {
+  if (!layer.value) {
+    void directory.value?.refreshQuietly()
+    return
+  }
+  if (layer.value.kind === 'create' || layer.value.kind === 'members') return
+  void detail.value?.refreshQuietly()
+  void policy.value?.refresh()
+}
+defineExpose({ refreshDeliveries, refreshVisible, showingGroupedDeliveries })
 </script>
 
 <template>
@@ -98,6 +115,7 @@ function close() {
       <button class="secondary" type="button" @click="open({ kind: 'policy' })">{{ t('Subscription and referral policy', 'Politique d’abonnement et de parrainage') }}</button>
     </div>
     <OperationsControlPanel
+      ref="directory"
       :category="category"
       :control-ids="[directoryControl]"
       :action-ids="[]"
@@ -155,6 +173,7 @@ function close() {
     </OperationsControlPanel>
     <BenefitPolicyPanel
       v-if="benefits"
+      ref="policy"
       :request="request"
       :plan-id="layer.kind === 'record' ? layer.id : undefined"
       :refresh-key="refreshKey"

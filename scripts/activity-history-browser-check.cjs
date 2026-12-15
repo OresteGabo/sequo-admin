@@ -113,15 +113,6 @@ async function run() {
     })
     await page.evaluateOnNewDocument(() => {
       sessionStorage.setItem('sequo_admin_access_token', 'fixture-access')
-      const schedule = window.setTimeout
-      window.setTimeout = (callback, delay, ...args) => {
-        const timer = schedule.call(window, callback, delay, ...args)
-        if (delay === 30_000) window.runWorkspacePoll = () => {
-          window.clearTimeout(timer)
-          callback(...args)
-        }
-        return timer
-      }
     })
     await page.goto(`${origin}/#audit`)
 
@@ -199,10 +190,10 @@ async function run() {
     await setField('Until', '2026-03-06T00:00')
     await Promise.all([
       page.waitForResponse(response => new URL(response.url()).pathname === activityPath && response.ok()),
-      page.evaluate(() => window.runWorkspacePoll()),
+      page.$eval('[aria-label="Refresh workspace"]', button => button.click()),
     ])
     assert.equal(requests.at(-1).params.page, '1')
-    assert.equal(requests.at(-1).params.since, undefined, 'Polling must keep using the applied filters')
+    assert.equal(requests.at(-1).params.since, undefined, 'Workspace refresh must keep using the applied filters')
     assert.equal(await page.$eval(`${searchPanel} input[type="datetime-local"]`, input => input.value), '2026-03-05T00:00')
     await button('Apply').click()
     await page.waitForFunction(() => document.querySelectorAll('.control-workspace tbody tr').length === 1)
@@ -247,6 +238,7 @@ async function run() {
     await openSearch()
     simulateOlderApi = true
     await button('Clear search').click()
+    await page.waitForFunction(() => document.querySelectorAll('.control-workspace tbody tr').length === 49)
     await waitForRow(signInEvent)
     assert.equal(await rowCount(), 49, 'An older API may return a technical lookup in the page, but it stays hidden')
     await button('Next').click()

@@ -53,6 +53,7 @@ test('Vercel headers restrict scripts and framing and preserve the Google and ca
   assert.deepEqual(csp.get('frame-ancestors'), ["'none'"])
   assert.deepEqual(csp.get('frame-src'), ['https://accounts.google.com/gsi/'])
   assert.ok(csp.get('connect-src').includes('https://api.sequoservice.com'))
+  assert.deepEqual(csp.get('connect-src').filter(source => /^(?:wss?:|\*)/.test(source)), ['wss://api.sequoservice.com'])
   assert.ok(csp.get('img-src').includes('blob:'))
   assert.ok(csp.get('img-src').includes('data:'))
 })

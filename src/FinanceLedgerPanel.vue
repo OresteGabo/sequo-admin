@@ -12,6 +12,9 @@ const result = ref<FinanceSourceRead | null>(null)
 const busy = ref(false)
 const error = ref<(() => string) | null>(null)
 let disposed = false
+let readVersion = 0
+let quietReading = false
+let loadedSource: { kind: FinanceSourceType; id: string } | undefined
 onUnmounted(() => { disposed = true })
 const financeLabels: Record<string, readonly [string, string]> = {
   DeliveryMission: ['Delivery', 'Livraison'], OrderItem: ['Merchant order', 'Commande commerçant'],
@@ -77,24 +80,36 @@ const ledgerRows = computed(() => result.value?.ledger?.map(entry => ({
     { label: t('Relay point', 'Point relais'), reference: referenceText(entry, 'relayPointId', '') },
   ].filter(party => party.reference && party.reference !== '—'),
 })))
-async function refresh() {
+async function refresh(quiet = false) {
   if (busy.value) return
   const kind = sourceType.value; const id = sourceId.value.trim()
-  busy.value = true; error.value = null; result.value = null
+  if (quiet && (quietReading || !result.value || loadedSource?.kind !== kind || loadedSource.id !== id)) return
+  const version = ++readVersion
+  const isCurrent = () => !disposed && version === readVersion && sourceType.value === kind && sourceId.value.trim() === id
+  if (quiet) quietReading = true
+  else { busy.value = true; error.value = null; result.value = null }
   try {
     const read = await readFinanceSource(kind, id, props.request)
-    if (!disposed) result.value = read
+    if (isCurrent()) {
+      result.value = read
+      error.value = null
+      loadedSource = { kind, id }
+    }
   } catch (caught) {
-    if (!disposed) error.value = () => displayAdminError(caught, t('Finance records could not be read. Refresh to try again.', 'Impossible de consulter les pièces comptables. Actualisez pour réessayer.'))
-  } finally { if (!disposed) busy.value = false }
+    if (isCurrent()) error.value = () => displayAdminError(caught, t('Finance records could not be read. Refresh to try again.', 'Impossible de consulter les pièces comptables. Actualisez pour réessayer.'))
+  } finally {
+    if (quiet) quietReading = false
+    else if (!disposed) busy.value = false
+  }
 }
+defineExpose({ refreshQuietly: () => refresh(true) })
 </script>
 
 <template>
   <section class="finance-ledger" :aria-label="t('Accounting records', 'Pièces comptables')">
     <h3>{{ t('Accounting records', 'Pièces comptables') }}</h3>
     <p>{{ t('Enter a delivery or merchant order reference to see amounts recorded in the accounts. Check transfer status separately.', 'Saisissez une référence de livraison ou de commande commerçant pour voir les montants comptabilisés. Vérifiez le statut du versement séparément.') }}</p>
-    <form class="filter-row" @submit.prevent="refresh">
+    <form class="filter-row" @submit.prevent="refresh()">
       <label>{{ t('Record type', 'Type de dossier') }}<select v-model="sourceType" :disabled="busy" @change="sourceId=''; result=null"><option value="DeliveryMission">{{ t('Delivery', 'Livraison') }}</option><option value="OrderItem">{{ t('Merchant order', 'Commande commerçant') }}</option></select></label>
       <label>{{ t('Record reference', 'Référence du dossier') }}<AdminReferenceInput :key="sourceType" v-model="sourceId" :field="referenceField(sourceType === 'DeliveryMission' ? 'missionId' : 'subOrderId', t('Record reference', 'Référence du dossier'))" :request="request" :disabled="busy" /></label>
       <button type="submit" :disabled="busy || !sourceId.trim()">{{ busy ? t('Loading accounting records…', 'Chargement des pièces comptables…') : t('Find accounting records', 'Consulter les pièces comptables') }}</button>

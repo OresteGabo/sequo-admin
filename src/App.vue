@@ -9,6 +9,7 @@ import { orderStatusMessage } from "./orderStatusCopy";
 import AdminErrorBoundary from "./AdminErrorBoundary.vue";
 import { AdminNetworkError, AdminRequestError, appendRequestId, browserIsOnline, displayAdminError, isTemporaryAdminFailure, readAdminJson, responseRequestId, withAdminDeadline } from "./adminErrors";
 import { pollDelay } from "./adminPolling";
+import { adminOperationsWebSocketUrl, createAdminOperationsRealtime, type AdminOperationsArea } from "./adminOperationsRealtime";
 import { adminLanguage, t } from "./adminLocale";
 import { workspaceText as w } from "./workspaceFrench";
 import { inspectForbiddenSession } from "./forbiddenSession";
@@ -338,7 +339,9 @@ const adminMerchants = ref<AdminMerchantRow[]>([]);
 const merchantPage = ref(0);
 const moreMerchants = ref(false);
 const directoryRequests = { users: 0, merchants: 0 };
+const directoryLoaded = ref({ users: false, merchants: false });
 const ordersLoading = ref(false);
+const ordersLoaded = ref(false);
 const ordersError = ref<WorkspaceMessage>("");
 const orderSearch = ref("");
 const selectedOrderId = ref("");
@@ -348,6 +351,8 @@ const sectionError = ref<WorkspaceMessage>("");
 const sectionGroups = ref<AdminReadGroup[]>([]);
 const paymentUpdatesReport = computed(() => sectionGroups.value.find(group => group.key === 'payment-events'));
 const paymentInvestigation = ref<InstanceType<typeof PaymentInvestigationPanel> | null>(null);
+const returnOperations = ref<InstanceType<typeof ReturnOperationsPanel>>();
+const financeLedger = ref<InstanceType<typeof FinanceLedgerPanel>>();
 const workspaceLayer = ref<WorkspaceLayer | null>(null);
 const workspaceLayerKey = ref(0);
 const workspaceHeading = ref<HTMLElement>();
@@ -368,7 +373,7 @@ const localFixtureTarget = ref<{
   ids: Record<string, string>;
 } | null>(null);
 let sectionRequest = 0;
-let loadedSection: AdminReadSection | null = null;
+const loadedSection = ref<AdminReadSection | null>(null);
 let sessionVersion = 0;
 const browserOnline = ref(browserIsOnline());
 const workspaceReads = new Set<AbortController>();
@@ -736,7 +741,7 @@ function selectSection(section: SectionId, updateLocation = true) {
   if (!isAuthenticated.value) return;
   sectionRequest++;
   sectionGroups.value = [];
-  loadedSection = null;
+  loadedSection.value = null;
   sectionError.value = "";
   sectionLoading.value = false;
   switch (section) {
@@ -805,7 +810,10 @@ onUnmounted(() => {
   workspaceMounted = false;
   sessionVersion++;
   sectionRequest++;
-  stopWorkspacePolling();
+  pauseWorkspaceRealtime();
+  pendingLiveAreas.clear();
+  stopLiveFallback();
+  stopSessionRenewal();
   stopWorkspaceReads();
   window.removeEventListener("keydown", onWorkspaceKeydown);
   window.removeEventListener("popstate", onWorkspaceLocation);
@@ -846,7 +854,6 @@ async function verifySession() {
     currentUser.value = user;
     persistTokens();
     selectSection(activeSection.value, false);
-    scheduleWorkspacePoll();
   } catch (failure) {
     if (version === sessionVersion) {
       authError.value = () => displayAdminError(failure, w("We could not verify this admin session."));
@@ -1309,10 +1316,10 @@ async function loadRead<T>(
   if (!isAuthenticated.value || loading.value) return;
   const version = sessionVersion;
   loading.value = true;
-  error.value = "";
   try {
     const data = await read();
     if (version === sessionVersion) {
+      error.value = "";
       if (apply(data) !== false) lastUpdatedAt.value = new Date();
     }
   } catch (cause) {
@@ -1331,7 +1338,9 @@ function loadOrders() {
     () => apiRequest<AdminOrderRow[]>("/api/admin/web/orders"),
     (rows) => {
       if (!Array.isArray(rows)) throw new Error("invalid_orders_response");
+      if (!selectedOrderId.value && !orderSearch.value) selectedOrderId.value = selectedOrder.value?.id ?? "";
       adminOrders.value = rows;
+      ordersLoaded.value = true;
     },
     "Could not load orders. Refresh to try again.",
   );
@@ -1349,11 +1358,12 @@ async function loadDirectory<T>(
   const request = ++directoryRequests[directory];
   const isCurrent = () => version === sessionVersion && request === directoryRequests[directory];
   loading.value = true;
-  error.value = "";
   try {
     const data = await readAdminDirectory<T>(directory, filters, (path) => apiRequest(path));
     if (isCurrent()) {
       apply(data);
+      directoryLoaded.value[directory] = true;
+      error.value = "";
       lastUpdatedAt.value = new Date();
     }
   } catch (failure) {
@@ -1370,6 +1380,7 @@ async function loadDirectory<T>(
 function loadMerchants(page = merchantPage.value) {
   return loadDirectory<AdminMerchantRow>("merchants", { query: merchantSearch.value, page },
     merchantsLoading, merchantsError, (data) => {
+      if (!selectedMerchantId.value && data.page === merchantPage.value) selectedMerchantId.value = selectedMerchant.value?.id ?? "";
       adminMerchants.value = data.items;
       merchantPage.value = data.page;
       moreMerchants.value = data.hasNext;
@@ -1379,6 +1390,7 @@ function loadMerchants(page = merchantPage.value) {
 function loadUsers(page = userPage.value) {
   return loadDirectory<AdminUserRow>("users", { query: userSearch.value, page, role: userRoleFilter.value },
     usersLoading, usersError, (data) => {
+      if (!selectedUserId.value && data.page === userPage.value) selectedUserId.value = selectedUser.value?.id ?? "";
       adminUsers.value = data.items;
       userPage.value = data.page;
       moreUsers.value = data.hasNext;
@@ -1389,6 +1401,7 @@ watch([userSearch, userRoleFilter], (_, __, onCleanup) => {
   userPage.value = 0;
   directoryRequests.users++;
   adminUsers.value = [];
+  directoryLoaded.value.users = false;
   moreUsers.value = false;
   usersError.value = "";
   usersLoading.value = activeSection.value === "users" && isAuthenticated.value;
@@ -1401,6 +1414,7 @@ watch(merchantSearch, (_, __, onCleanup) => {
   merchantPage.value = 0;
   directoryRequests.merchants++;
   adminMerchants.value = [];
+  directoryLoaded.value.merchants = false;
   moreMerchants.value = false;
   merchantsError.value = "";
   merchantsLoading.value = activeSection.value === "merchants" && isAuthenticated.value;
@@ -1411,6 +1425,10 @@ watch(merchantSearch, (_, __, onCleanup) => {
 
 function loadDashboard() {
   void loadOrders();
+  return loadDashboardSummary();
+}
+
+function loadDashboardSummary() {
   return loadRead(
     dashboardLoading,
     dashboardError,
@@ -1446,14 +1464,18 @@ function loadPreparationQueue() {
 
 async function loadSection(section: AdminReadSection) {
   const request = ++sectionRequest;
-  if (loadedSection !== section) sectionGroups.value = [];
-  sectionError.value = "";
+  if (loadedSection.value !== section) {
+    loadedSection.value = null;
+    sectionGroups.value = [];
+    sectionError.value = "";
+  }
   sectionLoading.value = true;
   try {
     const groups = await readAdminSection(section, apiRequest);
     if (request === sectionRequest) {
-      loadedSection = section;
+      loadedSection.value = section;
       sectionGroups.value = groups;
+      sectionError.value = "";
     }
   } catch (failure) {
     if (request === sectionRequest && !isCancelledRead(failure)) {
@@ -1528,10 +1550,7 @@ async function apiRequest<T>(
       if (version !== sessionVersion) throw new Error("session_changed");
       return data;
     }, controller);
-    if (read && version === sessionVersion) {
-      workspaceReadSucceeded = true;
-      if (Date.now() >= workspaceRetryAt && !workspaceReadFailed) workspaceConnectionError.value = "";
-    }
+    if (read && version === sessionVersion && workspaceFailures && Date.now() >= workspaceRetryAt) resetWorkspaceBackoff();
     return result;
   } catch (failure) {
       if (read && version === sessionVersion && browserOnline.value && isTemporaryAdminFailure(failure)) recordWorkspaceFailure(failure);
@@ -1654,7 +1673,8 @@ function persistTokens() {
 
 function clearSession() {
   sessionVersion++;
-  stopWorkspacePolling();
+  stopLiveFallback();
+  stopSessionRenewal();
   stopWorkspaceReads();
   resetWorkspaceBackoff();
   dashboardQueue.value = null;
@@ -1663,7 +1683,7 @@ function clearSession() {
   mobileNavOpen.value = false;
   lastUpdatedAt.value = null;
   sectionRequest++;
-  loadedSection = null;
+  loadedSection.value = null;
   refreshInFlight = null;
   dashboardOverview.value = null;
   dashboardSnapshot.value = null;
@@ -1678,6 +1698,8 @@ function clearSession() {
   userRoleFilter.value = "ALL";
   merchantSearch.value = "";
   adminOrders.value = [];
+  ordersLoaded.value = false;
+  directoryLoaded.value = { users: false, merchants: false };
   selectedMerchantId.value = "";
   selectedOrderId.value = "";
   sectionGroups.value = [];
@@ -1811,10 +1833,12 @@ async function loadPendingApplications() {
   }
 }
 
-watch(partnerReviewerId, (reviewerId) => {
-  pendingApplicationsRequest++;
-  pendingApplications.value = {};
-  if (reviewerId) void loadPendingApplications();
+watch([partnerReviewerId, partnerEntry], ([reviewerId, entry], [previousReviewer]) => {
+  if (reviewerId !== previousReviewer) {
+    pendingApplicationsRequest++;
+    pendingApplications.value = {};
+  }
+  if (reviewerId && (entry || reviewerId !== previousReviewer)) void loadPendingApplications();
 });
 const controlRefreshKey = ref(0);
 const serviceControls = ref<InstanceType<typeof OperationsControlPanel> | null>(
@@ -1822,6 +1846,9 @@ const serviceControls = ref<InstanceType<typeof OperationsControlPanel> | null>(
 );
 const catalogRiderRecord = ref<InstanceType<typeof CatalogRiderRecord>>();
 const groupedDeliveries = ref<InstanceType<typeof ConsolidationPanel>>();
+const deliveryQueue = ref<InstanceType<typeof DeliveryQueue>>();
+const riderRoster = ref<InstanceType<typeof RiderRoster>>();
+const recordOperations = ref<InstanceType<typeof RecordOperationsWorkspace>>();
 const commissionOverrides = ref<InstanceType<typeof CommissionOverridePanel>>();
 const relayAdministration = ref<InstanceType<typeof RelayAdministrationPanel> | null>(null);
 const workspaceWorking = computed(() => Boolean(
@@ -1836,14 +1863,53 @@ const lastSyncLabel = computed(() => {
   });
   return t(`Last synced ${time}`, `Dernière actualisation à ${time}`);
 });
-const WorkspaceRefreshMs = 30_000;
-let workspacePollTimer: number | null = null;
+const LiveFallbackMs = 90_000;
+const WorkspaceStaleAfterMs = 60_000;
+let liveFallbackTimer: number | undefined;
+let workspaceHiddenAt: number | undefined;
+let sessionRenewalTimer: number | undefined;
 let workspaceFailures = 0;
 let workspaceRetryAt = 0;
 let workspaceRetryAfterAt = 0;
-let workspaceReadFailed = false;
-let workspaceReadSucceeded = false;
 const workspaceConnectionError = ref<WorkspaceMessage>("");
+const LiveRefreshBatchMs = 160;
+const liveAreas = new Set<AdminOperationsArea>(["ORDERS", "DELIVERIES", "LOCKERS", "DASHBOARD"]);
+const pendingLiveAreas = new Set<AdminOperationsArea>();
+let liveRefreshTimer: number | undefined;
+let liveSubscriptionStarted = false;
+let pendingWorkspaceCatchup = false;
+const liveConnected = ref(false);
+const liveUrl = adminOperationsWebSocketUrl(apiBaseUrl, window.location.origin);
+const workspaceRealtime = liveUrl ? createAdminOperationsRealtime({
+  url: liveUrl,
+  token: () => accessToken.value,
+  onSubscribed: () => {
+    liveConnected.value = true;
+    stopLiveFallback();
+    if (liveSubscriptionStarted) queueWorkspaceCatchup();
+    else if (visibleOperationsRefresh(liveAreas)) queueLiveWorkspaceRefresh(liveAreas);
+    liveSubscriptionStarted = true;
+  },
+  onDisconnected: () => { liveConnected.value = false; },
+  onAreas: queueLiveWorkspaceRefresh,
+}) : null;
+const liveAccount = computed(() => isAuthenticated.value ? currentUser.value?.id ?? "" : "");
+watch([liveAccount, accessToken], ([account, token], [previousAccount, previousToken]) => {
+  if (account !== previousAccount) {
+    pauseWorkspaceRealtime();
+    liveSubscriptionStarted = false;
+    pendingLiveAreas.clear();
+    pendingWorkspaceCatchup = false;
+    workspaceHiddenAt = undefined;
+    stopLiveFallback();
+  }
+  if (!account || !workspaceMounted || !browserOnline.value) return;
+  if (account === previousAccount && token !== previousToken) workspaceRealtime?.reconnect();
+  else workspaceRealtime?.start();
+}, { flush: "sync" });
+watch([liveAccount, accessToken, refreshToken], () => scheduleSessionRenewal(), { flush: "post" });
+watch([liveAccount, liveConnected, browserOnline, () => Boolean(visibleOperationsRefresh(liveAreas))],
+  scheduleLiveFallback, { flush: "post" });
 const navigationGroups = computed(() =>
   [
     {
@@ -1904,6 +1970,26 @@ const activeLoading = computed(() =>
           ? usersLoading.value
           : sectionLoading.value,
 );
+const workspaceRefreshNotice = computed(() => {
+  if (!browserOnline.value) return t(
+    "You’re offline. Reconnect to load new data.",
+    "Vous êtes hors ligne. Reconnectez-vous pour charger les nouvelles données.",
+  );
+  const section = activeSection.value;
+  const layer = workspaceLayer.value?.kind;
+  const staleSection = loadedSection.value === section && sectionError.value;
+  const staleOrders = ordersLoaded.value && ordersError.value;
+  const staleDashboard = (dashboardOverview.value || dashboardSnapshot.value) && dashboardError.value;
+  const stale = layer === "reports" || layer === "merchant-payouts" ? staleSection
+    : layer ? false
+      : section === "dashboard" ? staleDashboard || staleOrders
+        : section === "orders" ? (dashboardQueue.value === "merchant-preparation" ? staleDashboard : staleOrders)
+          : section === "users" ? directoryLoaded.value.users && usersError.value
+            : section === "merchants" ? directoryLoaded.value.merchants && merchantsError.value
+              : staleSection;
+  return stale ? t("Couldn’t refresh. Showing the last loaded data.", "Actualisation impossible. Les dernières données chargées restent affichées.")
+    : messageText(workspaceConnectionError.value);
+});
 const overviewKpis = computed(() =>
   [
     dashboardCards.value[0],
@@ -2175,12 +2261,14 @@ function openPaymentSession(checkoutId: string) {
 function closeWorkspaceLayer() {
   if (!workspaceLayer.value || workspaceWorking.value) return;
   const trigger = workspaceReturnFocus;
+  const section = activeSection.value;
   workspaceLayer.value = null;
   workspaceReturnFocus = null;
   void nextTick(() => {
-    if (workspaceLayer.value) return;
+    if (workspaceLayer.value || section !== activeSection.value) return;
     if (trigger?.isConnected) trigger.focus();
     else workspaceHeading.value?.focus();
+    if (visibleOperationsRefresh(liveAreas)) queueLiveWorkspaceRefresh(liveAreas);
   });
 }
 async function openLocalFixtureScenario(
@@ -2222,11 +2310,6 @@ function openOrder(order: AdminOrderRow) {
   selectedOrderId.value = order.id;
   void openService("orders", "order-detail", { orderId: order.id });
 }
-function stopWorkspacePolling() {
-  if (workspacePollTimer !== null) window.clearTimeout(workspacePollTimer);
-  workspacePollTimer = null;
-}
-
 function stopWorkspaceReads(reason?: AdminNetworkError) {
   for (const controller of workspaceReads) controller.abort(reason);
 }
@@ -2235,68 +2318,281 @@ function resetWorkspaceBackoff() {
   workspaceFailures = 0;
   workspaceRetryAt = 0;
   workspaceRetryAfterAt = 0;
-  workspaceReadFailed = false;
-  workspaceReadSucceeded = false;
   workspaceConnectionError.value = "";
 }
 
 function recordWorkspaceFailure(failure: unknown) {
+  const now = Date.now();
   const retryAfter = failure instanceof AdminRequestError ? failure.retryAfterMs ?? 0 : 0;
-  if (retryAfter) workspaceRetryAfterAt = Math.max(workspaceRetryAfterAt, Date.now() + retryAfter);
-  if (!workspaceReadFailed) {
-    workspaceFailures = Math.min(workspaceFailures + 1, 8);
-    workspaceReadFailed = true;
-    workspaceRetryAt = Date.now() + pollDelay(WorkspaceRefreshMs, 240_000, workspaceFailures, retryAfter);
-  } else if (retryAfter) {
-    workspaceRetryAt = Math.max(workspaceRetryAt, Date.now() + retryAfter);
+  if (retryAfter) workspaceRetryAfterAt = Math.max(workspaceRetryAfterAt, now + retryAfter);
+  if (now >= workspaceRetryAt) {
+    workspaceRetryAt = now + pollDelay(5_000, 120_000, workspaceFailures, retryAfter);
+    workspaceFailures = Math.min(workspaceFailures + 1, 5);
+  } else {
+    workspaceRetryAt = Math.max(workspaceRetryAt, workspaceRetryAfterAt);
   }
   workspaceConnectionError.value = () => displayAdminError(failure, t(
-    "SEQUO is temporarily unavailable. Automatic refresh will retry.",
-    "SEQUO est temporairement indisponible. L’actualisation automatique reprendra.",
+    "Sequo is temporarily unavailable. Refresh to try again.",
+    "Sequo est temporairement indisponible. Actualisez pour réessayer.",
   ));
-  scheduleWorkspacePoll();
 }
 
-function scheduleWorkspacePoll(delayMs = WorkspaceRefreshMs) {
-  stopWorkspacePolling();
-  if (!workspaceMounted || !isAuthenticated.value || !browserOnline.value || document.visibilityState !== "visible") return;
-  workspacePollTimer = window.setTimeout(() => {
-    workspacePollTimer = null;
-    if (!isAuthenticated.value || !browserOnline.value || document.visibilityState !== "visible") return;
-    if (activeLoading.value || workspaceWorking.value || workspaceReads.size || workspaceWrites || refreshInFlight) {
-      scheduleWorkspacePoll();
+function canRefreshVisibleWorkspace() {
+  return workspaceMounted && isAuthenticated.value && browserOnline.value && document.visibilityState === "visible";
+}
+
+function stopLiveFallback() {
+  if (liveFallbackTimer !== undefined) window.clearTimeout(liveFallbackTimer);
+  liveFallbackTimer = undefined;
+}
+
+function canUseLiveFallback() {
+  return canRefreshVisibleWorkspace() && !liveConnected.value && Boolean(visibleOperationsRefresh(liveAreas));
+}
+
+function scheduleLiveFallback() {
+  if (!canUseLiveFallback()) {
+    stopLiveFallback();
+    return;
+  }
+  if (liveFallbackTimer !== undefined) return;
+  liveFallbackTimer = window.setTimeout(() => {
+    liveFallbackTimer = undefined;
+    if (!canUseLiveFallback()) return;
+    queueLiveWorkspaceRefresh(liveAreas);
+    scheduleLiveFallback();
+  }, Math.max(LiveFallbackMs, workspaceRetryAt - Date.now()));
+}
+
+function stopSessionRenewal() {
+  if (sessionRenewalTimer !== undefined) window.clearTimeout(sessionRenewalTimer);
+  sessionRenewalTimer = undefined;
+}
+
+function scheduleSessionRenewal(retryMs?: number) {
+  stopSessionRenewal();
+  if (!canRefreshVisibleWorkspace() || !refreshToken.value) return;
+  const token = accessToken.value;
+  const renewAt = accessTokenRenewalTime(token);
+  if (renewAt === undefined) return;
+  // HTTP requests used to renew idle sessions on 401. Keep the subscribed socket authorized independently.
+  const delay = retryMs ?? Math.max(0, renewAt - Date.now());
+  sessionRenewalTimer = window.setTimeout(async () => {
+    sessionRenewalTimer = undefined;
+    if (!canRefreshVisibleWorkspace() || token !== accessToken.value) return;
+    try {
+      if (!(await refreshSession()) && token === accessToken.value && isAuthenticated.value) {
+        clearSession();
+        authError.value = "Your session ended. Please sign in again.";
+      }
+    } catch (failure) {
+      if (token !== accessToken.value) return;
+      const retryAfter = failure instanceof AdminRequestError ? failure.retryAfterMs ?? 0 : 0;
+      scheduleSessionRenewal(Math.max(30_000, retryAfter));
+    }
+  }, Math.min(delay, 2_147_483_647));
+}
+
+function accessTokenRenewalTime(token: string): number | undefined {
+  // The token is decoded only to schedule renewal. The API still verifies and authorizes it.
+  try {
+    const payload = token.split(".")[1];
+    if (!payload) return;
+    const { exp, iat } = JSON.parse(atob(payload.replace(/-/g, "+").replace(/_/g, "/")));
+    if (typeof exp !== "number" || !Number.isFinite(exp) || exp <= 0) return;
+    const lifetime = typeof iat === "number" && Number.isFinite(iat) && iat < exp ? (exp - iat) * 1_000 : Infinity;
+    return exp * 1_000 - Math.min(30_000, lifetime / 10);
+  } catch {
+    // Opaque tokens are renewed through the existing HTTP session flow.
+  }
+}
+
+function stopLiveWorkspaceRefresh() {
+  if (liveRefreshTimer !== undefined) window.clearTimeout(liveRefreshTimer);
+  liveRefreshTimer = undefined;
+}
+
+function pauseWorkspaceRealtime() {
+  workspaceRealtime?.stop();
+  liveConnected.value = false;
+  stopLiveWorkspaceRefresh();
+}
+
+function queueLiveWorkspaceRefresh(areas: Iterable<AdminOperationsArea>) {
+  for (const area of areas) pendingLiveAreas.add(area);
+  scheduleLiveWorkspaceRefresh();
+}
+
+function queueWorkspaceCatchup() {
+  pendingWorkspaceCatchup = true;
+  scheduleLiveWorkspaceRefresh();
+}
+
+function scheduleLiveWorkspaceRefresh() {
+  if (liveRefreshTimer !== undefined || (!pendingWorkspaceCatchup && !pendingLiveAreas.size) || !canRefreshVisibleWorkspace()) return;
+  liveRefreshTimer = window.setTimeout(() => {
+    liveRefreshTimer = undefined;
+    if (!canRefreshVisibleWorkspace()) return;
+    if (Date.now() < workspaceRetryAt || activeLoading.value || workspaceWorking.value || workspaceReads.size || workspaceWrites || refreshInFlight) {
+      scheduleLiveWorkspaceRefresh();
       return;
     }
-    if (workspaceReadSucceeded && !workspaceReadFailed) resetWorkspaceBackoff();
-    workspaceReadFailed = false;
-    workspaceReadSucceeded = false;
-    refreshWorkspace();
-    scheduleWorkspacePoll();
-  }, Math.max(delayMs, workspaceRetryAt - Date.now()));
+    const catchup = pendingWorkspaceCatchup;
+    const refresh = catchup ? visibleWorkspaceCatchup : visibleOperationsRefresh(pendingLiveAreas);
+    pendingWorkspaceCatchup = false;
+    pendingLiveAreas.clear();
+    refresh?.();
+    if (catchup) void loadPendingApplications();
+  }, Math.max(LiveRefreshBatchMs, workspaceRetryAt - Date.now()));
+}
+
+function visibleOperationsRefresh(areas: ReadonlySet<AdminOperationsArea>): (() => void) | undefined {
+  const section = activeSection.value;
+  const layer = workspaceLayer.value;
+  const orders = areas.has("ORDERS");
+  const deliveries = areas.has("DELIVERIES");
+  const lockers = areas.has("LOCKERS");
+  const dashboard = areas.has("DASHBOARD");
+
+  if (layer?.kind === "controls") {
+    const controls: string[] = [];
+    if (orders) controls.push("orders", "order-detail", "merchant-orders", "merchant-order-detail",
+      "merchant-cancellation-operations", "merchant-cancellation-case");
+    if (deliveries) controls.push("delivery-overview", "delivery-missions", "delivery-mission-detail",
+      "delivery-admin-history", "delivery-resolutions", "courier-admin-history", "courier-availability", "courier-detail");
+    if (lockers) controls.push("relay-parcels", "relay-parcel-detail", "relay-overdue", "relay-fees");
+    if (dashboard) controls.push("operations-monitoring");
+    const panel = serviceControls.value;
+    return panel && controls.includes(panel.activeControlId) ? () => { void panel.refreshQuietly(controls); } : undefined;
+  }
+  if (layer) {
+    if (!deliveries) return;
+    if (layer.kind === "reports" && section === "deliveries") return () => { void loadSection("deliveries"); };
+    if (layer.kind === "grouped-deliveries") return () => { void groupedDeliveries.value?.refreshDeliveries(); };
+    if (layer.kind === "rider-directory") return () => { void serviceControls.value?.refreshQuietly(["couriers"]); };
+    if (layer.kind === "catalog-rider-record" && catalogRiderRecord.value?.showingLiveRiderData)
+      return () => { void catalogRiderRecord.value?.refreshRiderData(); };
+    return;
+  }
+
+  switch (section) {
+    case "dashboard":
+      if (orders || dashboard) return () => {
+        if (orders) void loadOrders();
+        if (dashboard) void loadDashboardSummary();
+      };
+      return;
+    case "orders":
+      if (orders) return dashboardQueue.value === "merchant-preparation" ? loadPreparationQueue : loadOrders;
+      return;
+    case "deliveries":
+      if (deliveries) return () => { void deliveryQueue.value?.refreshQuietly(); };
+      return;
+    case "riders":
+      if (deliveries) return () => { void riderRoster.value?.refreshQuietly(); };
+      return;
+    case "cooperatives":
+      if (deliveries && recordOperations.value?.showingGroupedDeliveries)
+        return () => { void recordOperations.value?.refreshDeliveries(); };
+      return;
+    case "relay":
+      if (lockers && relayAdministration.value?.showingLiveView) return () => {
+        const parcelView = relayAdministration.value?.refreshLive();
+        if (parcelView === "parcel-summary") void loadSection("relay");
+        if (parcelView === "parcel-controls") void serviceControls.value?.refreshQuietly();
+      };
+      return;
+  }
+}
+
+function visibleWorkspaceCatchup() {
+  const refreshLive = visibleOperationsRefresh(liveAreas);
+  if (refreshLive) {
+    refreshLive();
+    return;
+  }
+  const layer = workspaceLayer.value;
+  if (layer) {
+    switch (layer.kind) {
+      case "controls":
+      case "user-account":
+      case "rider-directory":
+        void serviceControls.value?.refreshQuietly();
+        break;
+      case "catalog-rider-record":
+        void catalogRiderRecord.value?.refreshVisible();
+        break;
+      case "finance":
+        void financeLedger.value?.refreshQuietly();
+        break;
+      case "reports":
+      case "merchant-payouts":
+        if (activeSection.value === "payments") void loadSection("payments");
+        break;
+    }
+    return;
+  }
+  switch (activeSection.value) {
+    case "users":
+      void loadUsers();
+      break;
+    case "merchants":
+      void loadMerchants();
+      break;
+    case "catalog":
+      controlRefreshKey.value++;
+      break;
+    case "cooperatives":
+    case "negotiations":
+    case "benefits":
+      recordOperations.value?.refreshVisible();
+      break;
+    case "commissions":
+    case "settings":
+      void loadSection(activeSection.value);
+      break;
+    case "audit":
+    case "notifications":
+      void serviceControls.value?.refreshQuietly();
+      break;
+    case "payments":
+      void paymentInvestigation.value?.refreshVisible();
+      break;
+    case "returns":
+      void returnOperations.value?.refreshQuietly();
+      break;
+  }
 }
 
 function onConnectionChange() {
   browserOnline.value = browserIsOnline();
   if (!browserOnline.value) {
-    stopWorkspacePolling();
+    pauseWorkspaceRealtime();
+    stopLiveFallback();
+    stopSessionRenewal();
     stopWorkspaceReads(new AdminNetworkError("offline"));
     stopLoginPolling();
     return;
   }
+  if (isAuthenticated.value) workspaceRealtime?.start();
   if (document.visibilityState !== "visible") return;
   // The connection is back. Keep any server Retry-After window in effect.
   workspaceFailures = 0;
   workspaceRetryAt = workspaceRetryAfterAt;
-  workspaceReadFailed = false;
-  workspaceReadSucceeded = false;
-  scheduleWorkspacePoll(0);
+  scheduleSessionRenewal();
+  scheduleLiveFallback();
+  if (isAuthenticated.value && !liveSubscriptionStarted) queueWorkspaceCatchup();
+  scheduleLiveWorkspaceRefresh();
   schedulePhonePoll();
   if (!isAuthenticated.value && accessToken.value && !authLoading.value) void verifySession();
 }
 
 function onVisibilityChange() {
   if (document.visibilityState !== "visible") {
-    stopWorkspacePolling();
+    workspaceHiddenAt ??= Date.now();
+    stopLiveWorkspaceRefresh();
+    stopLiveFallback();
+    stopSessionRenewal();
     stopLoginPolling();
     stopCountdown();
     stopEmailCodeTimer();
@@ -2321,12 +2617,19 @@ function onVisibilityChange() {
       authError.value = "This email code expired. Request a new one.";
     }
   }
-  scheduleWorkspacePoll(0);
+  const stale = workspaceHiddenAt !== undefined && Date.now() - workspaceHiddenAt >= WorkspaceStaleAfterMs;
+  workspaceHiddenAt = undefined;
+  if (stale && isAuthenticated.value) queueWorkspaceCatchup();
+  scheduleSessionRenewal();
+  scheduleLiveFallback();
+  scheduleLiveWorkspaceRefresh();
   if (browserOnline.value && !isAuthenticated.value && accessToken.value && !authLoading.value) void verifySession();
 }
 
 function onWorkspacePageHide() {
-  stopWorkspacePolling();
+  pauseWorkspaceRealtime();
+  stopLiveFallback();
+  stopSessionRenewal();
   stopWorkspaceReads();
   resetPhoneLogin();
   stopEmailCodeTimer();
@@ -2951,8 +3254,8 @@ function onWorkspaceLocation() {
               type="button"
               class="secondary icon-button"
               :aria-label="w('Refresh workspace')"
-              :disabled="activeLoading || !browserOnline"
-              @click="refreshWorkspace"
+              :aria-disabled="activeLoading || !browserOnline"
+              @click="!activeLoading && refreshWorkspace()"
             >
               <AdminIcon
                 name="refresh"
@@ -2963,10 +3266,9 @@ function onWorkspaceLocation() {
           </div>
         </div>
 
-        <p v-if="!browserOnline" class="notice-text" role="status">
-          {{ t("You’re offline. Automatic refresh will resume when you reconnect.", "Vous êtes hors ligne. L’actualisation automatique reprendra à la reconnexion.") }}
-        </p>
-        <p v-else-if="workspaceConnectionError" class="notice-text" role="status">{{ messageText(workspaceConnectionError) }}</p>
+        <div class="workspace-refresh-status" role="status">
+          <p v-if="workspaceRefreshNotice" class="notice-text">{{ workspaceRefreshNotice }}</p>
+        </div>
         <AdminErrorBoundary :reset-key="activeSection" @retry="refreshWorkspace">
         <template v-if="active.id === 'dashboard'"
           ><div class="overview-toolbar">
@@ -2975,9 +3277,8 @@ function onWorkspaceLocation() {
             </div>
             <span class="subtle">{{ lastSyncLabel }}</span>
           </div>
-          <p v-if="dashboardError" class="error-text" role="alert">
+          <p v-if="dashboardError && !dashboardOverview && !dashboardSnapshot" class="error-text" role="alert">
             {{ messageText(dashboardError) }}
-            <span v-if="dashboardOverview || dashboardSnapshot">{{ t("Showing the last loaded data where available.", "Affichage des dernières données chargées lorsqu’elles sont disponibles.") }}</span>
           </p>
           <section class="metrics-grid" :aria-label="w('Admin dashboard cards')">
             <article
@@ -3000,7 +3301,7 @@ function onWorkspaceLocation() {
                 />
               </div>
               <strong
-                :class="{ skeleton: dashboardLoading && !dashboardOverview }"
+                :class="{ skeleton: dashboardLoading && !dashboardOverview && !dashboardSnapshot }"
                 >{{ card.value }}</strong
               >
               <p>{{ w(card.detail) }}</p>
@@ -3016,13 +3317,13 @@ function onWorkspaceLocation() {
                 <span class="period-chip">{{ w("Last 7 days") }}</span>
               </div>
               <div
-                v-if="ordersLoading && !adminOrders.length"
+                v-if="ordersLoading && !ordersLoaded"
                 class="empty-state chart-empty"
                 role="status"
               >
                 <span class="loader" />{{ w("Loading order activity…") }}
               </div>
-              <div v-else-if="ordersError && !adminOrders.length" class="empty-state chart-empty" role="alert">
+              <div v-else-if="ordersError && !ordersLoaded" class="empty-state chart-empty" role="alert">
                 <AdminIcon name="warning" :size="24" />
                 <p>{{ messageText(ordersError) }}</p>
                 <button class="text-button" type="button" @click="loadOrders">
@@ -3102,13 +3403,13 @@ function onWorkspaceLocation() {
               </button>
             </div>
             <div
-              v-if="ordersLoading && !adminOrders.length"
+              v-if="ordersLoading && !ordersLoaded"
               class="empty-state compact-empty"
               role="status"
             >
               <span class="loader" />{{ w("Loading orders…") }}
             </div>
-            <p v-else-if="ordersError && !recentOrders.length" class="error-text" role="alert">{{ messageText(ordersError) }}</p>
+            <p v-else-if="ordersError && !ordersLoaded" class="error-text" role="alert">{{ messageText(ordersError) }}</p>
             <div v-else-if="!recentOrders.length" class="empty-state">
               <span class="empty-icon"
                 ><AdminIcon name="receipt_long" :size="27"
@@ -3117,9 +3418,6 @@ function onWorkspaceLocation() {
               <p>{{ w("New orders will appear here as your operation gets moving.") }}</p>
             </div>
             <div v-else class="resource-table-wrap">
-              <p v-if="ordersError" class="error-text" role="alert">
-                {{ messageText(ordersError) }} {{ t("Showing the last loaded orders.", "Affichage des dernières commandes chargées.") }}
-              </p>
               <table class="resource-table">
                 <thead>
                   <tr>
@@ -3181,7 +3479,7 @@ function onWorkspaceLocation() {
           />
           <div class="overview-footer">
             <span
-              ><span class="status-dot" />{{ w("Overview refreshes every 30 seconds while visible") }}</span
+              ><span class="status-dot" />{{ t("Updates when activity changes", "S’actualise lorsque l’activité change") }}</span
             ><span>{{ w("SEQUO Operations") }}</span>
           </div>
         </template>
@@ -3190,6 +3488,7 @@ function onWorkspaceLocation() {
           <!-- Existing guarded domain workflows and live record tables. -->
           <DeliveryQueue
             v-if="active.id === 'deliveries'"
+            ref="deliveryQueue"
             :key="currentUser?.id"
             :request="apiRequest"
             :refresh-key="controlRefreshKey"
@@ -3212,21 +3511,13 @@ function onWorkspaceLocation() {
               <button
                 class="secondary"
                 type="button"
-                :disabled="usersLoading"
-                @click="loadUsers()"
+                :aria-disabled="usersLoading"
+                @click="!usersLoading && loadUsers()"
               >
-                <AdminIcon name="refresh" :size="16" />
-                {{ w(usersLoading ? "Refreshing..." : "Refresh") }}
+                <AdminIcon name="refresh" :size="16" :class="{ spinning: usersLoading }" />
+                {{ w("Refresh") }}
               </button>
             </div>
-            <p v-if="usersError" class="error-text" role="alert">
-              {{ messageText(usersError) }}
-              <span v-if="adminUsers.length">{{ t("Showing the last loaded records.", "Affichage des derniers dossiers chargés.") }}</span>
-            </p>
-            <p v-else-if="usersLoading && !adminUsers.length" role="status">{{ w("Loading users…") }}</p>
-            <p v-else-if="!adminUsers.length" role="status">
-              {{ w("No users match this search.") }}
-            </p>
             <div class="filters">
               <input
                 v-model="userSearch"
@@ -3244,6 +3535,13 @@ function onWorkspaceLocation() {
                 </option>
               </select>
             </div>
+            <p v-if="usersError && !directoryLoaded.users" class="error-text" role="alert">
+              {{ messageText(usersError) }}
+            </p>
+            <p v-else-if="usersLoading && !directoryLoaded.users" role="status">{{ w("Loading users…") }}</p>
+            <p v-else-if="!adminUsers.length" role="status">
+              {{ w("No users match this search.") }}
+            </p>
             <div
               v-if="adminUsers.length"
               class="split-panel users-split-panel record-split-view"
@@ -3279,9 +3577,9 @@ function onWorkspaceLocation() {
               <SelectedUserPreview v-if="selectedUser" class="record-preview" tabindex="-1" :user="selectedUser" @open-details="openUserAccount" />
             </div>
             <nav v-if="userPage || moreUsers" class="filters directory-pages" :aria-label="w('User pages')">
-              <button type="button" class="secondary" :disabled="usersLoading || userPage === 0" @click="loadUsers(userPage - 1)">{{ w("Previous") }}</button>
+              <button type="button" class="secondary" :disabled="userPage === 0" :aria-disabled="usersLoading" @click="!usersLoading && loadUsers(userPage - 1)">{{ w("Previous") }}</button>
               <span aria-live="polite">{{ w("Page") }} {{ userPage + 1 }}</span>
-              <button type="button" class="secondary" :disabled="usersLoading || !moreUsers" @click="loadUsers(userPage + 1)">{{ w("Next") }}</button>
+              <button type="button" class="secondary" :disabled="!moreUsers" :aria-disabled="usersLoading" @click="!usersLoading && loadUsers(userPage + 1)">{{ w("Next") }}</button>
             </nav>
           </article>
 
@@ -3294,18 +3592,17 @@ function onWorkspaceLocation() {
               <button
                 class="secondary"
                 type="button"
-                :disabled="merchantsLoading"
-                @click="loadMerchants()"
+                :aria-disabled="merchantsLoading"
+                @click="!merchantsLoading && loadMerchants()"
               >
-                <AdminIcon name="refresh" :size="16" />
-                {{ w(merchantsLoading ? "Refreshing..." : "Refresh") }}
+                <AdminIcon name="refresh" :size="16" :class="{ spinning: merchantsLoading }" />
+                {{ w("Refresh") }}
               </button>
             </div>
-            <p v-if="merchantsError" class="error-text" role="alert">
+            <p v-if="merchantsError && !directoryLoaded.merchants" class="error-text" role="alert">
               {{ messageText(merchantsError) }}
-              <span v-if="adminMerchants.length">{{ t("Showing the last loaded records.", "Affichage des derniers dossiers chargés.") }}</span>
             </p>
-            <p v-else-if="merchantsLoading && !adminMerchants.length" role="status">{{ w("Loading merchants…") }}</p>
+            <p v-else-if="merchantsLoading && !directoryLoaded.merchants" role="status">{{ w("Loading merchants…") }}</p>
             <p v-else-if="!adminMerchants.length" role="status">
               {{ w("No merchants match this search.") }}
             </p>
@@ -3317,9 +3614,9 @@ function onWorkspaceLocation() {
               :placeholder="w('Search by merchant, owner or reference')"
             />
             <nav v-if="merchantPage || moreMerchants" class="filters directory-pages" :aria-label="w('Merchant pages')">
-              <button type="button" class="secondary" :disabled="merchantsLoading || merchantPage === 0" @click="loadMerchants(merchantPage - 1)">{{ w("Previous") }}</button>
+              <button type="button" class="secondary" :disabled="merchantPage === 0" :aria-disabled="merchantsLoading" @click="!merchantsLoading && loadMerchants(merchantPage - 1)">{{ w("Previous") }}</button>
               <span aria-live="polite">{{ w("Page") }} {{ merchantPage + 1 }}</span>
-              <button type="button" class="secondary" :disabled="merchantsLoading || !moreMerchants" @click="loadMerchants(merchantPage + 1)">{{ w("Next") }}</button>
+              <button type="button" class="secondary" :disabled="!moreMerchants" :aria-disabled="merchantsLoading" @click="!merchantsLoading && loadMerchants(merchantPage + 1)">{{ w("Next") }}</button>
             </nav>
             <div
               v-if="adminMerchants.length"
@@ -3416,8 +3713,8 @@ function onWorkspaceLocation() {
                 {{ t("All orders", "Toutes les commandes") }}
               </button>
             </header>
-            <div v-if="dashboardError">
-              <p class="error-text" role="alert">{{ dashboardError }}</p>
+            <div v-if="dashboardError && !dashboardSnapshot">
+              <p class="error-text" role="alert">{{ messageText(dashboardError) }}</p>
               <button type="button" class="text-button" :disabled="!browserOnline" @click="loadPreparationQueue">{{ w("Try again") }}</button>
             </div>
             <p v-if="dashboardLoading && !dashboardSnapshot" role="status">{{ t("Loading the preparation queue…", "Chargement de la file de préparation…") }}</p>
@@ -3457,18 +3754,17 @@ function onWorkspaceLocation() {
               <button
                 class="secondary"
                 type="button"
-                :disabled="ordersLoading"
+                :aria-disabled="ordersLoading"
                 @click="loadOrders"
               >
-                <AdminIcon name="refresh" :size="16" />
-                {{ w(ordersLoading ? "Refreshing..." : "Refresh") }}
+                <AdminIcon name="refresh" :size="16" :class="{ spinning: ordersLoading }" />
+                {{ w("Refresh") }}
               </button>
             </div>
-            <p v-if="ordersError" class="error-text" role="alert">
+            <p v-if="ordersError && !ordersLoaded" class="error-text" role="alert">
               {{ messageText(ordersError) }}
-              <span v-if="displayedOrders.length">{{ t("Showing the last loaded records.", "Affichage des derniers dossiers chargés.") }}</span>
             </p>
-            <p v-else-if="ordersLoading && !displayedOrders.length" role="status">{{ w("Loading orders…") }}</p>
+            <p v-else-if="ordersLoading && !ordersLoaded" role="status">{{ w("Loading orders…") }}</p>
             <p v-else-if="!displayedOrders.length" role="status">
               {{ w("No orders to display.") }}
             </p>
@@ -3579,8 +3875,8 @@ function onWorkspaceLocation() {
           >
             <template #parcels>
               <article class="panel relay-parcel-panel">
-                <p v-if="sectionLoading" role="status">{{ w("Loading") }}…</p>
-                <p v-else-if="sectionError" class="error-text" role="alert">{{ messageText(sectionError) }}</p>
+                <p v-if="sectionLoading && loadedSection !== 'relay'" role="status">{{ w("Loading") }}…</p>
+                <p v-else-if="sectionError && loadedSection !== 'relay'" class="error-text" role="alert">{{ messageText(sectionError) }}</p>
                 <AdminSummaryTables v-else :groups="sectionGroups" />
               </article>
             </template>
@@ -3608,6 +3904,7 @@ function onWorkspaceLocation() {
 
           <ReturnOperationsPanel
             v-else-if="active.id === 'returns' && currentUser"
+            ref="returnOperations"
             :key="currentUser.id"
             :initial-return-id="localFixtureTarget?.ids.returnId"
             :initial-queue="dashboardQueue === 'return-inspection' ? 'inspection' : undefined"
@@ -3618,6 +3915,7 @@ function onWorkspaceLocation() {
 
           <RecordOperationsWorkspace
             v-else-if="currentUser && (active.id === 'cooperatives' || active.id === 'negotiations' || active.id === 'benefits')"
+            ref="recordOperations"
             :key="`${currentUser.id}:${active.id}`"
             :category="active.id"
             :actor-id="currentUser.id"
@@ -3630,12 +3928,12 @@ function onWorkspaceLocation() {
           <article v-else-if="active.id === 'settings'" class="panel">
             <div class="panel-heading">
               <h2>{{ t("Current settings", "Paramètres en vigueur") }}</h2>
-              <button class="secondary" type="button" :disabled="sectionLoading" @click="refreshWorkspace">
-                <AdminIcon name="refresh" :size="16" />{{ w(sectionLoading ? "Refreshing..." : "Refresh") }}
+              <button class="secondary" type="button" :aria-disabled="sectionLoading" @click="!sectionLoading && refreshWorkspace()">
+                <AdminIcon name="refresh" :size="16" :class="{ spinning: sectionLoading }" />{{ w("Refresh") }}
               </button>
             </div>
-            <p v-if="sectionLoading && !sectionGroups.length" role="status">{{ w("Loading") }}…</p>
-            <p v-else-if="sectionError" class="error-text" role="alert">{{ messageText(sectionError) }}</p>
+            <p v-if="sectionLoading && loadedSection !== 'settings'" role="status">{{ w("Loading") }}…</p>
+            <p v-else-if="sectionError && loadedSection !== 'settings'" class="error-text" role="alert">{{ messageText(sectionError) }}</p>
             <template v-else>
               <AdminSummaryTables :groups="sectionGroups.filter(group => !group.policyKey)" />
               <BusinessPolicyRows
@@ -3662,21 +3960,20 @@ function onWorkspaceLocation() {
               <button
                 class="secondary"
                 type="button"
-                :disabled="sectionLoading"
-                @click="refreshWorkspace"
+                :aria-disabled="sectionLoading"
+                @click="!sectionLoading && refreshWorkspace()"
               >
-                <AdminIcon name="refresh" :size="16" />
-                {{ w(sectionLoading ? "Refreshing..." : "Refresh") }}
+                <AdminIcon name="refresh" :size="16" :class="{ spinning: sectionLoading }" />
+                {{ w("Refresh") }}
               </button>
             </div>
-            <p v-if="sectionLoading && !sectionGroups.length" role="status">
+            <p v-if="sectionLoading && loadedSection !== active.id" role="status">
               {{ w("Loading") }} {{ w(active.label).toLowerCase() }}…
             </p>
-            <p v-if="sectionError" class="error-text" role="alert">
+            <p v-else-if="sectionError && loadedSection !== active.id" class="error-text" role="alert">
               {{ messageText(sectionError) }}
-              <span v-if="sectionGroups.length">{{ t("Showing the last loaded records.", "Affichage des derniers dossiers chargés.") }}</span>
             </p>
-            <AdminSummaryTables v-if="sectionGroups.length || (!sectionLoading && !sectionError)" :groups="sectionGroups" />
+            <AdminSummaryTables v-else :groups="sectionGroups" />
           </article>
 
           <PartnerOnboardingPanel
@@ -3701,6 +3998,7 @@ function onWorkspaceLocation() {
           />
           <RiderRoster
             v-if="currentUser && active.id === 'riders'"
+            ref="riderRoster"
             :key="currentUser.id"
             :request="apiRequest"
             :refresh-key="controlRefreshKey"
@@ -3828,6 +4126,7 @@ function onWorkspaceLocation() {
             </template>
             <OperationsControlPanel
               v-else-if="workspaceLayer.kind === 'rider-directory' && currentUser"
+              ref="serviceControls"
               category="riders"
               :request="apiRequest"
               :actor-id="currentUser.id"
@@ -3845,7 +4144,7 @@ function onWorkspaceLocation() {
               :initial-manifest-id="localFixtureTarget?.ids.manifestId"
               :request="apiRequest"
             />
-            <FinanceLedgerPanel v-else-if="workspaceLayer.kind === 'finance'" :request="apiRequest" />
+            <FinanceLedgerPanel v-else-if="workspaceLayer.kind === 'finance'" ref="financeLedger" :request="apiRequest" />
             <article v-else-if="workspaceLayer.kind === 'merchant-payouts'" class="panel">
               <div class="panel-heading">
                 <label>
@@ -3859,14 +4158,14 @@ function onWorkspaceLocation() {
                   <button type="button" class="secondary" @click="openWorkspaceControl('payout-eligibility', {})">
                     {{ t('Evaluate payout eligibility', 'Évaluer l’éligibilité au versement') }}
                   </button>
-                  <button type="button" class="secondary" :disabled="sectionLoading" @click="loadSection('payments')">
+                  <button type="button" class="secondary" :aria-disabled="sectionLoading" @click="!sectionLoading && loadSection('payments')">
                     {{ t('Refresh', 'Actualiser') }}
                   </button>
                 </div>
               </div>
               <p>{{ t('Showing up to 50 records. Open merchant settlement history for more.', 'Jusqu’à 50 dossiers affichés. Consultez l’historique des règlements pour en voir davantage.') }}</p>
-              <p v-if="sectionLoading" role="status">{{ t('Loading payouts…', 'Chargement des versements…') }}</p>
-              <p v-else-if="sectionError" class="error-text" role="alert">{{ messageText(sectionError) }}</p>
+              <p v-if="sectionLoading && loadedSection !== 'payments'" role="status">{{ t('Loading payouts…', 'Chargement des versements…') }}</p>
+              <p v-else-if="sectionError && loadedSection !== 'payments'" class="error-text" role="alert">{{ messageText(sectionError) }}</p>
               <AdminSummaryTables v-else :groups="paymentReportGroups(sectionGroups, 'merchant-payouts', workspaceLayer.candidatesOnly)" />
             </article>
             <CommissionOverridePanel
@@ -3878,17 +4177,16 @@ function onWorkspaceLocation() {
             />
             <article v-else-if="workspaceLayer.kind === 'reports'" class="panel">
               <template v-if="active.id === 'payments'">
-                <p v-if="sectionLoading && !paymentUpdatesReport" role="status">{{ t('Loading payment updates…', 'Chargement des mises à jour des paiements…') }}</p>
-                <div v-if="sectionError" role="alert">
+                <p v-if="sectionLoading && loadedSection !== 'payments'" role="status">{{ t('Loading payment updates…', 'Chargement des mises à jour des paiements…') }}</p>
+                <div v-else-if="sectionError && loadedSection !== 'payments'" role="alert">
                   <p class="error-text">{{ messageText(sectionError) }}</p>
-                  <p v-if="paymentUpdatesReport">{{ t('Showing the last loaded updates.', 'Affichage des dernières mises à jour chargées.') }}</p>
                   <button type="button" class="secondary" :disabled="sectionLoading" @click="loadSection('payments')">{{ t('Retry', 'Réessayer') }}</button>
                 </div>
                 <PaymentProviderUpdates v-if="paymentUpdatesReport" :report="paymentUpdatesReport" @open-payment="openPaymentSession" />
               </template>
               <template v-else>
-                <p v-if="sectionLoading" role="status">{{ t('Loading reports…', 'Chargement des rapports…') }}</p>
-                <p v-else-if="sectionError" class="error-text" role="alert">{{ messageText(sectionError) }}</p>
+                <p v-if="sectionLoading && loadedSection !== active.id" role="status">{{ t('Loading reports…', 'Chargement des rapports…') }}</p>
+                <p v-else-if="sectionError && loadedSection !== active.id" class="error-text" role="alert">{{ messageText(sectionError) }}</p>
                 <AdminSummaryTables v-else :groups="sectionGroups" />
               </template>
             </article>
@@ -3951,3 +4249,22 @@ function onWorkspaceLocation() {
     </div>
   </main>
 </template>
+
+<style scoped>
+button[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.workspace-refresh-status {
+  position: fixed;
+  inset-inline-end: 1rem;
+  inset-block-end: 1rem;
+  z-index: 45;
+  max-inline-size: min(28rem, calc(100vw - 2rem));
+  pointer-events: none;
+}
+.workspace-refresh-status .notice-text {
+  margin: 0;
+  box-shadow: var(--shadow);
+}
+</style>

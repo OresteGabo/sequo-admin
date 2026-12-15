@@ -12,7 +12,9 @@ const emit = defineEmits<{ openDelivery: [missionId: string] }>()
 type DeliveryRow = Record<string, unknown> & { id: string }
 
 const deliveries = ref<DeliveryRow[]>([])
-const loading = ref(false)
+const loaded = ref(false)
+const loading = ref<'background' | 'foreground' | null>(null)
+const foregroundLoading = computed(() => loading.value === 'foreground')
 const failed = ref<(() => string) | null>(null)
 const search = ref('')
 const status = ref('')
@@ -78,31 +80,41 @@ function hasDeliveryId(row: Record<string, unknown>): row is DeliveryRow {
   return typeof row.id === 'string' && Boolean(row.id.trim())
 }
 
-async function load() {
+async function load(background = false) {
   const version = ++requestVersion
-  loading.value = true
-  failed.value = null
+  loading.value = background ? 'background' : 'foreground'
   try {
     const result = await readAdminControl('delivery-overview', { limit: 100 }, props.request)
     if (!result.rows.every(hasDeliveryId)) throw new Error('Delivery identities are unavailable.')
-    if (version === requestVersion) deliveries.value = result.rows
+    if (version === requestVersion) {
+      deliveries.value = result.rows
+      failed.value = null
+      loaded.value = true
+    }
   } catch (failure) {
     if (version === requestVersion) {
       failed.value = () => displayAdminError(failure, t('Could not load deliveries.', 'Impossible de charger les livraisons.'))
     }
   } finally {
-    if (version === requestVersion) loading.value = false
+    if (version === requestVersion) loading.value = null
   }
 }
 
 watch(() => props.request, () => {
   deliveries.value = []
+  failed.value = null
+  loaded.value = false
   void load()
 }, { immediate: true })
-watch(() => props.refreshKey, () => {
+function refreshQuietly() {
+  if (!loading.value) return load(true)
+}
+watch(() => props.refreshKey, () => { void refreshQuietly() })
+function refresh() {
   if (!loading.value) void load()
-})
+}
 onBeforeUnmount(() => { requestVersion++ })
+defineExpose({ refreshQuietly })
 </script>
 
 <template>
@@ -112,13 +124,13 @@ onBeforeUnmount(() => { requestVersion++ })
         <h2>{{ t('Recent deliveries', 'Livraisons récentes') }}</h2>
         <p>{{ t('Up to 100 deliveries, newest updates first.', 'Jusqu’à 100 livraisons, des plus récemment mises à jour aux plus anciennes.') }}</p>
       </div>
-      <button class="secondary" type="button" :disabled="loading" @click="load">
+      <button class="secondary" type="button" :disabled="foregroundLoading" @click="refresh">
         <AdminIcon name="refresh" :size="16" />
-        {{ loading ? t('Refreshing…', 'Actualisation…') : failed ? t('Retry', 'Réessayer') : t('Refresh deliveries', 'Actualiser les livraisons') }}
+        {{ foregroundLoading ? t('Refreshing…', 'Actualisation…') : failed && !loaded ? t('Retry', 'Réessayer') : t('Refresh deliveries', 'Actualiser les livraisons') }}
       </button>
     </header>
 
-    <div v-if="deliveries.length" class="delivery-queue-filters">
+    <div v-if="loaded" class="delivery-queue-filters">
       <input v-model="search" type="search" :aria-label="t('Search recent deliveries', 'Rechercher dans les livraisons récentes')"
         :placeholder="t('Search recent deliveries', 'Rechercher dans les livraisons récentes')" />
       <select v-model="status" :aria-label="t('Delivery status', 'Statut de la livraison')">
@@ -127,13 +139,10 @@ onBeforeUnmount(() => { requestVersion++ })
       </select>
     </div>
 
-    <p v-if="failed" class="error-text" role="alert">
-      {{ failed() }}
-      <template v-if="deliveries.length">{{ t('Showing the last loaded deliveries.', 'Les dernières livraisons chargées restent affichées.') }}</template>
-    </p>
-    <p v-else-if="loading && !deliveries.length" role="status">{{ t('Loading deliveries…', 'Chargement des livraisons…') }}</p>
-    <p v-else-if="!deliveries.length" role="status">{{ t('No recent deliveries.', 'Aucune livraison récente.') }}</p>
-    <p v-else-if="!visibleDeliveries.length" role="status">{{ t('No deliveries match your filters.', 'Aucune livraison ne correspond à vos filtres.') }}</p>
+    <p v-if="loading && !loaded" role="status">{{ t('Loading deliveries…', 'Chargement des livraisons…') }}</p>
+    <p v-else-if="failed && !loaded" class="error-text" role="alert">{{ failed() }}</p>
+    <p v-else-if="loaded && !deliveries.length" role="status">{{ t('No recent deliveries.', 'Aucune livraison récente.') }}</p>
+    <p v-else-if="loaded && !visibleDeliveries.length" role="status">{{ t('No deliveries match your filters.', 'Aucune livraison ne correspond à vos filtres.') }}</p>
 
     <div v-if="visibleDeliveries.length" class="resource-table-wrap">
       <table class="resource-table" :aria-label="t('Recent deliveries', 'Livraisons récentes')">
@@ -164,6 +173,9 @@ onBeforeUnmount(() => { requestVersion++ })
         </tbody>
       </table>
     </div>
+    <p v-if="failed && loaded" class="subtle" role="status">
+      {{ t('Deliveries could not be refreshed. Showing the last loaded deliveries.', 'Impossible d’actualiser les livraisons. Les dernières livraisons chargées restent affichées.') }}
+    </p>
   </section>
 </template>
 

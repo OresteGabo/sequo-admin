@@ -35,6 +35,7 @@ const shops = ref<AdminDirectoryPage<Shop>>()
 const listings = ref<AdminDirectoryPage<Listing>>()
 const loading = ref(false)
 const failure = ref<(() => string)>()
+const retry = ref(0)
 const shop = computed(() => view.value.kind === 'shop' ? view.value.shop : undefined)
 const browsing = computed(() => view.value.kind === 'shops')
 const needsSearch = computed(() => view.value.kind === 'search' && !filters.value.query)
@@ -70,10 +71,11 @@ function movePage(delta: number) {
 function clearResults() {
   shops.value = undefined
   listings.value = undefined
+  failure.value = undefined
 }
 
 watch([view, filters, includeArchived], clearResults, { flush: 'sync' })
-watch([view, filters, includeArchived, () => props.refreshKey, () => props.active], async (_, __, onCleanup) => {
+watch([view, filters, includeArchived, retry, () => props.refreshKey, () => props.active], async (_, __, onCleanup) => {
   const requestedView = view.value
   const requestedFilters = filters.value
   const requestedArchive = includeArchived.value
@@ -81,7 +83,6 @@ watch([view, filters, includeArchived, () => props.refreshKey, () => props.activ
   const current = () => activeRequest && props.active &&
     view.value === requestedView && filters.value === requestedFilters && includeArchived.value === requestedArchive
   onCleanup(() => { activeRequest = false })
-  failure.value = undefined
   loading.value = props.active && !needsSearch.value
   if (!loading.value) return
 
@@ -89,7 +90,10 @@ watch([view, filters, includeArchived, () => props.refreshKey, () => props.activ
   try {
     if (browsing.value) {
       const result = await readAdminDirectory<Shop>('merchants', { query, page }, props.request)
-      if (current()) shops.value = result
+      if (current()) {
+        shops.value = result
+        failure.value = undefined
+      }
       return
     }
 
@@ -107,6 +111,7 @@ watch([view, filters, includeArchived, () => props.refreshKey, () => props.activ
       throw new Error('Invalid catalog scope')
     }
     listings.value = received
+    failure.value = undefined
   } catch (error) {
     if (current()) failure.value = () => displayAdminError(error,
       t('Could not load these results. Try again.', 'Impossible de charger ces résultats. Réessayez.'))
@@ -153,8 +158,8 @@ watch([view, filters, includeArchived, () => props.refreshKey, () => props.activ
       </label>
     </form>
 
-    <p v-if="failure" class="error-text" role="alert">
-      {{ failure() }} <button type="button" class="text-button" @click="filters = { ...filters }">{{ t('Retry', 'Réessayer') }}</button>
+    <p v-if="failure && !result" class="error-text" role="alert">
+      {{ failure() }} <button type="button" class="text-button" @click="retry++">{{ t('Retry', 'Réessayer') }}</button>
     </p>
     <p v-if="needsSearch" class="subtle">
       {{ t('Search across shops by product name or reference.', 'Recherchez dans toutes les boutiques par nom ou référence de produit.') }}
@@ -213,10 +218,14 @@ watch([view, filters, includeArchived, () => props.refreshKey, () => props.activ
     </div>
 
     <nav v-if="result && (result.page > 0 || result.hasNext)" class="catalog-pages" :aria-label="t('Result pages', 'Pages de résultats')">
-      <button class="secondary" type="button" :disabled="loading || !result.page" @click="movePage(-1)">{{ t('Previous', 'Précédent') }}</button>
+      <button class="secondary" type="button" :disabled="!result.page" @click="movePage(-1)">{{ t('Previous', 'Précédent') }}</button>
       <span>{{ t('Page', 'Page') }} {{ result.page + 1 }}</span>
-      <button class="secondary" type="button" :disabled="loading || !result.hasNext" @click="movePage(1)">{{ t('Next', 'Suivant') }}</button>
+      <button class="secondary" type="button" :disabled="!result.hasNext" @click="movePage(1)">{{ t('Next', 'Suivant') }}</button>
     </nav>
+    <p v-if="failure && result" class="subtle" role="status">
+      {{ t('Catalog results could not be refreshed. Showing the last loaded results.', 'Impossible d’actualiser le catalogue. Les derniers résultats chargés restent affichés.') }}
+      <button type="button" class="text-button" @click="retry++">{{ t('Retry', 'Réessayer') }}</button>
+    </p>
   </section>
 </template>
 

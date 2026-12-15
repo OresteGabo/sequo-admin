@@ -53,6 +53,9 @@ export function adminPublicEnv(env: Record<string, string | undefined>, build: b
       const connect = securityHeaders['Content-Security-Policy']?.split(';')
         .find(directive => directive.trim().startsWith('connect-src '))?.trim().split(/\s+/)
       if (!connect?.includes(api)) throw new Error('Add the hosted API origin to connect-src in vercel.json before building.')
+      const websocket = new URL(api)
+      websocket.protocol = 'wss:'
+      if (!connect.includes(websocket.origin)) throw new Error('Add the hosted API WebSocket origin to connect-src in vercel.json before building.')
     }
   }
   return {

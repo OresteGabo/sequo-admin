@@ -20,14 +20,15 @@ const groups = computed(() => (data.value?.parameters ?? [])
 
 async function load() {
   const current = ++generation
-  failed.value = null
   loading.value = true
   try {
     const response = await props.request<BusinessParameters>('/api/admin/web/business-parameters')
-    if (current === generation) data.value = response
+    if (current === generation) {
+      data.value = response
+      failed.value = null
+    }
   } catch (failure) {
     if (current === generation) {
-      data.value = undefined
       failed.value = () => displayAdminError(failure, t('Benefit rules are unavailable. Refresh to try again.', 'Les conditions des avantages sont indisponibles. Actualisez pour réessayer.'))
     }
   } finally {
@@ -35,6 +36,7 @@ async function load() {
   }
 }
 watch(() => props.refreshKey, () => { void load() }, { immediate: true })
+defineExpose({ refresh: load })
 onBeforeUnmount(() => { generation++ })
 </script>
 
@@ -42,7 +44,7 @@ onBeforeUnmount(() => { generation++ })
   <article class="panel">
     <h3>{{ planId ? t('Who gets this discount', 'Qui a droit à cette réduction') : t('Subscription and referral rules', 'Conditions d’abonnement et de parrainage') }}</h3>
     <p v-if="loading && !data" role="status">{{ t('Loading benefit rules…', 'Chargement des conditions des avantages…') }}</p>
-    <p v-else-if="failed" class="error-text" role="alert">{{ failed() }}</p>
+    <p v-else-if="failed && !data" class="error-text" role="alert">{{ failed() }}</p>
     <template v-else-if="planId">
       <p v-if="planRule">{{ planRule }}</p>
       <p v-if="rules">{{ rules }}</p>
@@ -50,5 +52,8 @@ onBeforeUnmount(() => { generation++ })
     </template>
     <BusinessPolicyRows v-else-if="groups.length" :groups="groups" />
     <p v-else role="status">{{ t('No benefit rules available.', 'Aucune condition disponible pour les avantages.') }}</p>
+    <p v-if="failed && data" class="subtle" role="status">
+      {{ t('Benefit rules could not be refreshed. Showing the last loaded rules.', 'Impossible d’actualiser les conditions des avantages. Les dernières conditions chargées restent affichées.') }}
+    </p>
   </article>
 </template>

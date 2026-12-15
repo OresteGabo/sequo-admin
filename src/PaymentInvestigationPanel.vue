@@ -31,6 +31,8 @@ const detailReference = computed(() => referenceText(detail.value?.checkout, 'ch
 const detailMode = computed(() => paymentMode(detail.value?.checkout.paymentReference))
 let disposed = false
 let generation = 0
+let queueReading = false
+let detailRefreshing = false
 onUnmounted(() => { disposed = true; generation++ })
 const paymentLabels: Record<string, readonly [string, string]> = {
   PENDING: ['Pending', 'En attente'], AWAITING_WEBHOOK: ['Waiting for provider', 'En attente du prestataire'],
@@ -51,26 +53,34 @@ const money = (amount: number, currency?: string | null) => formatPaymentCfa(amo
 const notRecorded = () => t('Not recorded', 'Non enregistré')
 const timestamp = (value: string | null | undefined) => value ? formatAdminDateTime(value) : notRecorded()
 const message = (caught: unknown) => displayAdminError(caught, t('Payment records could not be read.', 'Impossible de consulter les paiements.'))
-async function refreshQueue() {
-  if (queueBusy.value) return
-  queueBusy.value = true; queueError.value = null
+async function refreshQueue(quiet = false) {
+  if (queueReading) return
+  queueReading = true
+  if (!quiet) { queueBusy.value = true; queueError.value = null }
   try {
     const read = await readPaymentCheckoutQueue(props.request)
-    if (!disposed) { rows.value = read; queueLoaded.value = true }
+    if (!disposed) { rows.value = read; queueLoaded.value = true; queueError.value = null }
   }
   catch (caught) { if (!disposed) queueError.value = () => message(caught) }
-  finally { if (!disposed) queueBusy.value = false }
+  finally {
+    queueReading = false
+    if (!disposed && !quiet) queueBusy.value = false
+  }
 }
-async function lookup(id = lookupId.value.trim()) {
-  lookupId.value = id
+async function lookup(id = lookupId.value.trim(), quiet = false) {
   const version = ++generation
-  if (detail.value?.checkout.checkoutId !== id) detail.value = null
-  detailError.value = null; failedCheckoutId.value = ''; detailBusy.value = true
+  if (quiet) detailRefreshing = true
+  else {
+    lookupId.value = id
+    if (detail.value?.checkout.checkoutId !== id) detail.value = null
+    detailError.value = null; failedCheckoutId.value = ''; detailBusy.value = true
+  }
   try {
     const read = await readPaymentCheckout(id, props.request)
     if (!disposed && version === generation) {
       detail.value = read
-      void nextTick(() => detailHeading.value?.focus())
+      detailError.value = null; failedCheckoutId.value = ''
+      if (!quiet) void nextTick(() => detailHeading.value?.focus())
     }
   }
   catch (caught) {
@@ -81,7 +91,10 @@ async function lookup(id = lookupId.value.trim()) {
         : message(caught)
     }
   }
-  finally { if (!disposed && version === generation) detailBusy.value = false }
+  finally {
+    if (quiet) detailRefreshing = false
+    else if (!disposed && version === generation) detailBusy.value = false
+  }
 }
 function closeCheckout() {
   generation++
@@ -94,12 +107,17 @@ function closeCheckout() {
 }
 onMounted(() => { void refreshQueue() })
 watch(() => props.initialCheckoutId, id => { if (id) void lookup(id) }, { immediate: true })
-defineExpose({ openCheckout: lookup })
+function refreshVisible() {
+  if (detailBusy.value || detailRefreshing) return
+  const id = detail.value?.checkout.checkoutId
+  return id ? lookup(id, true) : refreshQueue(true)
+}
+defineExpose({ openCheckout: lookup, refreshVisible })
 </script>
 
 <template>
   <section class="payment-investigation" :aria-label="t('Payment review', 'Vérification des paiements')">
-    <p v-if="detailBusy" role="status">{{ t('Loading payment session…', 'Chargement de la session…') }}</p>
+    <p v-if="detailBusy && !detail" role="status">{{ t('Loading payment session…', 'Chargement de la session…') }}</p>
     <div v-if="detailError">
       <p class="error-text" role="alert">
         {{ detailError() }}
@@ -189,7 +207,7 @@ defineExpose({ openCheckout: lookup })
     <article v-else class="panel">
       <div class="panel-heading">
         <h3 ref="queueHeading" tabindex="-1">{{ t('Recent payment sessions', 'Sessions de paiement récentes') }}</h3>
-        <button class="secondary" type="button" :disabled="queueBusy || detailBusy" @click="refreshQueue">{{ t('Refresh payment sessions', 'Actualiser les sessions de paiement') }}</button>
+        <button class="secondary" type="button" :disabled="queueBusy || detailBusy" @click="refreshQueue()">{{ t('Refresh payment sessions', 'Actualiser les sessions de paiement') }}</button>
       </div>
       <details class="checkout-lookup">
         <summary>{{ t('Find by reference', 'Rechercher par référence') }}</summary>

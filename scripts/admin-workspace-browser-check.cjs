@@ -199,7 +199,7 @@ const server = http.createServer(async (req, res) => {
   });
   const origin = `http://127.0.0.1:${server.address().port}`;
   const errors = [];
-  async function pageFor(token, width = 1440, captureWorkspacePoll = false) {
+  async function pageFor(token, width = 1440) {
     const context = await browser.createBrowserContext();
     const page = await context.newPage();
     page.setDefaultTimeout(10000);
@@ -214,14 +214,6 @@ const server = http.createServer(async (req, res) => {
         sessionStorage.setItem("sequo_admin_access_token", token);
         sessionStorage.setItem("sequo_admin_refresh_token", "fixture-refresh");
       }, token);
-    if (captureWorkspacePoll)
-      await page.evaluateOnNewDocument(() => {
-        const setInterval = window.setInterval;
-        window.setInterval = (callback, delay, ...args) => {
-          if (delay === 30_000) window.runWorkspacePoll = () => callback(...args);
-          return setInterval.call(window, callback, delay, ...args);
-        };
-      });
     await page.goto(origin);
     return page;
   }
@@ -336,7 +328,7 @@ const server = http.createServer(async (req, res) => {
       0,
     );
     await outsider.close();
-    const page = await pageFor("fixture-access", 1440, true);
+    const page = await pageFor("fixture-access", 1440);
     await page.waitForSelector(".sidebar");
     await page.waitForFunction(
       () =>
@@ -354,13 +346,12 @@ const server = http.createServer(async (req, res) => {
     assert.equal(dashboardQueues.attention["Merchant payouts"], "2", "Finance count is explicitly limited to merchant payouts");
     assert.equal(dashboardQueues.attention["Payment follow-up"], undefined);
 
-    assert.equal(await page.$(".live-badge"), null, "The workspace has no polling toggle");
     const nextOverview = () => page.waitForResponse((response) =>
       new URL(response.url()).pathname === "/api/admin/web/overview" && response.ok(),
     );
     await Promise.all([
       nextOverview(),
-      page.evaluate(() => window.runWorkspacePoll()),
+      page.click('[aria-label="Refresh workspace"]'),
     ]);
     await page.waitForSelector('[aria-label="Refresh workspace"]:enabled');
     await page.click('.topbar button[lang="fr"]');
@@ -554,7 +545,7 @@ const server = http.createServer(async (req, res) => {
     );
     assert.deepEqual(errors, []);
     console.log(
-      "PASS: sign-in isolation, production dev-entry exclusion, non-admin denial, English/French switching and persistence, automatic and manual refresh, real fixture counts, distinct return handoff/inspection queues and explicit merchant payout metric, order and merchant row striping and selection, keyboard search, confirmation cancellation/focus trap, exact revision/key retry across reload, one recorded operation, completed-tap lock, mobile navigation/width, scoped403 and expired-session clearing. Local HTTP fixtures only.",
+      "PASS: sign-in isolation, production dev-entry exclusion, non-admin denial, English/French switching and persistence, manual refresh, real fixture counts, distinct return handoff/inspection queues and explicit merchant payout metric, order and merchant row striping and selection, keyboard search, confirmation cancellation/focus trap, exact revision/key retry across reload, one recorded operation, completed-tap lock, mobile navigation/width, scoped403 and expired-session clearing. Local HTTP fixtures only.",
     );
   } finally {
     await browser.close();

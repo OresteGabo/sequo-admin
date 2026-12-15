@@ -143,8 +143,14 @@ function applied(record: ReturnRecord, action: ReturnAction, body: Intent['body'
   if (action === 'inspection') return Boolean(record.inspectionDecision)
   return refundInstructionConfirmed(record, body.amountCfa)
 }
+let foregroundVersion = 0
+let quietReading = false
+const quietRefreshFailed = ref(false)
+
 async function run(operation: () => Promise<void>, reading = false) {
   if (busy.value) return
+  foregroundVersion++
+  quietRefreshFailed.value = false
   busy.value = true; error.value = null; notice.value = null; mayRevise.value = false
   try { await operation() }
   catch (caught) {
@@ -171,15 +177,16 @@ async function run(operation: () => Promise<void>, reading = false) {
     }
   }
 }
-async function readback(id = selected.value?.id ?? pending.value?.returnId) {
+async function readback(id = selected.value?.id ?? pending.value?.returnId, quiet = false) {
   const queue = filter.value
+  const version = foregroundVersion
   const status = queue === 'inspection' ? 'ReceivedBySequo' : queue
-  failedReturnId.value = id && id !== selected.value?.id ? id : ''
+  if (!quiet) failedReturnId.value = id && id !== selected.value?.id ? id : ''
   const [records, detail] = await Promise.all([
     props.request<ReturnRecord[]>(`/api/returns${status === 'ALL' ? '' : `?status=${encoded(status)}`}`),
     id ? props.request<ReturnRecord>(`/api/returns/${encoded(id)}`) : Promise.resolve(null),
   ])
-  if (disposed) return
+  if (disposed || (quiet && (version !== foregroundVersion || queue !== filter.value || id !== selected.value?.id || actionOpen.value))) return
   if (detail && detail.id !== id) throw new AdminDisplayError('A different return was loaded. Check the reference.', 'Un autre retour a été chargé. Vérifiez la référence.')
   const changedCase = detail?.id !== selected.value?.id
   if (changedCase) {
@@ -192,19 +199,34 @@ async function readback(id = selected.value?.id ?? pending.value?.returnId) {
   failedReturnId.value = ''
   selected.value = detail; stale.value = false
   if (detail) {
-    lookupId.value = detail.id
+    if (!quiet) lookupId.value = detail.id
     if (pending.value?.returnId === detail.id) {
       if (applied(detail, pending.value.action, pending.value.body)) saveIntent(null)
       else mayRevise.value = true
     }
-    if (!pending.value) refundAmount.value = String(detail.refundAmountCfa ?? detail.requestedRefundCfa)
+    if (!pending.value && !quiet) refundAmount.value = String(detail.refundAmountCfa ?? detail.requestedRefundCfa)
   }
   if (changedCase && detail) void nextTick(() => caseHeading.value?.focus())
 }
 function refresh() { void run(async () => { await readback(); notice.value = () => t('Return records updated.', 'Dossiers de retour actualisés.') }, true) }
+async function refreshQuietly() {
+  if (busy.value || quietReading || pending.value || actionOpen.value) return
+  const version = foregroundVersion
+  quietReading = true
+  try {
+    await readback(undefined, true)
+    if (!disposed && version === foregroundVersion) quietRefreshFailed.value = false
+  } catch {
+    if (!disposed && version === foregroundVersion) quietRefreshFailed.value = true
+  } finally {
+    quietReading = false
+  }
+}
+defineExpose({ refreshQuietly })
 function open(id: string) { void run(() => readback(id), true) }
 function closeCase() {
   if (busy.value || pending.value) return
+  foregroundVersion++
   selected.value = null
   actionOpen.value = false
   lookupId.value = ''
@@ -252,6 +274,9 @@ onMounted(() => { void run(() => readback(pending.value?.returnId ?? props.initi
 <template>
   <section class="return-operations" :aria-label="t('Return operations', 'Gestion des retours')">
     <p v-if="busy" role="status">{{ t('Loading return operation…', 'Chargement du retour…') }}</p>
+    <p v-if="quietRefreshFailed" class="subtle" role="status">
+      {{ t('Couldn’t refresh returns. Showing the last loaded data.', 'Actualisation des retours impossible. Les dernières données chargées restent affichées.') }}
+    </p>
     <div v-if="error">
       <p class="error-text" role="alert">
         {{ error() }}
