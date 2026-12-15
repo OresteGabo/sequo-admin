@@ -1,18 +1,20 @@
 import './assets/main.css'
 import './assets/dispatch.css'
 
-import { createApp, h, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, createApp, h, onBeforeUnmount, onMounted, shallowRef } from 'vue'
 import AdminErrorBoundary from './AdminErrorBoundary.vue'
 import App from './App.vue'
-import { appendRequestId } from './adminErrors'
+import { displayAdminError } from './adminErrors'
 import { t } from './adminLocale'
 
-const notice = ref('')
+const failure = shallowRef<{ cause: unknown }>()
+const notice = computed(() => failure.value ? displayAdminError(failure.value.cause, t(
+  'An action could not finish. Refresh the affected view before trying again.',
+  'Une action n’a pas pu se terminer. Actualisez la vue concernée avant de réessayer.',
+)) : '')
+
 function showUnexpectedError(cause: unknown) {
-  notice.value = appendRequestId(t(
-    'An action could not finish. Refresh the affected view before trying again.',
-    'Une action n’a pas pu se terminer. Actualisez la vue concernée avant de réessayer.',
-  ), cause)
+  failure.value = { cause }
 }
 
 function onBrowserError(event: ErrorEvent) {
@@ -40,7 +42,7 @@ const app = createApp({
       h(AdminErrorBoundary, { page: true }, { default: () => h(App) }),
       notice.value ? h('aside', { class: 'app-error-notice error-text' }, [
         h('p', { role: 'alert' }, notice.value),
-        h('button', { type: 'button', class: 'secondary', onClick: () => { notice.value = '' } },
+        h('button', { type: 'button', class: 'secondary', onClick: () => { failure.value = undefined } },
           t('Dismiss', 'Fermer')),
       ]) : null,
     ]

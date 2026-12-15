@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { AdminDisplayError, AdminRequestError, displayAdminError } from './adminErrors'
+import { orderStatusMessage } from './orderStatusCopy'
 import { localDeadline, useVisibleDeadline } from './adminVisibleDeadline'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, useId, watch } from "vue";
 import { accountAccessNotice, accountAccessShortcut, canChangeAccountAccess, canChangeAccountRoles, canManageAccount, grantableRoles, isOwner } from "./adminPermissions";
@@ -524,6 +525,7 @@ const selectedMessageTitle = computed(() =>
     : t('Selected message', 'Message sélectionné'),
 );
 function columnValue(row: Record<string, unknown>, column: AdminControlColumn) {
+  if (column.key === "customerFacingStatus") return orderStatusMessage(row.customerFacingStatus, row.orderStatus) || "—";
   if (selected.value?.id === "business-parameters" && column.key === "label")
     return controlCopy(String(row.label ?? ""));
   if (isNotificationInbox.value && column.key === "title")

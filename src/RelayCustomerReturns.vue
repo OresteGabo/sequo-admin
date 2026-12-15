@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import AdminReferenceInput from './AdminReferenceInput.vue'
-import { AdminDisplayError, AdminRequestError, appendRequestId, displayAdminError, isTemporaryAdminFailure } from './adminErrors'
+import { AdminDisplayError, AdminRequestError, displayAdminError, isTemporaryAdminFailure } from './adminErrors'
 import { formatAdminDateTime, t } from './adminLocale'
 import { referenceField, referenceText } from './adminReferences'
 import CopyableReference from './CopyableReference.vue'
@@ -206,8 +206,8 @@ async function completeReceipt(intent: Receipt, mode: 'submit' | 'retry' | 'veri
       if (version !== generation) return
       if (failure instanceof AdminRequestError && failure.code === 'invalid_return_pin') {
         pending.value = null
-        error.value = () => appendRequestId(t('The return PIN is incorrect. Check the code with the customer.',
-          'Le code du retour est incorrect. Vérifiez-le avec le client.'), failure)
+        error.value = () => t('The return PIN is incorrect. Check the code with the customer.',
+          'Le code du retour est incorrect. Vérifiez-le avec le client.')
         return
       }
       if (failure instanceof AdminRequestError && failure.status !== undefined && failure.status >= 400 &&

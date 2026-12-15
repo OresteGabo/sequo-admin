@@ -1,4 +1,4 @@
-import { AdminDisplayError, appendRequestId } from './adminErrors.ts'
+import { AdminDisplayError } from './adminErrors.ts'
 import { t } from './adminLocale.ts'
 import { translateAdminControlCopy } from './adminControlCopy.ts'
 import { hasAdminRole } from './adminPermissions.ts'
@@ -601,17 +601,16 @@ export async function runAdminControlAction(controlId: string, actionId: string,
   const action = control.actions.find(item => item.id === actionId)!
   // No blind replay of mutations; the transport still enforces authenticated sessions and server errors.
   const response = await request<unknown>(call.path, false, call.method, call.body)
-  let readbackFailure: { cause: unknown } | null = null
+  let readbackFailed = false
   const result: AdminControlActionResult = {
     acknowledged: true,
     response,
     readback: null,
     get readbackError() {
-      if (!readbackFailure) return null
-      return appendRequestId(t(
+      return readbackFailed ? t(
         'Action received. Refresh and check the record before retrying.',
         'Action reçue. Actualisez et vérifiez le dossier avant de réessayer.',
-      ), readbackFailure.cause)
+      ) : null
     },
   }
   if (action.readback) {
@@ -632,8 +631,8 @@ export async function runAdminControlAction(controlId: string, actionId: string,
       }
       result.readback = readback
     }
-    catch (failure) {
-      readbackFailure = { cause: failure }
+    catch {
+      readbackFailed = true
     }
   }
   return result

@@ -7,7 +7,7 @@ import AdminProfileMenu from "./AdminProfileMenu.vue";
 import { formatAdminCode } from "./adminControlCopy";
 import { orderStatusMessage } from "./orderStatusCopy";
 import AdminErrorBoundary from "./AdminErrorBoundary.vue";
-import { AdminNetworkError, AdminRequestError, appendRequestId, browserIsOnline, displayAdminError, isTemporaryAdminFailure, readAdminJson, responseRequestId, withAdminDeadline } from "./adminErrors";
+import { AdminNetworkError, AdminRequestError, browserIsOnline, displayAdminError, isTemporaryAdminFailure, readAdminJson, responseRequestId, withAdminDeadline } from "./adminErrors";
 import { pollDelay } from "./adminPolling";
 import { adminOperationsAreas, adminOperationsWebSocketUrl, createAdminOperationsRealtime, type AdminOperationsArea } from "./adminOperationsRealtime";
 import { controlRefreshAreas } from "./adminLiveCoverage";
@@ -720,7 +720,7 @@ const displayedOrders = computed(() => {
       order.route,
       order.paymentStatus,
       order.orderStatus,
-      order.customerFacingStatus,
+      orderStatusMessage(order.customerFacingStatus, order.orderStatus),
       ...[order.serviceLevel, order.route, order.paymentStatus, order.orderStatus]
         .flatMap(value => [formatAdminCode(value, "en"), formatAdminCode(value, "fr")]),
     ].some((value) => String(value).toLowerCase().includes(query));
@@ -975,7 +975,7 @@ async function requestEmailCode() {
     startEmailCodeTimer();
   } catch (failure) {
     authError.value = () => failure instanceof AdminRequestError && failure.status === 503
-      ? appendRequestId(w("Email sign-in is temporarily unavailable. Please contact SEQUO support."), failure)
+      ? w("Email sign-in is temporarily unavailable. Please contact SEQUO support.")
       : displayAdminError(failure, w("We could not send an email code. Try again in a moment."));
   } finally {
     emailCodeLoading.value = false;
@@ -1013,7 +1013,9 @@ async function verifyEmailCode() {
     const message = failure instanceof AdminRequestError && failure.code === "device_session_conflict"
       ? "Open SEQUO Admin in a new tab, then request a new email code."
       : "We could not verify this email code. Check the code or request a new one.";
-    authError.value = () => failure instanceof AdminNetworkError ? displayAdminError(failure, w(message)) : appendRequestId(w(message), failure);
+    authError.value = () => failure instanceof AdminRequestError && failure.status === 401
+      ? w(message)
+      : displayAdminError(failure, w(message));
   } finally {
     emailCodeLoading.value = false;
   }
@@ -1549,8 +1551,7 @@ async function apiRequest<T>(
       }
       if (response.status === 401) {
         clearSession();
-        authError.value = () => appendRequestId(w("Your session ended. Please sign in again."),
-          new AdminRequestError(401, "session_ended", responseRequestId(response)));
+        authError.value = "Your session ended. Please sign in again.";
       } else if (response.status === 403) {
         const diagnostic = await inspectForbiddenSession(async () => {
           const check = await fetch(`${apiBaseUrl}/api/auth/me`, {
@@ -1566,10 +1567,9 @@ async function apiRequest<T>(
         if (diagnostic === "unavailable") throw new AdminRequestError(undefined, undefined, responseRequestId(response));
         if (diagnostic === "ended" || diagnostic === "not_admin") {
           clearSession();
-          authError.value = () => appendRequestId(w(diagnostic === "ended"
+          authError.value = diagnostic === "ended"
             ? "Your session ended. Please sign in again."
-            : "This account is not allowed to use SEQUO Admin."),
-          new AdminRequestError(403, "forbidden", responseRequestId(response)));
+            : "This account is not allowed to use SEQUO Admin.";
         }
       }
       const data = response.status === 204 ? (undefined as T) : await readAdminJson<T>(response);
@@ -2887,7 +2887,7 @@ async function enterDevelopmentWorkspace() {
     await verifySession();
   } catch (failure) {
     if (version === sessionVersion)
-      authError.value = () => appendRequestId(w("Could not open the local workspace. Start it and try again."), failure);
+      authError.value = () => displayAdminError(failure, w("Could not open the local workspace. Start it and try again."));
   } finally {
     developmentLoading.value = false;
   }

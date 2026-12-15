@@ -1,4 +1,4 @@
-import { t } from './adminLocale'
+import { t } from './adminLocale.ts'
 
 const customerMessages: Record<string, readonly [string, string]> = {
   'Refund confirmation is unavailable.': ['Refund confirmation is unavailable.', 'La confirmation du remboursement est indisponible.'],
@@ -31,5 +31,5 @@ const customerMessages: Record<string, readonly [string, string]> = {
 export function orderStatusMessage(value: unknown, status: unknown): string {
   const message = typeof value === 'string' ? value.trim() : ''
   if (!message || message.toUpperCase().replaceAll(' ', '_') === status) return ''
-  return Object.hasOwn(customerMessages, message) ? t(...customerMessages[message]!) : message
+  return Object.hasOwn(customerMessages, message) ? t(...customerMessages[message]!) : ''
 }

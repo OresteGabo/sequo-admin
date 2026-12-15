@@ -10,6 +10,9 @@ const dist = fs.realpathSync(process.env.ADMIN_FIXTURE_DIST || path.join(process
 const types = { '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png' }
 const supportId = 'c0deface-1234-5678-abcd-000000000001'
 const orderReference = 'C00-000-1TV'
+const anotherOrderReference = 'C00-000-2SX'
+const safariTrace = 'FAIL Second Safari Admin tab update did not arrive: {"ready":"complete","stage":"Lockers","socket":{"events":0}}'
+const rawError = { requestId: supportId, message: safariTrace, detail: safariTrace, stack: safariTrace }
 const sections = [
   ['Overview', 'Vue d’ensemble', 'Operations overview', 'Vue d’ensemble des opérations'],
   ['Orders', 'Commandes'],
@@ -38,20 +41,23 @@ const server = http.createServer((request, response) => {
     response.end(JSON.stringify(body))
   }
   if (pathname === '/api/admin-auth/development-access') return json({ enabled: false })
-  if (pathname === '/api/admin-auth/email-codes') return json({ requestId: supportId }, 503)
+  if (pathname === '/api/admin-auth/email-codes') return json(rawError, 503)
   if (pathname === '/api/auth/me') return json({
     id: 'fixture-admin', displayName: 'Fixture Owner', email: 'owner@example.invalid',
     roles: ['SUPER_ADMIN', 'ADMIN'], status: 'ACTIVE', active: true, provider: 'EMAIL',
   })
   if (pathname === '/api/admin/web/overview') return json({ totals: { orders: 1 } })
   if (pathname === '/api/admin/monitoring/operations') return json({ generatedAt: '2026-03-06T14:00:00Z' })
-  if (pathname === '/api/admin/web/orders') return json([{
-    id: 'fixture-order', publicReference: orderReference, customerId: 'fixture-customer',
-    orderStatus: 'REFUNDED', customerFacingStatus: 'Refund confirmation is unavailable.',
-    serviceLevel: 'REGULAR', fulfillmentPriority: 'STANDARD', route: 'POINT_DE_RELAI',
-    itemSubtotalCfa: 9900, deliveryFeeCfa: 400, totalCfa: 10300,
-    paymentProvider: 'YAS_TOGO', paymentStatus: 'VALIDATED', createdAt: '2026-03-06T14:00:00Z',
-  }])
+  if (pathname === '/api/admin/web/orders') {
+    const order = {
+      id: 'fixture-order', publicReference: orderReference, customerId: 'fixture-customer',
+      orderStatus: 'REFUNDED', customerFacingStatus: 'Refund confirmation is unavailable.',
+      serviceLevel: 'REGULAR', fulfillmentPriority: 'STANDARD', route: 'POINT_DE_RELAI',
+      itemSubtotalCfa: 9900, deliveryFeeCfa: 400, totalCfa: 10300,
+      paymentProvider: 'YAS_TOGO', paymentStatus: 'VALIDATED', createdAt: '2026-03-06T14:00:00Z',
+    }
+    return json([order, { ...order, id: 'fixture-second-order', publicReference: anotherOrderReference, customerFacingStatus: safariTrace }])
+  }
   if (pathname === '/api/admin/web/merchants/search') return json({
     items: [{ id: 'fixture-merchant', name: 'Marché de Tokoin', status: 'ACTIVE', commissionRateBps: 1755 }],
     page: 0, limit: 50, hasNext: false,
@@ -65,7 +71,7 @@ const server = http.createServer((request, response) => {
   if (pathname === '/api/admin/web/partner-applications/pending-counts') return json({ RIDER: 0, VENDOR: 0, HUB: 0 })
   if (pathname === '/api/admin/web/users/search') {
     directoryReads++
-    return json({ requestId: supportId }, 500)
+    return json(rawError, 500)
   }
   if (pathname.startsWith('/api/')) return json({}, 404)
 
@@ -104,6 +110,11 @@ async function run() {
       (css, value) => [...document.querySelectorAll(css)].some(element => element.innerText.includes(value)),
       {}, selector, text,
     )
+    const assertNoDiagnostics = async () => {
+      const rendered = await page.evaluate(() => document.body.textContent)
+      assert.ok(!rendered.includes(safariTrace), 'Raw failure details reached the DOM')
+      assert.ok(!rendered.includes(supportId), 'The request ID reached the DOM')
+    }
     const clickText = (selector, text) => page.evaluate((css, value) => {
       const match = [...document.querySelectorAll(css)].find(element => element.textContent.trim() === value)
       if (!match) throw new Error(`Fixture could not find ${value}`)
@@ -116,8 +127,8 @@ async function run() {
     await clickText('button', 'Send email code')
     await contains('.auth-shell [role="alert"]', 'Email sign-in is temporarily unavailable.')
     await switchLanguage('Français', 'fr')
-    await contains('.auth-shell [role="alert"]', `Référence pour l’assistance ${supportId}`)
     await contains('.auth-shell [role="alert"]', 'La connexion par e-mail est temporairement indisponible.')
+    await assertNoDiagnostics()
     await page.reload()
     await contains('.auth-shell h2', 'Bon retour')
     await switchLanguage('English', 'en')
@@ -142,6 +153,9 @@ async function run() {
     await contains('.orders-split-panel', orderReference)
     await contains('.orders-split-panel', 'La confirmation du remboursement est indisponible.')
     await switchLanguage('English', 'en')
+    await clickText('.order-row strong', anotherOrderReference)
+    await contains('.orders-split-panel .record-preview', anotherOrderReference)
+    await assertNoDiagnostics()
 
     await clickText('.nav-button', 'Merchants')
     await contains('.merchant-row', '17.55%')
@@ -163,8 +177,20 @@ async function run() {
     const before = directoryReads
     await switchLanguage('Français', 'fr')
     await contains('.admin-shell [role="alert"]', 'Impossible de charger les utilisateurs.')
-    await contains('.admin-shell [role="alert"]', `Référence pour l’assistance ${supportId}`)
+    await assertNoDiagnostics()
     assert.equal(directoryReads, before, 'Translating an existing error does not require another request')
+    await page.evaluate(trace => {
+      const reason = new Error(trace)
+      window.dispatchEvent(new PromiseRejectionEvent('unhandledrejection', {
+        cancelable: true, reason, promise: Promise.resolve(),
+      }))
+    }, safariTrace)
+    await contains('.app-error-notice [role="alert"]', 'Une action n’a pas pu se terminer.')
+    await switchLanguage('English', 'en')
+    await contains('.app-error-notice [role="alert"]', 'An action could not finish.')
+    await assertNoDiagnostics()
+    await clickText('.app-error-notice button', 'Dismiss')
+    assert.equal(await page.$('.app-error-notice'), null)
     assert.deepEqual(pageErrors, [])
     console.log(`PASS: login and all ${sections.length} Admin sections in English and French, saved language, existing errors, reference codes, percentages and notifications.`)
   } finally {

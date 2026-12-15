@@ -156,7 +156,8 @@ async function loadQueue(quiet = false) {
       if (quiet || rows.value.length) refreshFailed.value = true
       else {
         rows.value = []
-        error.value = () => message(failure)
+        error.value = () => displayAdminError(failure,
+          t('Could not load applications. Try again.', 'Impossible de charger les candidatures. Réessayez.'))
       }
     }
   } finally {
@@ -294,7 +295,8 @@ async function review() {
     reviewed.value = preparePartnerIntent(props.actorId, props.kind, data, reason.value, crypto.randomUUID(), workforce.value, selected.value)
     void focusView()
   } catch (failure) {
-    if (current === generation) error.value = () => message(failure)
+    if (current === generation) error.value = () => displayAdminError(failure,
+      t('Could not review these details. Check them and try again.', 'Impossible de vérifier ces informations. Contrôlez-les et réessayez.'))
   } finally {
     if (current === generation) busy.value = false
   }

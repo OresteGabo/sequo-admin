@@ -2,16 +2,16 @@
 import { computed, defineComponent, nextTick, onErrorCaptured, ref, watch } from 'vue'
 import AdminIcon from './AdminIcon.vue'
 import { t } from './adminLocale'
-import { appendRequestId } from './adminErrors'
+import { displayAdminError } from './adminErrors'
 
 const props = defineProps<{ resetKey?: string | number; page?: boolean }>()
 const emit = defineEmits<{ retry: [] }>()
 const failed = ref(false)
 const failure = ref<unknown>()
-const message = computed(() => appendRequestId(t(
+const message = computed(() => displayAdminError(failure.value, t(
   'Try opening this view again.',
   'Réessayez d’ouvrir cette vue.',
-), failure.value))
+)))
 const retryButton = ref<HTMLButtonElement>()
 
 // Render the slot in a child so errors in its inline templates reach this boundary too.
