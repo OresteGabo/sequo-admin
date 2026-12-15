@@ -8,6 +8,7 @@ const puppeteer = require('puppeteer-core')
 const workspace = process.env.ADMIN_FIXTURE_WORKSPACE || process.cwd()
 const dist = fs.realpathSync(process.env.ADMIN_FIXTURE_DIST || path.join(workspace, 'dist'))
 const { encodeReference } = require(path.join(workspace, 'src/humanReference.ts'))
+const { isWorkspaceSection } = require(path.join(workspace, 'src/workspaceRoutes.ts'))
 const types = { '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png' }
 const token = 'fixture-cooperative-operator'
 const directoryPath = '/api/admin/web/merchants/search'
@@ -47,7 +48,8 @@ async function jsonBody(req) {
 const server = http.createServer(async (req, res) => {
   const { pathname, searchParams } = new URL(req.url, 'http://127.0.0.1')
   if (!pathname.startsWith('/api/')) {
-    const file = path.resolve(dist, `.${pathname === '/' ? '/index.html' : pathname}`)
+    const appRoute = pathname === '/' || isWorkspaceSection(pathname.slice(1))
+    const file = path.resolve(dist, `.${appRoute ? '/index.html' : pathname}`)
     if (!file.startsWith(`${dist}${path.sep}`) || !fs.existsSync(file) || !fs.statSync(file).isFile()) return res.writeHead(404).end()
     return res.writeHead(200, { 'content-type': types[path.extname(file)] || 'text/html' }).end(fs.readFileSync(file))
   }
@@ -103,7 +105,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === `${cooperativePath}/${existing.id}/members` && method === 'POST') {
       const body = await jsonBody(req)
       writes().at(-1).body = body
-      assert.deepEqual(body, { merchantIds: [coast.id, center.id], role: 'MEMBER' })
+      assert.deepEqual(body, { merchantIds: [center.id, coast.id], role: 'MEMBER' })
       existing.members.push(member(coast), member(center))
       existing.status = 'PENDING_REVIEW'
       existing.reviewedAt = null
@@ -123,7 +125,7 @@ const field = (page, label) => page.locator(`::-p-aria(${label})`)
 const waitForText = (page, text) => page.waitForFunction(value => document.body.innerText.includes(value), {}, text)
 const waitForSearch = (page, term) => page.waitForResponse(response => {
   const url = new URL(response.url())
-  return response.ok() && response.request().method() === 'GET' && url.pathname === directoryPath && url.searchParams.get('q') === term
+  return response.ok() && response.request().method() === 'GET' && url.pathname === directoryPath && (url.searchParams.get('q') ?? '') === term
 })
 
 async function within(page, label, name) {
@@ -140,8 +142,32 @@ async function within(page, label, name) {
 }
 
 async function search(page, term) {
-  await field(page, 'Merchant name or reference').fill(term)
+  const searchField = field(page, 'Merchant name or reference')
+  if (term) await searchField.fill(term)
+  else {
+    const input = await searchField.waitHandle()
+    await input.evaluate(node => { node.focus(); node.select() })
+    await input.press('Backspace')
+  }
   await Promise.all([waitForSearch(page, term), button(page, 'Search').click()])
+}
+
+async function merchantCheckbox(page, list, merchant, checked) {
+  return (await page.waitForFunction((selector, name, wanted) => {
+    return [...document.querySelectorAll(`${selector} input[type="checkbox"]`)].find(input =>
+      input.closest('li')?.querySelector('strong')?.textContent.trim() === name && input.checked === wanted) || false
+  }, {}, list, merchant.name, checked)).asElement()
+}
+
+async function checkMerchant(page, merchant, useKeyboard = false) {
+  const checkbox = await merchantCheckbox(page, '.merchant-results', merchant, false)
+  if (useKeyboard) {
+    await checkbox.press('Space')
+  } else {
+    const label = (await checkbox.evaluateHandle(input => input.labels[0])).asElement()
+    await label.click()
+  }
+  await merchantCheckbox(page, '.merchant-results', merchant, true)
 }
 
 async function check() {
@@ -180,13 +206,13 @@ async function check() {
     await city.select(cityOption)
     await field(page, 'Neighborhood (optional)').fill('Centre-ville')
     await search(page, north.name)
-    await within(page, 'Add', north.name)
+    await checkMerchant(page, north)
     await waitForText(page, 'Lead merchant')
     await search(page, south.publicReference)
-    await within(page, 'Add', south.name)
+    await checkMerchant(page, south, true)
+    await merchantCheckbox(page, '.selected-merchants', north, true)
     await within(page, 'Make lead', south.name)
     assert.equal(writes().length, 0, 'Browsing and choosing merchants does not save anything')
-    if (process.env.COOPERATIVE_FIXTURE_SCREENSHOT) await page.screenshot({ path: process.env.COOPERATIVE_FIXTURE_SCREENSHOT })
     await button(page, 'Create cooperative').click()
     await page.waitForSelector('::-p-aria(Retry save[role="button"])', { visible: true })
     assert.equal(writes().length, 1)
@@ -205,14 +231,30 @@ async function check() {
     await button(page, 'Add merchants').click()
     await search(page, north.publicReference)
     await waitForText(page, 'No more merchants to add from these results.')
-    assert.equal(await page.evaluate(() => [...document.querySelectorAll('button')].some(item =>
-      item.getClientRects().length && item.textContent.trim() === 'Add')), false, 'Already-enrolled merchants are excluded')
-    for (const shop of [coast, center]) {
-      await search(page, shop.name)
-      await within(page, 'Add', shop.name)
-    }
+    assert.equal(await page.$('.merchant-results input[type="checkbox"]'), null, 'Already-enrolled merchants are excluded')
+    const confirmButton = '::-p-aria(Confirm merchants[role="button"])'
+    assert.equal(await page.$eval(confirmButton, node => node.disabled), true)
+    await search(page, coast.name)
+    await checkMerchant(page, coast)
+    assert.equal(await page.$eval(confirmButton, node => node.disabled), false)
+    await (await merchantCheckbox(page, '.merchant-results', coast, true)).press('Space')
+    await merchantCheckbox(page, '.merchant-results', coast, false)
+    assert.equal(await page.$eval(confirmButton, node => node.disabled), true)
+    await checkMerchant(page, coast, true)
+    await search(page, center.name)
+    await checkMerchant(page, center)
+    await (await merchantCheckbox(page, '.selected-merchants', coast, true)).press('Space')
+    await waitForText(page, '1 merchant selected')
+    await search(page, coast.name)
+    await checkMerchant(page, coast)
+    await merchantCheckbox(page, '.selected-merchants', center, true)
+    await search(page, '')
+    await merchantCheckbox(page, '.merchant-results', coast, true)
+    await merchantCheckbox(page, '.merchant-results', center, true)
+    await waitForText(page, '2 merchants selected')
     assert.equal(writes().length, 2)
-    await button(page, 'Save merchants').click()
+    if (process.env.COOPERATIVE_FIXTURE_SCREENSHOT) await page.screenshot({ path: process.env.COOPERATIVE_FIXTURE_SCREENSHOT })
+    await button(page, 'Confirm merchants').click()
     await page.waitForFunction(() => /Awaiting review|Pending review/.test(document.querySelector('main').innerText))
     await waitForText(page, center.name)
     assert.equal(writes().length, 3, JSON.stringify(errors))
@@ -221,10 +263,21 @@ async function check() {
     assert.ok(await page.evaluate(() => [...document.querySelectorAll('button, option')]
       .some(item => item.textContent.trim() === 'Record cooperative decision')), 'Approval controls remain available')
 
+    await page.reload()
+    await waitForText(page, existing.name)
+    await within(page, 'Manage', existing.name)
+    await waitForText(page, existing.code)
+    await waitForText(page, coast.name)
+    await waitForText(page, center.name)
+    assert.match(await page.$eval('main', main => main.innerText), /Awaiting review|Pending review/)
+
     await button(page, 'Français').click()
     await waitForText(page, 'Coopératives')
     await page.waitForFunction(() => /En attente d’examen|En attente de validation/.test(document.querySelector('main').innerText))
     assert.equal(await page.$eval('html', element => element.lang), 'fr')
+    await button(page, 'Ajouter des commerçants').click()
+    await page.waitForSelector('::-p-aria(Confirmer les commerçants[role="button"])', { visible: true })
+    await button(page, 'Annuler').click()
     await button(page, 'Retour aux coopératives').click()
     await button(page, '+ Ajouter une coopérative').click()
     await waitForText(page, 'Nom de la coopérative')
@@ -234,7 +287,7 @@ async function check() {
     await field(page, 'Nom de la ville').fill('Bafilo')
     assert.equal(writes().length, 3, 'Switching languages and reopening the form does not write')
     assert.deepEqual(errors, [])
-    console.log('PASS cooperative create, city choices, founding members and lead, generated code, safe create retry, scoped membership, re-review and English/French')
+    console.log('PASS cooperative creation, merchant checkboxes and keyboard toggling, membership after reload, re-review, and English/French')
   } finally {
     await browser?.close()
     server.closeAllConnections()

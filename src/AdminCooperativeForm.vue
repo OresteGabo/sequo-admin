@@ -165,8 +165,9 @@ defineExpose({ busy })
           {{ t('Add a lead merchant to get started. You can add other merchants now or later.',
             'Ajoutez un commerçant responsable pour commencer. Vous pouvez ajouter les autres maintenant ou plus tard.') }}
         </p>
-        <p v-else-if="cooperative?.status === 'APPROVED'" class="notice-text">
-          {{ t('Saving new merchants sends this cooperative back for review.',
+        <p v-else class="subtle">{{ t('Select the merchants to add.', 'Sélectionnez les commerçants à ajouter.') }}</p>
+        <p v-if="cooperative?.status === 'APPROVED'" class="notice-text">
+          {{ t('Adding merchants sends this cooperative back for review.',
             'L’ajout de commerçants remet cette coopérative en attente de validation.') }}
         </p>
         <CooperativeMerchantPicker v-model="selected" :request="request" :excluded-ids="existing"
@@ -184,10 +185,14 @@ defineExpose({ busy })
           </select>
         </label>
       </section>
+      <p class="cooperative-email-note subtle">{{ t(
+        'Sequo emails the account owners of newly added merchants when an address is available.',
+        'Sequo informe par e-mail les titulaires de compte des commerçants ajoutés lorsqu’une adresse est disponible.',
+      ) }}</p>
       <footer class="cooperative-form-actions">
         <small v-if="creating" class="subtle">{{ t('Sequo assigns the code when you save.', 'Sequo attribue le code à l’enregistrement.') }}</small>
         <button type="button" class="secondary" @click="emit('cancel')">{{ t('Cancel', 'Annuler') }}</button>
-        <button type="submit" :disabled="!ready">{{ creating ? t('Create cooperative', 'Créer la coopérative') : t('Save merchants', 'Enregistrer les commerçants') }}</button>
+        <button type="submit" :disabled="!ready">{{ creating ? t('Create cooperative', 'Créer la coopérative') : t('Confirm merchants', 'Confirmer les commerçants') }}</button>
       </footer>
     </form>
   </div>
@@ -203,6 +208,7 @@ defineExpose({ busy })
 .cooperative-merchant-section p { margin: 0 0 .6rem; }
 .lead-merchant { color: var(--ink); font-size: .79rem; padding: .2rem .4rem; border: 1px solid var(--line); border-radius: 4px; }
 .membership-role { width: min(18rem, 100%); margin-top: .75rem; }
+.cooperative-email-note { margin: .85rem 0 0; }
 .cooperative-form-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .55rem; margin-top: 1rem; padding-top: .8rem; border-top: 1px solid var(--line); }
 .cooperative-form-actions small { margin-inline-end: auto; }
 @media (max-width: 640px) {
