@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import AdminIcon from './AdminIcon.vue'
 import CopyableReference from './CopyableReference.vue'
+import type { AdminOperationsArea } from './adminOperationsRealtime'
 import { formatAdminCode } from './adminControlCopy'
 import type { AdminControlRequest } from './adminControls'
 import { parseAdminDirectoryPage, readAdminDirectory, type AdminDirectoryPage } from './adminDirectory'
@@ -23,7 +24,7 @@ type Listing = Record<string, unknown> & {
 }
 type View = { kind: 'shops' | 'search' | 'unassigned' } | { kind: 'shop'; shop: Shop }
 
-const props = defineProps<{ request: AdminControlRequest; refreshKey: number; active: boolean }>()
+const props = defineProps<{ request: AdminControlRequest; refreshKey?: number; active: boolean }>()
 const emit = defineEmits<{ openProduct: [listing: Listing]; createProduct: [shop?: Shop] }>()
 const view = ref<View>({ kind: 'shops' })
 const formInput = ref<HTMLInputElement>()
@@ -35,7 +36,8 @@ const shops = ref<AdminDirectoryPage<Shop>>()
 const listings = ref<AdminDirectoryPage<Listing>>()
 const loading = ref(false)
 const failure = ref<(() => string)>()
-const retry = ref(0)
+let requestVersion = 0
+let quietlyReading = false
 const shop = computed(() => view.value.kind === 'shop' ? view.value.shop : undefined)
 const browsing = computed(() => view.value.kind === 'shops')
 const needsSearch = computed(() => view.value.kind === 'search' && !filters.value.query)
@@ -75,16 +77,17 @@ function clearResults() {
 }
 
 watch([view, filters, includeArchived], clearResults, { flush: 'sync' })
-watch([view, filters, includeArchived, retry, () => props.refreshKey, () => props.active], async (_, __, onCleanup) => {
+async function load(quiet = false) {
   const requestedView = view.value
   const requestedFilters = filters.value
   const requestedArchive = includeArchived.value
-  let activeRequest = true
-  const current = () => activeRequest && props.active &&
+  const version = ++requestVersion
+  const current = () => version === requestVersion && props.active &&
     view.value === requestedView && filters.value === requestedFilters && includeArchived.value === requestedArchive
-  onCleanup(() => { activeRequest = false })
-  loading.value = props.active && !needsSearch.value
-  if (!loading.value) return
+  const shouldLoad = props.active && !needsSearch.value
+  if (!quiet) loading.value = shouldLoad
+  if (!shouldLoad) return
+  if (quiet) quietlyReading = true
 
   const { query, page } = filters.value
   try {
@@ -116,9 +119,20 @@ watch([view, filters, includeArchived, retry, () => props.refreshKey, () => prop
     if (current()) failure.value = () => displayAdminError(error,
       t('Could not load these results. Try again.', 'Impossible de charger ces résultats. Réessayez.'))
   } finally {
-    if (current()) loading.value = false
+    if (quiet) quietlyReading = false
+    else if (current()) loading.value = false
   }
-}, { immediate: true })
+}
+watch([view, filters, includeArchived, () => props.refreshKey, () => props.active], () => { void load() }, { immediate: true })
+onBeforeUnmount(() => { requestVersion++ })
+function shouldRefresh(areas: ReadonlySet<AdminOperationsArea>) {
+  return props.active && !needsSearch.value && (browsing.value
+    ? areas.has('MERCHANTS') || areas.has('USERS') : areas.has('CATALOG') || areas.has('MERCHANTS'))
+}
+function refreshVisible() {
+  if (!loading.value && !quietlyReading && props.active && !needsSearch.value) void load(Boolean(result.value))
+}
+defineExpose({ shouldRefresh, refreshVisible })
 </script>
 
 <template>
@@ -159,7 +173,7 @@ watch([view, filters, includeArchived, retry, () => props.refreshKey, () => prop
     </form>
 
     <p v-if="failure && !result" class="error-text" role="alert">
-      {{ failure() }} <button type="button" class="text-button" @click="retry++">{{ t('Retry', 'Réessayer') }}</button>
+      {{ failure() }} <button type="button" class="text-button" @click="load()">{{ t('Retry', 'Réessayer') }}</button>
     </p>
     <p v-if="needsSearch" class="subtle">
       {{ t('Search across shops by product name or reference.', 'Recherchez dans toutes les boutiques par nom ou référence de produit.') }}
@@ -224,7 +238,7 @@ watch([view, filters, includeArchived, retry, () => props.refreshKey, () => prop
     </nav>
     <p v-if="failure && result" class="subtle" role="status">
       {{ t('Catalog results could not be refreshed. Showing the last loaded results.', 'Impossible d’actualiser le catalogue. Les derniers résultats chargés restent affichés.') }}
-      <button type="button" class="text-button" @click="retry++">{{ t('Retry', 'Réessayer') }}</button>
+      <button type="button" class="text-button" @click="load()">{{ t('Retry', 'Réessayer') }}</button>
     </p>
   </section>
 </template>

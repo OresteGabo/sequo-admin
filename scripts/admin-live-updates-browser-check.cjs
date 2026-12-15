@@ -23,6 +23,66 @@ const observerToken = 'fixture-live-observer'
 const authorToken = 'fixture-live-author'
 const tokens = new Set([observerToken, authorToken, ...reviewerTokens])
 const notifications = new Map()
+const inspectionCountPath = '/api/admin/web/returns/inspection-count'
+const catalogPath = '/api/admin/web/catalog/listings'
+const relaySitesPath = '/api/admin/web/relay-sites'
+const relaySiteId = 'fixture-locker-hub'
+const relaySetupPath = `${relaySitesPath}/${relaySiteId}/setup`
+const relayOverduePath = '/api/relay/parcels/overdue'
+const overdueParcelReference = encodeReference('PARCEL', '000045')
+let overdueParcelAt = 0
+const fixtureTimestamp = '2026-03-05T13:00:00Z'
+const relaySite = {
+  id: relaySiteId, name: 'Fixture locker hub', status: 'ACTIVE', operatorUserId: null,
+  latitude: null, longitude: null, city: 'Lomé', neighborhood: null, landmark: null,
+  updatedAt: fixtureTimestamp, lockerCounts: { available: 1, occupied: 0, broken: 0, paused: 0 },
+}
+const relayGrid = { id: 'fixture-grid', relayPointId: relaySiteId, gridCode: 'GRID-01', label: 'Fixture grid', active: true, updatedAt: fixtureTimestamp }
+const relayLocker = {
+  id: 'fixture-locker', lockerCode: 'A01', relayPointId: relaySiteId, relayLockerGridId: relayGrid.id,
+  status: 'AVAILABLE', hasRecordedCustody: false, acceptsDeposits: true, updatedAt: fixtureTimestamp,
+}
+let scheduledPricingAt = 0
+const coverageToken = 'fixture-workspace-coverage'
+tokens.add(coverageToken)
+let inspectionCount = 0
+let rejectedRead
+const workspaceCoverage = [
+  { page: 'dashboard', areas: ['DASHBOARD'], reads: ['/api/admin/web/overview', '/api/admin/monitoring/operations'] },
+  { page: 'relay', areas: ['LOCKERS'], reads: [relaySitesPath] },
+  { page: 'orders', areas: ['ORDERS'], reads: ['/api/admin/web/orders'] },
+  { page: 'returns', areas: ['RETURNS'], reads: ['/api/returns', inspectionCountPath] },
+  { page: 'merchants', areas: ['MERCHANTS'], reads: ['/api/admin/web/merchants/search'] },
+  { page: 'catalog', areas: ['CATALOG'], reads: [catalogPath], prepare: 'catalog' },
+  { page: 'users', areas: ['USERS'], reads: ['/api/admin/web/users/search'] },
+  { page: 'payments', areas: ['PAYMENTS'], reads: ['/api/admin/web/payments'] },
+  { page: 'commissions', areas: ['COMMISSIONS'], reads: ['/api/admin/web/commissions'] },
+  { page: 'negotiations', areas: ['NEGOTIATIONS'], reads: ['/api/admin/web/bargaining-threads'] },
+  { page: 'cooperatives', areas: ['COOPERATIVES'], reads: ['/api/admin/cooperatives'] },
+  { page: 'benefits', areas: ['BENEFITS'], reads: ['/api/subscriptions/plans'] },
+  { page: 'audit', areas: ['AUDIT'], reads: ['/api/admin/web/activity'] },
+  { page: 'settings', areas: ['SETTINGS'], reads: ['/api/admin/web/delivery-pricing', '/api/admin/web/business-parameters'] },
+  { page: 'notifications', areas: ['NOTIFICATION_OUTBOX'], reads: ['/api/admin/web/notification-outbox'], prepare: 'outbox' },
+]
+const emptyDirectory = { items: [], page: 0, limit: 50, hasNext: false }
+const workspaceResponses = new Map([
+  ['/api/admin/web/orders', []],
+  ['/api/admin/web/overview', {}],
+  ['/api/admin/monitoring/operations', {}],
+  ['/api/returns', []],
+  ['/api/admin/web/users/search', emptyDirectory],
+  [catalogPath, emptyDirectory],
+  ['/api/admin/web/payments', { checkouts: [], webhookEvents: [], merchantPayouts: [] }],
+  ['/api/admin/web/commissions', { defaultRateBps: 1500, overrides: [] }],
+  ['/api/admin/web/bargaining-threads', []],
+  ['/api/subscriptions/plans', []],
+  ['/api/admin/web/activity', []],
+  ['/api/admin/web/notification-outbox', []],
+  ['/api/admin/web/delivery-pricing', {
+    active: { minimumDeliveryFeeCfa: 700, extraKmFeeCfa: 100, includedKm: 5, profile: 'DEFAULT', effectiveFrom: '2026-03-05T13:00:00Z' },
+  }],
+  ['/api/admin/web/business-parameters', { defaultCommissionRateBps: 1500, commissionOverrideCount: 0, relayStorageFeeAssessmentCount: 0, parameters: [] }],
+])
 const renewalCredentials = { previous: '', next: '', refresh: 'fixture-refresh-token' }
 const detailPath = '/api/delivery/missions/fixture-live-delivery'
 const assignmentPath = `${detailPath}/assign-policy`
@@ -241,7 +301,37 @@ const server = http.createServer(async (request, response) => {
       return json(pathname === reviewedPath ? partnerApplication :
         applications.filter(application => application.kind === kind && application.state === state))
     }
-    if (pathname === '/api/admin/web/merchants/search') return json({ items: [], page: 0, limit: 50, hasNext: false })
+    if (rejectedRead?.token === token && rejectedRead.path === pathname) {
+      rejectedRead = null
+      return json({ message: 'Temporary fixture error' }, 503)
+    }
+    if (pathname === inspectionCountPath) return json({ awaitingInspection: inspectionCount })
+    if (pathname === relaySitesPath) return json([relaySite])
+    if (pathname === relaySetupPath) return json({ site: relaySite, slots: [relayLocker], grids: [relayGrid], history: [] })
+    if (pathname === '/api/relay/parcels') return json([])
+    if (pathname === relayOverduePath) {
+      if (searchParams.get('relayPointId') !== relaySiteId || searchParams.get('includeNextDeadline') !== 'true') {
+        return json({ message: 'Expected the scoped Admin deadline request' }, 400)
+      }
+      const evaluatedAt = Date.now()
+      overdueParcelAt ||= evaluatedAt + 2500
+      const due = evaluatedAt >= overdueParcelAt
+      return json({
+        parcels: due ? [{ id: 'fixture-overdue-parcel', publicReference: overdueParcelReference,
+          status: 'DEPOSITED', depositedAt: fixtureTimestamp, custody: { reviewDue: true } }] : [],
+        nextDeadlineAt: due ? null : new Date(overdueParcelAt).toISOString(),
+        evaluatedAt: new Date(evaluatedAt).toISOString(),
+      })
+    }
+    if (pathname === '/api/admin/web/delivery-pricing' && scheduledPricingAt) {
+      const currentPricing = workspaceResponses.get(pathname)
+      const active = Date.now() >= scheduledPricingAt
+      return json(active
+        ? { active: { ...currentPricing.active, minimumDeliveryFeeCfa: 941 } }
+        : { ...currentPricing, nextEffectiveAt: new Date(scheduledPricingAt).toISOString() })
+    }
+    if (workspaceResponses.has(pathname)) return json(workspaceResponses.get(pathname))
+    if (pathname === '/api/admin/web/merchants/search') return json(emptyDirectory)
     if (pathname === '/api/admin/web/deliveries') return json({ missions: [delivery] })
     if (pathname === '/api/admin/web/couriers') return json([])
     if (pathname === '/api/admin/web/rider-roster') return json({ riders: [rider] })
@@ -465,7 +555,7 @@ async function run() {
     await observer.waitForFunction(name => document.querySelector('.delivery-journey')?.innerText.includes(name), {}, missedPickup)
     await delay(300)
     await expectSteady(observer)
-    assert.deepEqual(observerReads(beforeReconnect), [detailPath, unreadCountPath],
+    assert.deepEqual(observerReads(beforeReconnect).sort(), [detailPath, unreadCountPath, inspectionCountPath].sort(),
       'Reconnect catches up with the open delivery and unread count once')
     assert.equal([...sockets].filter(socket => socket.token === observerToken).length, 1)
 
@@ -484,7 +574,7 @@ async function run() {
     await observer.waitForFunction(name => document.querySelector('.delivery-journey')?.innerText.includes(name), {}, offlinePickup)
     await delay(300)
     await expectSteady(observer)
-    assert.deepEqual(observerReads(beforeOnline), [detailPath, unreadCountPath], 'Coming back online catches up once')
+    assert.deepEqual(observerReads(beforeOnline).sort(), [detailPath, unreadCountPath, inspectionCountPath].sort(), 'Coming back online catches up once')
 
     await observer.evaluate(() => window.fixtureVisibility('hidden'))
     delivery.journey.pickup.name = stalePickup
@@ -505,7 +595,8 @@ async function run() {
     await observer.waitForFunction(name => document.querySelector('.delivery-journey')?.innerText.includes(name), {}, fallbackPickup)
     await delay(300)
     await expectSteady(observer)
-    assert.deepEqual(observerReads(beforeFallback), [detailPath], 'Disconnected fallback reloads only the visible delivery')
+    assert.deepEqual(observerReads(beforeFallback).sort(), [detailPath, unreadCountPath, inspectionCountPath].sort(),
+      'Disconnected fallback reloads the visible delivery and the sidebar counts')
     await observer.waitForFunction(() => window.fixtureFallbackCount() === 1)
 
     const beforeHidden = observedReads.length
@@ -517,7 +608,11 @@ async function run() {
 
     await observer.click('a[href="/cooperatives"]')
     await observer.waitForFunction(() => document.querySelector('.resource-table')?.innerText.includes('Fixture cooperative'))
-    assert.equal(await observer.evaluate(() => window.fixtureFallbackCount()), 0, 'A disconnected on-demand view does not schedule fallback')
+    await observer.waitForFunction(() => window.fixtureFallbackCount() === 1)
+    const beforeCooperativeFallback = observedReads.length
+    await observer.evaluate(() => window.fixtureRunFallback())
+    await eventually(() => observedReads.slice(beforeCooperativeFallback).includes(cooperativesPath),
+      'A disconnected cooperative directory did not catch up through the visible fallback')
     const beforeManual = observedReads.length
     await observer.click('[aria-label="Refresh workspace"]')
     await eventually(() => observedReads.slice(beforeManual).includes(cooperativesPath), 'Workspace Refresh did not reload the cooperative directory')
@@ -632,6 +727,110 @@ async function run() {
     assert.deepEqual(reviewReads.sort(), [pendingCountsPath, `${partnerApplicationsPath}/${partnerApplication.id}`].sort(),
       'A remote rejection refreshes the counts and selected application once')
     console.log('PASS staff-only application hints update merchant, rider and relay badges and preserve another reviewer’s draft')
+
+    const coverage = await operator(coverageToken)
+    await coverage.bringToFront()
+    const coverageReads = start => requests.slice(start)
+      .filter(entry => entry.token === coverageToken && entry.method === 'GET')
+      .map(entry => entry.pathname)
+
+    for (const { page, areas, reads, prepare } of workspaceCoverage) {
+      await coverage.click(`a[href="/${page}"]`)
+      if (prepare === 'catalog') {
+        await coverage.$$eval('.catalog-views button', buttons =>
+          buttons.find(button => button.textContent.includes('Listings without a shop')).click())
+      } else if (prepare === 'outbox') {
+        await coverage.$$eval('.page-actions button', buttons =>
+          buttons.find(button => button.textContent.includes('Processing queue')).click())
+      }
+      await coverage.waitForNetworkIdle()
+      const beforeArea = requests.length
+      publish(areas)
+      publish(areas)
+      await eventually(() => reads.every(read => coverageReads(beforeArea).includes(read)),
+        `${page} did not reload its visible data on ${areas.join(', ')}`)
+      await coverage.waitForNetworkIdle()
+      const fresh = coverageReads(beforeArea)
+      for (const read of reads) {
+        assert.equal(fresh.filter(pathname => pathname === read).length, 1, `${page}: ${read} loaded more than once for the burst`)
+      }
+      assert.ok(!fresh.includes(detailPath), `${page}: background event fetched a hidden delivery`)
+      console.log(`PASS ${page}${prepare ? '/' + prepare : ''}: two ${areas[0]} hints refreshed the expected visible data once`)
+    }
+
+    await coverage.click('a[href="/relay"]')
+    await coverage.waitForNetworkIdle()
+    await coverage.$$eval('button', buttons => buttons.find(button => button.textContent.includes('Open site')).click())
+    await coverage.waitForNetworkIdle()
+    await coverage.$$eval('button', buttons => buttons.find(button => button.textContent.trim() === 'Lockers').click())
+    await coverage.waitForFunction(() => document.body.innerText.includes('A01'))
+    await coverage.waitForNetworkIdle()
+    const beforeLocker = requests.length
+    relayLocker.status = 'MAINTENANCE'
+    relayLocker.availabilityReason = 'BROKEN_DOOR'
+    relayLocker.acceptsDeposits = false
+    publish(['LOCKERS'])
+    await coverage.waitForFunction(() => /A01\s+Broken/.test(document.body.innerText))
+    await coverage.waitForNetworkIdle()
+    assert.deepEqual(coverageReads(beforeLocker), [relaySetupPath],
+      'Changing a locker rereads only the open grid')
+    console.log('PASS open locker grid updates a locker from available to broken')
+
+    await coverage.click('#relay-tab-parcels')
+    await coverage.waitForNetworkIdle()
+    const beforeOverdue = requests.length
+    await coverage.$$eval('#relay-panel-parcels button', buttons =>
+      buttons.find(button => button.textContent.trim() === 'Overdue queue').click())
+    await eventually(() => coverageReads(beforeOverdue).includes(relayOverduePath), 'Opening the overdue queue reads the selected site')
+    assert.equal(await coverage.evaluate(reference => document.body.innerText.includes(reference), overdueParcelReference), false)
+    await coverage.waitForFunction(reference => document.body.innerText.includes(reference), {}, overdueParcelReference)
+    await coverage.waitForNetworkIdle()
+    assert.deepEqual(coverageReads(beforeOverdue), [relayOverduePath, relayOverduePath],
+      'The empty queue loads once on opening and once when a parcel becomes due')
+    console.log('PASS an empty relay queue shows a newly overdue parcel without a write hint')
+
+
+    await coverage.click('a[href="/payments"]')
+    await coverage.waitForNetworkIdle()
+    const beforeRetry = requests.length
+    rejectedRead = { token: coverageToken, path: '/api/admin/web/payments' }
+    publish(['PAYMENTS'])
+    await eventually(() => coverageReads(beforeRetry).filter(item => item === '/api/admin/web/payments').length === 2,
+      'A single payment hint that gets a temporary REST failure did not retry while the socket stayed healthy')
+    await coverage.waitForNetworkIdle()
+    assert.equal(coverageReads(beforeRetry).filter(item => item === '/api/admin/web/payments').length, 2,
+      'A successful retry cancels retry work')
+    const beforeReturnsBadge = requests.length
+    inspectionCount = 3
+    publish(['RETURNS'])
+    await coverage.waitForFunction(() => {
+      const row = document.querySelector('a[href="/returns"]')
+      return row?.innerText.includes('3')
+    })
+    await coverage.waitForNetworkIdle()
+    assert.deepEqual(coverageReads(beforeReturnsBadge).sort(), [inspectionCountPath, '/api/admin/web/payments'].sort(),
+      'Returns activity also refreshes the payment view because returns can affect payouts')
+    await coverage.click('a[href="/users"]')
+    await coverage.waitForNetworkIdle()
+    const beforeUnrelatedBadge = requests.length
+    inspectionCount = 4
+    publish(['RETURNS'])
+    await coverage.waitForFunction(() => document.querySelector('a[href="/returns"]')?.innerText.includes('4'))
+    await coverage.waitForNetworkIdle()
+    assert.deepEqual(coverageReads(beforeUnrelatedBadge), [inspectionCountPath],
+      'An unrelated view rereads only the Returns sidebar count')
+    console.log('PASS healthy-socket read retry, cross-domain payment refresh, and Returns badge on an unrelated page')
+
+    scheduledPricingAt = Date.now() + 3000
+    await coverage.click('a[href="/settings"]')
+    await coverage.waitForNetworkIdle()
+    const beforePricingActivation = requests.length
+    await coverage.waitForFunction(() => document.body.innerText.includes('941 CFA'))
+    await coverage.waitForNetworkIdle()
+    assert.deepEqual(coverageReads(beforePricingActivation).sort(),
+      ['/api/admin/web/business-parameters', '/api/admin/web/delivery-pricing'],
+      'Scheduled pricing refreshes the displayed tariff and its policy summary without a write hint')
+    console.log('PASS scheduled pricing changes at its effective time')
 
     assert.deepEqual(pageErrors, [])
     assert.deepEqual(socketErrors, [])

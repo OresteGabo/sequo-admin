@@ -5,6 +5,7 @@ import AdminCooperativeForm from './AdminCooperativeForm.vue'
 import type { AdminControlRequest } from './adminControls'
 import { hasAdminAccess } from './adminPermissions'
 import { t } from './adminLocale'
+import type { AdminOperationsArea } from './adminOperationsRealtime'
 import BenefitPolicyPanel from './BenefitPolicyPanel.vue'
 import { asCooperative, type CooperativeRecord } from './cooperativeForm'
 
@@ -93,12 +94,15 @@ function refreshDeliveries() {
   if (layer.value?.kind === 'grouped') return detail.value?.refreshQuietly(['consolidations'])
 }
 const showingGroupedDeliveries = computed(() => layer.value?.kind === 'grouped')
-function refreshVisible() {
+function refreshVisible(areas?: ReadonlySet<AdminOperationsArea>) {
   if (!layer.value) {
     void directory.value?.refreshQuietly()
     return
   }
-  if (layer.value.kind === 'create' || layer.value.kind === 'members') return
+  if (layer.value.kind === 'create' || layer.value.kind === 'members') {
+    if (!areas || areas.has('MERCHANTS')) void form.value?.refreshMerchants()
+    return
+  }
   void detail.value?.refreshQuietly()
   void policy.value?.refresh()
 }

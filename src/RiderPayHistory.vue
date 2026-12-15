@@ -20,11 +20,13 @@ const page = ref(0)
 const busy = ref(false)
 const error = ref<(() => string) | null>(null)
 let generation = 0
+let quietlyReading = false
 
-async function load(index: number) {
-  if (busy.value) return
+async function load(index: number, quiet = false) {
+  if (busy.value || (quiet && quietlyReading)) return
   const version = ++generation
-  busy.value = true
+  if (quiet) quietlyReading = true
+  else busy.value = true
   error.value = null
   try {
     const data = await props.request<PayPage>(`/api/admin/web/couriers/${encodeURIComponent(props.courierId)}/payout-history?page=${index}`)
@@ -35,7 +37,8 @@ async function load(index: number) {
   } catch (failure) {
     if (version === generation) error.value = () => displayAdminError(failure, t('Rider pay history could not be loaded.', 'Impossible de charger l’historique de rémunération.'))
   } finally {
-    if (version === generation) busy.value = false
+    if (quiet) quietlyReading = false
+    else if (version === generation) busy.value = false
   }
 }
 
@@ -47,6 +50,7 @@ watch(() => props.courierId, () => {
   void load(0)
 }, { immediate: true })
 onBeforeUnmount(() => { generation++ })
+defineExpose({ refreshQuietly: () => load(page.value, Boolean(current.value)) })
 
 function statusLabel(status: string) {
   const labels: Record<string, [string, string]> = {

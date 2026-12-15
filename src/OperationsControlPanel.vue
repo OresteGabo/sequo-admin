@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { AdminDisplayError, AdminRequestError, displayAdminError } from './adminErrors'
+import { localDeadline, useVisibleDeadline } from './adminVisibleDeadline'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, useId, watch } from "vue";
 import { accountAccessNotice, accountAccessShortcut, canChangeAccountAccess, canChangeAccountRoles, canManageAccount, grantableRoles, isOwner } from "./adminPermissions";
 import AdminActionReasonField from "./AdminActionReasonField.vue";
@@ -717,7 +718,9 @@ async function openQuickAccessAction() {
   await nextTick();
   actionForm.value?.querySelector<HTMLTextAreaElement>('textarea[name="reason"]')?.focus();
 }
+const nextOverdueDeadline = ref<string>();
 function clearReadSnapshot() {
+  nextOverdueDeadline.value = undefined;
   records.value = [];
   selectedRecord.value = null;
   loadedProductId.value = "";
@@ -770,6 +773,10 @@ async function refreshRecords(automatic: boolean) {
     if (!requestIsCurrent() || !filtersAreCurrent() || working.value) return;
     const focused = document.activeElement;
     records.value = scopedRows(response.rows, service.read.rowId);
+    if (service.id === 'relay-overdue') {
+      const metadata = response.data as { nextDeadlineAt?: unknown; evaluatedAt?: unknown } | null;
+      nextOverdueDeadline.value = localDeadline(metadata?.nextDeadlineAt, metadata?.evaluatedAt);
+    }
     const previous = selectedRecord.value;
     const oldId = previous && rowKey(readAt(previous, service.read.rowId));
     const sameRecord = records.value.find(
@@ -777,7 +784,7 @@ async function refreshRecords(automatic: boolean) {
     );
     const singleRecord = service.read.shape === "record" || !!props.recordId;
     selectedRecord.value = sameRecord ?? (singleRecord ? records.value[0] ?? null : quiet ? previous : null);
-    if (!sameRecord && !pending.value && action.value && singleRecord) {
+    if (!quiet && !sameRecord && !pending.value && action.value && singleRecord) {
       reset(actionValues, action.value.fields, selectedRecord.value);
     }
     refreshFailed.value = false;
@@ -1115,6 +1122,25 @@ onBeforeUnmount(() => {
   generation++;
 });
 const activeControlId = computed(() => selected.value?.id ?? "");
+const visibleDeadlineFields: Readonly<Record<string, readonly string[]>> = {
+  'courier-availability': ['pausedUntil'],
+  'courier-detail': ['availability.pausedUntil'],
+  'negotiation-detail': ['expiresAt'],
+  'negotiation-oversight': ['expiresAt'],
+  'relay-parcels': ['custody.reviewDueAt', 'custody.feeStartsAt'],
+  'relay-parcel-detail': ['custody.reviewDueAt', 'custody.feeStartsAt'],
+  'relay-overdue': ['custody.reviewDueAt', 'custody.feeStartsAt'],
+}
+useVisibleDeadline(
+  () => {
+    const fields = visibleDeadlineFields[activeControlId.value] ?? [];
+    const deadlines = records.value.flatMap(row => fields.map(field => readAt(row, field)));
+    return activeControlId.value === 'relay-overdue' ? [...deadlines, nextOverdueDeadline.value] : deadlines;
+  },
+  () => { void refreshQuietly(); },
+  () => Boolean(workspacePanel.value?.getClientRects().length && !working.value),
+);
+
 defineExpose({ refresh, refreshQuietly, openControl, working, activeControlId });
 </script>
 

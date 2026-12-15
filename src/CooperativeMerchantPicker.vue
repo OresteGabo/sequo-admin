@@ -22,6 +22,7 @@ const searched = ref('')
 const page = ref<AdminDirectoryPage<CooperativeMerchant>>()
 const loading = ref(false)
 const error = ref<(() => string)>()
+const quietError = ref<(() => string)>()
 const slots = useSlots()
 const excludedIds = computed(() => new Set(props.excludedIds))
 const selectedIds = computed(() => new Set(selected.value.map(merchant => merchant.id)))
@@ -33,10 +34,11 @@ const selectionSummary = computed(() => {
 })
 let requestId = 0
 
-async function load(query: string, pageNumber: number) {
+async function load(query: string, pageNumber: number, quiet = false) {
   const id = ++requestId
-  loading.value = true
+  if (!quiet) loading.value = true
   error.value = undefined
+  quietError.value = undefined
   try {
     const result = await readAdminDirectory<CooperativeMerchant>('merchants', { query, page: pageNumber }, props.request)
     if (id !== requestId) return
@@ -44,10 +46,11 @@ async function load(query: string, pageNumber: number) {
     searched.value = query
   } catch (failure) {
     if (id !== requestId) return
-    error.value = () => displayAdminError(failure,
+    const failureStatus = quiet ? quietError : error
+    failureStatus.value = () => displayAdminError(failure,
       t('Could not load merchants. Try your search again.', 'Impossible de charger les commerçants. Relancez la recherche.'))
   } finally {
-    if (id === requestId) loading.value = false
+    if (!quiet && id === requestId) loading.value = false
   }
 }
 function findMerchants() {
@@ -71,6 +74,10 @@ function clearFromSummary(merchant: CooperativeMerchant, event: Event) {
 
 onMounted(findMerchants)
 onBeforeUnmount(() => { requestId++ })
+function refreshQuietly() {
+  if (page.value && !props.disabled && !loading.value) return load(searched.value, page.value.page, true)
+}
+defineExpose({ refreshQuietly })
 </script>
 
 <template>
@@ -87,6 +94,7 @@ onBeforeUnmount(() => { requestId++ })
         {{ t('Search', 'Rechercher') }}
       </button>
     </div>
+    <p v-if="quietError" class="subtle" role="status">{{ quietError() }}</p>
     <p v-if="loading" class="subtle" role="status">{{ t('Looking up merchants…', 'Recherche des commerçants…') }}</p>
     <p v-else-if="error" class="error-text" role="alert">{{ error() }}</p>
     <template v-else-if="page">

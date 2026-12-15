@@ -119,7 +119,21 @@ async function loadQueue(quiet = false) {
 }
 async function refreshVisibleApplications(kinds: readonly PartnerKind[]) {
   if (!kinds.includes(props.kind) || !dialog.value?.open || mode.value !== 'APPLICATIONS' ||
-      result.value || pending.value || busy.value) return
+      pending.value || busy.value) return
+  if (result.value) {
+    const operation = result.value
+    if (operation.action !== 'REJECT' || !operation.applicationId ||
+        operation.rejectionEmailStatus === 'SENT' || operation.rejectionEmailStatus === 'FAILED') return
+    const version = generation
+    try {
+      const updated = await props.request<PartnerApplication>(`/api/admin/web/partner-applications/${encodeURIComponent(operation.applicationId)}`)
+      if (version === generation && result.value === operation && dialog.value?.open &&
+          updated.id === operation.applicationId && updated.operation?.id === operation.id) {
+        result.value = updated.operation
+      }
+    } catch { /* Keep the last confirmed decision visible. */ }
+    return
+  }
   if (step.value === 'QUEUE') {
     await loadQueue(true)
     return

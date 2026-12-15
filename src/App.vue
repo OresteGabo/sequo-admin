@@ -9,7 +9,9 @@ import { orderStatusMessage } from "./orderStatusCopy";
 import AdminErrorBoundary from "./AdminErrorBoundary.vue";
 import { AdminNetworkError, AdminRequestError, appendRequestId, browserIsOnline, displayAdminError, isTemporaryAdminFailure, readAdminJson, responseRequestId, withAdminDeadline } from "./adminErrors";
 import { pollDelay } from "./adminPolling";
-import { adminOperationsWebSocketUrl, createAdminOperationsRealtime, type AdminOperationsArea } from "./adminOperationsRealtime";
+import { adminOperationsAreas, adminOperationsWebSocketUrl, createAdminOperationsRealtime, type AdminOperationsArea } from "./adminOperationsRealtime";
+import { controlRefreshAreas } from "./adminLiveCoverage";
+import { useVisibleDeadline } from "./adminVisibleDeadline";
 import { adminLanguage, t } from "./adminLocale";
 import { workspaceText as w } from "./workspaceFrench";
 import { inspectForbiddenSession } from "./forbiddenSession";
@@ -349,6 +351,9 @@ const adminOrders = ref<AdminOrderRow[]>([]);
 const sectionLoading = ref(false);
 const sectionError = ref<WorkspaceMessage>("");
 const sectionGroups = ref<AdminReadGroup[]>([]);
+const returnInspectionCount = ref<number>();
+let returnInspectionRequest = 0;
+let retryLiveRead: (() => void) | undefined;
 const paymentUpdatesReport = computed(() => sectionGroups.value.find(group => group.key === 'payment-events'));
 const paymentInvestigation = ref<InstanceType<typeof PaymentInvestigationPanel> | null>(null);
 const returnOperations = ref<InstanceType<typeof ReturnOperationsPanel>>();
@@ -609,7 +614,7 @@ const priorityActions = computed(() => [
   },
   {
     label: "Returns to review",
-    value: formatKnownCount(dashboardSnapshot.value?.returnBottlenecks?.returnsAwaitingInspection),
+    value: formatKnownCount(returnInspectionCount.value),
     detail: "Received packages awaiting an inspection decision",
     queue: "return-inspection" as const,
     icon: "assignment_return",
@@ -1439,7 +1444,7 @@ function loadDashboardSummary() {
       ]),
     ([overview, snapshot]) => {
       if (overview.status === "fulfilled") dashboardOverview.value = overview.value;
-      if (snapshot.status === "fulfilled") dashboardSnapshot.value = snapshot.value;
+      if (snapshot.status === "fulfilled") applyOperationsSnapshot(snapshot.value);
       const errors: Array<() => string> = [];
       if (overview.status === "rejected" && !isCancelledRead(overview.reason)) errors.push(() => displayAdminError(overview.reason,
         t("Order totals are unavailable. Try refreshing.", "Les totaux des commandes sont indisponibles. Essayez d’actualiser.")));
@@ -1457,9 +1462,30 @@ function loadPreparationQueue() {
     dashboardLoading,
     dashboardError,
     () => apiRequest<AdminOperationsSnapshot>("/api/admin/monitoring/operations"),
-    (snapshot) => { dashboardSnapshot.value = snapshot; },
+    applyOperationsSnapshot,
     "Could not load the preparation queue. Refresh to try again.",
   );
+}
+
+function applyOperationsSnapshot(snapshot: AdminOperationsSnapshot) {
+  dashboardSnapshot.value = snapshot;
+  const count = snapshot.returnBottlenecks?.returnsAwaitingInspection;
+  if (typeof count === "number" && Number.isSafeInteger(count) && count >= 0) {
+    returnInspectionRequest++;
+    returnInspectionCount.value = count;
+  }
+}
+
+async function loadReturnInspectionCount() {
+  const request = ++returnInspectionRequest;
+  try {
+    const { awaitingInspection } = await apiRequest<{ awaitingInspection: number }>("/api/admin/web/returns/inspection-count");
+    if (request === returnInspectionRequest && Number.isSafeInteger(awaitingInspection) && awaitingInspection >= 0) {
+      returnInspectionCount.value = awaitingInspection;
+    }
+  } catch {
+    // Keep the last confirmed count during an unavailable read.
+  }
 }
 
 async function loadSection(section: AdminReadSection) {
@@ -1498,6 +1524,7 @@ async function apiRequest<T>(
   const multipart = body instanceof FormData;
   const controller = new AbortController();
   const read = method === "GET";
+  const retryBackgroundRead = read ? retryLiveRead : undefined;
   if (read) workspaceReads.add(controller);
   else workspaceWrites++;
   try {
@@ -1553,7 +1580,10 @@ async function apiRequest<T>(
     if (read && version === sessionVersion && workspaceFailures && Date.now() >= workspaceRetryAt) resetWorkspaceBackoff();
     return result;
   } catch (failure) {
-      if (read && version === sessionVersion && browserOnline.value && isTemporaryAdminFailure(failure)) recordWorkspaceFailure(failure);
+      if (read && version === sessionVersion && browserOnline.value && isTemporaryAdminFailure(failure)) {
+      recordWorkspaceFailure(failure);
+      retryBackgroundRead?.();
+    }
     throw failure;
   } finally {
     if (read) workspaceReads.delete(controller);
@@ -1687,6 +1717,8 @@ function clearSession() {
   refreshInFlight = null;
   dashboardOverview.value = null;
   dashboardSnapshot.value = null;
+  returnInspectionRequest++;
+  returnInspectionCount.value = undefined;
   adminUsers.value = [];
   selectedUserId.value = "";
   adminMerchants.value = [];
@@ -1904,11 +1936,11 @@ async function sendTestNotification() {
   }
 }
 
-const controlRefreshKey = ref(0);
 const serviceControls = ref<InstanceType<typeof OperationsControlPanel> | null>(
   null,
 );
 const catalogRiderRecord = ref<InstanceType<typeof CatalogRiderRecord>>();
+const catalogWorkspace = ref<InstanceType<typeof AdminCatalogWorkspace>>();
 const groupedDeliveries = ref<InstanceType<typeof ConsolidationPanel>>();
 const deliveryQueue = ref<InstanceType<typeof DeliveryQueue>>();
 const riderRoster = ref<InstanceType<typeof RiderRoster>>();
@@ -1937,18 +1969,20 @@ let workspaceRetryAt = 0;
 let workspaceRetryAfterAt = 0;
 const workspaceConnectionError = ref<WorkspaceMessage>("");
 const LiveRefreshBatchMs = 160;
-const liveAreas = new Set<AdminOperationsArea>(["ORDERS", "DELIVERIES", "LOCKERS", "DASHBOARD"]);
+const liveAreas = new Set<AdminOperationsArea>(adminOperationsAreas);
 const pendingLiveAreas = new Set<AdminOperationsArea>();
 const pendingPartnerApplicationKinds = new Set<PartnerKind>();
 let liveRefreshTimer: number | undefined;
 let liveSubscriptionStarted = false;
 let pendingWorkspaceCatchup = false;
 let pendingNotificationRefresh = false;
+let pendingReturnsBadge = false;
 const liveConnected = ref(false);
 const liveUrl = adminOperationsWebSocketUrl(apiBaseUrl, window.location.origin);
 const workspaceRealtime = liveUrl ? createAdminOperationsRealtime({
   url: liveUrl,
   token: () => accessToken.value,
+  isVisible: () => document.visibilityState === "visible",
   onSubscribed: () => {
     liveConnected.value = true;
     stopLiveFallback();
@@ -1976,6 +2010,7 @@ watch([liveAccount, accessToken], ([account, token], [previousAccount, previousT
     pendingPartnerApplicationKinds.clear();
     pendingWorkspaceCatchup = false;
     pendingNotificationRefresh = Boolean(account);
+    pendingReturnsBadge = Boolean(account);
     unreadNotificationRequest++;
     unreadNotifications.value = 0;
     notificationsAvailable.value = false;
@@ -2352,7 +2387,7 @@ function closeWorkspaceLayer() {
     if (workspaceLayer.value || section !== activeSection.value) return;
     if (trigger?.isConnected) trigger.focus();
     else workspaceHeading.value?.focus();
-    if (visibleOperationsRefresh(liveAreas)) queueLiveWorkspaceRefresh(liveAreas);
+    if (section !== "catalog") visibleOperationsRefresh(liveAreas)?.();
   });
 }
 async function openLocalFixtureScenario(
@@ -2431,7 +2466,7 @@ function stopLiveFallback() {
 }
 
 function canUseLiveFallback() {
-  return canRefreshVisibleWorkspace() && !liveConnected.value && Boolean(visibleOperationsRefresh(liveAreas));
+  return canRefreshVisibleWorkspace() && !liveConnected.value;
 }
 
 function scheduleLiveFallback() {
@@ -2443,7 +2478,7 @@ function scheduleLiveFallback() {
   liveFallbackTimer = window.setTimeout(() => {
     liveFallbackTimer = undefined;
     if (!canUseLiveFallback()) return;
-    queueLiveWorkspaceRefresh(liveAreas);
+    queueWorkspaceCatchup();
     scheduleLiveFallback();
   }, Math.max(LiveFallbackMs, workspaceRetryAt - Date.now()));
 }
@@ -2525,7 +2560,7 @@ function queuePartnerApplicationRefresh(kinds: readonly PartnerKind[]) {
 
 function scheduleLiveWorkspaceRefresh() {
   if (liveRefreshTimer !== undefined || !canRefreshVisibleWorkspace() ||
-      (!pendingWorkspaceCatchup && !pendingLiveAreas.size && !pendingNotificationRefresh && !pendingPartnerApplicationKinds.size)) return;
+      (!pendingWorkspaceCatchup && !pendingLiveAreas.size && !pendingNotificationRefresh && !pendingReturnsBadge && !pendingPartnerApplicationKinds.size)) return;
   liveRefreshTimer = window.setTimeout(() => {
     liveRefreshTimer = undefined;
     if (!canRefreshVisibleWorkspace()) return;
@@ -2534,23 +2569,41 @@ function scheduleLiveWorkspaceRefresh() {
       return;
     }
     const catchup = pendingWorkspaceCatchup;
+    const updatedAreas = [...pendingLiveAreas];
     const updateNotifications = catchup || pendingNotificationRefresh;
-    const refresh = catchup ? visibleWorkspaceCatchup : visibleOperationsRefresh(pendingLiveAreas);
+    const updateReturnsBadge = catchup || pendingReturnsBadge || pendingLiveAreas.has("RETURNS");
+    const refresh = visibleOperationsRefresh(catchup ? liveAreas : new Set(updatedAreas));
     const changedPartnerKinds = catchup ? partnerKinds : [...pendingPartnerApplicationKinds];
     pendingWorkspaceCatchup = false;
     pendingNotificationRefresh = false;
+    pendingReturnsBadge = false;
     pendingLiveAreas.clear();
     pendingPartnerApplicationKinds.clear();
-    refresh?.();
-    if (updateNotifications) {
-      void loadUnreadNotifications();
-      if (activeSection.value === "notifications" && !workspaceLayer.value) {
-        void serviceControls.value?.refreshQuietly(["notification-inbox"]);
+    const version = sessionVersion;
+    retryLiveRead = () => {
+      if (sessionVersion !== version) return;
+      pendingWorkspaceCatchup ||= catchup;
+      pendingNotificationRefresh ||= updateNotifications;
+      pendingReturnsBadge ||= updateReturnsBadge;
+      for (const area of updatedAreas) pendingLiveAreas.add(area);
+      for (const kind of changedPartnerKinds) pendingPartnerApplicationKinds.add(kind);
+      scheduleLiveWorkspaceRefresh();
+    };
+    try {
+      refresh?.();
+      if (updateReturnsBadge && (activeSection.value !== "dashboard" || !refresh)) void loadReturnInspectionCount();
+      if (updateNotifications) {
+        void loadUnreadNotifications();
+        if (activeSection.value === "notifications" && !workspaceLayer.value) {
+          void serviceControls.value?.refreshQuietly(["notification-inbox"]);
+        }
       }
-    }
-    if (changedPartnerKinds.length && partnerReviewerId.value) {
-      void loadPendingApplications();
-      void partnerOnboarding.value?.refreshVisibleApplications(changedPartnerKinds);
+      if (changedPartnerKinds.length && partnerReviewerId.value) {
+        void loadPendingApplications();
+        void partnerOnboarding.value?.refreshVisibleApplications(changedPartnerKinds);
+      }
+    } finally {
+      retryLiveRead = undefined;
     }
   }, Math.max(LiveRefreshBatchMs, workspaceRetryAt - Date.now()));
 }
@@ -2558,119 +2611,113 @@ function scheduleLiveWorkspaceRefresh() {
 function visibleOperationsRefresh(areas: ReadonlySet<AdminOperationsArea>): (() => void) | undefined {
   const section = activeSection.value;
   const layer = workspaceLayer.value;
-  const orders = areas.has("ORDERS");
-  const deliveries = areas.has("DELIVERIES");
-  const lockers = areas.has("LOCKERS");
-  const dashboard = areas.has("DASHBOARD");
-
-  if (layer?.kind === "controls") {
-    const controls: string[] = [];
-    if (orders) controls.push("orders", "order-detail", "merchant-orders", "merchant-order-detail",
-      "merchant-cancellation-operations", "merchant-cancellation-case");
-    if (deliveries) controls.push("delivery-overview", "delivery-missions", "delivery-mission-detail",
-      "delivery-admin-history", "delivery-resolutions", "courier-admin-history", "courier-availability", "courier-detail");
-    if (lockers) controls.push("relay-parcels", "relay-parcel-detail", "relay-overdue", "relay-fees");
-    if (dashboard) controls.push("operations-monitoring");
+  const changed = (...names: readonly AdminOperationsArea[]) => names.some(name => areas.has(name));
+  const refreshControl = () => {
     const panel = serviceControls.value;
-    return panel && controls.includes(panel.activeControlId) ? () => { void panel.refreshQuietly(controls); } : undefined;
-  }
-  if (layer) {
-    if (!deliveries) return;
-    if (layer.kind === "reports" && section === "deliveries") return () => { void loadSection("deliveries"); };
-    if (layer.kind === "grouped-deliveries") return () => { void groupedDeliveries.value?.refreshDeliveries(); };
-    if (layer.kind === "rider-directory") return () => { void serviceControls.value?.refreshQuietly(["couriers"]); };
-    if (layer.kind === "catalog-rider-record" && catalogRiderRecord.value?.showingLiveRiderData)
-      return () => { void catalogRiderRecord.value?.refreshRiderData(); };
-    return;
-  }
+    const id = panel?.activeControlId;
+    return panel && id && changed(...controlRefreshAreas(id)) ? () => { void panel.refreshQuietly([id]); } : undefined;
+  };
 
-  switch (section) {
-    case "dashboard":
-      if (orders || dashboard) return () => {
-        if (orders) void loadOrders();
-        if (dashboard) void loadDashboardSummary();
-      };
-      return;
-    case "orders":
-      if (orders) return dashboardQueue.value === "merchant-preparation" ? loadPreparationQueue : loadOrders;
-      return;
-    case "deliveries":
-      if (deliveries) return () => { void deliveryQueue.value?.refreshQuietly(); };
-      return;
-    case "riders":
-      if (deliveries) return () => { void riderRoster.value?.refreshQuietly(); };
-      return;
-    case "cooperatives":
-      if (deliveries && recordOperations.value?.showingGroupedDeliveries)
-        return () => { void recordOperations.value?.refreshDeliveries(); };
-      return;
-    case "relay":
-      if (lockers && relayAdministration.value?.showingLiveView) return () => {
-        const parcelView = relayAdministration.value?.refreshLive();
-        if (parcelView === "parcel-summary") void loadSection("relay");
-        if (parcelView === "parcel-controls") void serviceControls.value?.refreshQuietly();
-      };
-      return;
-  }
-}
-
-function visibleWorkspaceCatchup() {
-  const refreshLive = visibleOperationsRefresh(liveAreas);
-  if (refreshLive) {
-    refreshLive();
-    return;
-  }
-  const layer = workspaceLayer.value;
   if (layer) {
     switch (layer.kind) {
       case "controls":
       case "user-account":
       case "rider-directory":
-        void serviceControls.value?.refreshQuietly();
-        break;
-      case "catalog-rider-record":
-        void catalogRiderRecord.value?.refreshVisible();
-        break;
-      case "finance":
-        void financeLedger.value?.refreshQuietly();
-        break;
+        return refreshControl();
       case "reports":
+        if (section === "deliveries" && changed("DELIVERIES")) return () => { void loadSection("deliveries"); };
+        if (section === "payments" && changed("PAYMENTS", "RETURNS")) return () => { void loadSection("payments"); };
+        return;
       case "merchant-payouts":
-        if (activeSection.value === "payments") void loadSection("payments");
-        break;
+        if (changed("PAYMENTS", "RETURNS")) return () => { void loadSection("payments"); };
+        return;
+      case "grouped-deliveries":
+        if (changed("DELIVERIES", "COOPERATIVES")) return () => { void groupedDeliveries.value?.refreshDeliveries(); };
+        return;
+      case "catalog-rider-record":
+        if (catalogRiderRecord.value?.shouldRefresh(areas)) return () => { void catalogRiderRecord.value?.refreshVisible(areas); };
+        return;
+      case "finance":
+        if (changed("PAYMENTS", "COMMISSIONS", "DELIVERIES", "ORDERS", "LOCKERS", "RETURNS")) {
+          return () => { void financeLedger.value?.refreshQuietly(); };
+        }
+        return;
+      case "commission-override":
+        if (changed("COMMISSIONS")) return () => { void commissionOverrides.value?.refreshQuietly(); };
+        return;
+      case "catalog-create":
+        return;
     }
-    return;
   }
-  switch (activeSection.value) {
-    case "users":
-      void loadUsers();
-      break;
-    case "merchants":
-      void loadMerchants();
-      break;
-    case "catalog":
-      controlRefreshKey.value++;
-      break;
-    case "cooperatives":
-    case "negotiations":
-    case "benefits":
-      recordOperations.value?.refreshVisible();
-      break;
-    case "commissions":
-    case "settings":
-      void loadSection(activeSection.value);
-      break;
-    case "audit":
-      void serviceControls.value?.refreshQuietly();
-      break;
-    case "payments":
-      void paymentInvestigation.value?.refreshVisible();
-      break;
+
+  switch (section) {
+    case "dashboard":
+      if (changed("ORDERS", "DASHBOARD", "RETURNS", "PAYMENTS", "NOTIFICATION_OUTBOX")) return () => {
+        if (changed("ORDERS")) void loadOrders();
+        void loadDashboardSummary();
+      };
+      return;
+    case "orders":
+      if (changed("ORDERS", "DELIVERIES")) return dashboardQueue.value === "merchant-preparation" ? loadPreparationQueue : loadOrders;
+      return;
+    case "deliveries":
+      if (changed("DELIVERIES")) return () => { void deliveryQueue.value?.refreshQuietly(); };
+      return;
+    case "riders":
+      if (changed("DELIVERIES", "USERS")) return () => { void riderRoster.value?.refreshQuietly(); };
+      return;
+    case "relay":
+      if (changed("LOCKERS", "DELIVERIES", "RETURNS") && relayAdministration.value?.showingLiveView) return () => {
+        const parcelView = relayAdministration.value?.refreshLive();
+        if (parcelView === "parcel-summary") void loadSection("relay");
+        if (parcelView === "parcel-controls") refreshControl()?.();
+      };
+      return;
     case "returns":
-      void returnOperations.value?.refreshQuietly();
-      break;
+      if (changed("RETURNS", "LOCKERS", "PAYMENTS")) return () => { void returnOperations.value?.refreshQuietly(); };
+      return;
+    case "merchants":
+      if (changed("MERCHANTS", "USERS", "COMMISSIONS")) return loadMerchants;
+      return;
+    case "users":
+      if (changed("USERS")) return loadUsers;
+      return;
+    case "catalog":
+      if (catalogWorkspace.value?.shouldRefresh(areas)) return () => catalogWorkspace.value?.refreshVisible();
+      return;
+    case "cooperatives":
+      if (changed("DELIVERIES", "COOPERATIVES") && recordOperations.value?.showingGroupedDeliveries) {
+        return () => { void recordOperations.value?.refreshDeliveries(); };
+      }
+      if (changed("COOPERATIVES", "MERCHANTS")) return () => recordOperations.value?.refreshVisible(areas);
+      return;
+    case "negotiations":
+      if (changed("NEGOTIATIONS")) return () => recordOperations.value?.refreshVisible(areas);
+      return;
+    case "benefits":
+      if (changed("BENEFITS")) return () => recordOperations.value?.refreshVisible(areas);
+      return;
+    case "payments":
+      if (changed("PAYMENTS", "ORDERS", "RETURNS")) return () => { void paymentInvestigation.value?.refreshVisible(); };
+      return;
+    case "commissions":
+      if (changed("COMMISSIONS", "MERCHANTS")) return () => { void loadSection("commissions"); };
+      return;
+    case "settings":
+      if (changed("SETTINGS", "COMMISSIONS", "BENEFITS", "PAYMENTS")) return () => { void loadSection("settings"); };
+      return;
+    case "audit":
+      return refreshControl();
+    case "notifications":
+      return;
   }
 }
+
+useVisibleDeadline(
+  () => sectionGroups.value.map(group => group.nextEffectiveAt),
+  () => queueLiveWorkspaceRefresh(["SETTINGS"]),
+  () => activeSection.value === "settings" && !workspaceLayer.value && loadedSection.value === "settings",
+);
 
 function onConnectionChange() {
   browserOnline.value = browserIsOnline();
@@ -2706,6 +2753,7 @@ function onVisibilityChange() {
     stopEmailCodeTimer();
     return;
   }
+  workspaceRealtime?.resumeHeartbeat();
   currentTimeMs.value = Date.now();
   if (hasPendingPhoneLogin.value) {
     if (Date.parse(loginExpiresAt.value) <= currentTimeMs.value) {
@@ -2744,37 +2792,7 @@ function onWorkspacePageHide() {
 }
 
 function refreshWorkspace() {
-  if (!isAuthenticated.value || !browserOnline.value) return;
-  queuePartnerApplicationRefresh(partnerKinds);
-  void loadUnreadNotifications();
-  controlRefreshKey.value++;
-  switch (activeSection.value) {
-    case "dashboard":
-      void loadDashboard();
-      break;
-    case "orders":
-      if (dashboardQueue.value === "merchant-preparation") void loadPreparationQueue();
-      else void loadOrders();
-      break;
-    case "merchants":
-      void loadMerchants();
-      break;
-    case "users":
-      void loadUsers();
-      break;
-    case "deliveries":
-      if (workspaceLayer.value?.kind === "reports") void loadSection(activeSection.value);
-      break;
-    case "payments":
-      if (workspaceLayer.value?.kind === "reports" || workspaceLayer.value?.kind === "merchant-payouts")
-        void loadSection("payments");
-      break;
-    case "commissions":
-    case "relay":
-    case "settings":
-      void loadSection(activeSection.value);
-      break;
-  }
+  if (isAuthenticated.value && browserOnline.value) queueWorkspaceCatchup();
 }
 
 function openPartnerOnboarding() {
@@ -3217,12 +3235,10 @@ function onWorkspaceLocation() {
               ><strong>{{ w(section.label) }}</strong></span
             ><span
               v-if="
-                section.id === 'returns' &&
-                priorityActions[2]?.value !== '—' &&
-                priorityActions[2]?.value !== '0'
+                section.id === 'returns' && returnInspectionCount
               "
               class="nav-count"
-              >{{ priorityActions[2]?.value }}</span
+              >{{ formatCount(returnInspectionCount) }}</span
             >
             <span
               v-if="pendingApplicationCount(partnerSections[section.id]?.kind)"
@@ -3617,7 +3633,6 @@ function onWorkspaceLocation() {
             ref="deliveryQueue"
             :key="currentUser?.id"
             :request="apiRequest"
-            :refresh-key="controlRefreshKey"
             @open-delivery="openDelivery"
           />
           <PaymentInvestigationPanel
@@ -3994,8 +4009,8 @@ function onWorkspaceLocation() {
             :actor-id="currentUser.id"
             :roles="currentUser.roles"
             :operations-working="workspaceWorking"
-            :refresh-key="controlRefreshKey"
             @changed="onControlChanged"
+            @live-read-ready="queueLiveWorkspaceRefresh(['LOCKERS'])"
             @open-control="openWorkspaceControl"
             @open-account="openUserAccount"
           >
@@ -4019,7 +4034,6 @@ function onWorkspaceLocation() {
                 :request="apiRequest"
                 :actor-id="currentUser.id"
                 :roles="currentUser.roles"
-                :refresh-key="controlRefreshKey"
                 :control-ids="controlIds"
                 :record-values="siteId ? { relayPointId: siteId } : undefined"
                 tool-layer
@@ -4047,7 +4061,6 @@ function onWorkspaceLocation() {
             :actor-id="currentUser.id"
             :roles="currentUser.roles"
             :request="apiRequest"
-            :refresh-key="controlRefreshKey"
             @changed="onControlChanged"
           />
 
@@ -4114,10 +4127,10 @@ function onWorkspaceLocation() {
             @manage="openPartnerSettings"
           />
           <AdminCatalogWorkspace
+            ref="catalogWorkspace"
             v-if="currentUser && active.id === 'catalog'"
             :key="`${currentUser.id}:catalog`"
             :request="apiRequest"
-            :refresh-key="controlRefreshKey"
             :active="!workspaceLayer"
             @open-product="openCatalogRiderRecord"
             @create-product="shop => showWorkspaceLayer({ kind: 'catalog-create', shop })"
@@ -4125,9 +4138,9 @@ function onWorkspaceLocation() {
           <RiderRoster
             v-if="currentUser && active.id === 'riders'"
             ref="riderRoster"
+            :active="!workspaceLayer"
             :key="currentUser.id"
             :request="apiRequest"
-            :refresh-key="controlRefreshKey"
             @open-rider="openCatalogRiderRecord"
             @open-mission="openDelivery"
             @open-directory="showWorkspaceLayer({ kind: 'rider-directory' })"
@@ -4140,7 +4153,6 @@ function onWorkspaceLocation() {
             :request="apiRequest"
             :actor-id="currentUser?.id || ''"
             :roles="currentUser?.roles || []"
-            :refresh-key="controlRefreshKey"
             :control-ids="[active.id === 'notifications' ? 'notification-inbox' : 'activity-journal']"
             tool-layer
             @changed="active.id === 'notifications' ? queueNotificationRefresh() : onControlChanged()"
@@ -4153,7 +4165,6 @@ function onWorkspaceLocation() {
             :request="apiRequest"
             :actor-id="currentUser?.id || ''"
             :roles="currentUser?.roles || []"
-            :refresh-key="controlRefreshKey"
             @changed="onControlChanged"
           />
           </div>
@@ -4174,7 +4185,6 @@ function onWorkspaceLocation() {
               :request="apiRequest"
               :actor-id="currentUser?.id || ''"
               :roles="currentUser?.roles || []"
-              :refresh-key="controlRefreshKey"
               :initial-control="workspaceLayer.control"
               :initial-values="workspaceLayer.values"
               :control-ids="(active.id === 'notifications' || active.id === 'audit' || active.id === 'settings') && workspaceLayer.control ? [workspaceLayer.control] : undefined"
@@ -4215,7 +4225,6 @@ function onWorkspaceLocation() {
               :request="apiRequest"
               :actor-id="currentUser.id"
               :roles="currentUser.roles"
-              :refresh-key="controlRefreshKey"
               @changed="onControlChanged"
               @open-mission="openDelivery"
               @open-account="openUserAccount"
@@ -4238,7 +4247,6 @@ function onWorkspaceLocation() {
                 :request="apiRequest"
                 :actor-id="currentUser.id"
                 :roles="currentUser.roles"
-                :refresh-key="controlRefreshKey"
                 :control-ids="[workspaceLayer.pane === 'profile' && canEditPersonnelProfiles ? 'owner-accounts' : 'user-access-management']"
                 :record-id="workspaceLayer.userId"
                 :record-values="{ userId: workspaceLayer.userId }"
@@ -4259,7 +4267,6 @@ function onWorkspaceLocation() {
               :roles="currentUser.roles"
               :control-ids="['couriers']"
               :action-ids="[]"
-              :refresh-key="controlRefreshKey"
               open-records
               tool-layer
               @record-opened="openCatalogRiderRecord"

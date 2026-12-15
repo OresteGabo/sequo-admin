@@ -2,6 +2,7 @@
 import CopyableReference from './CopyableReference.vue'
 import { revealStackedRecord } from './recordPreview'
 import { displayAdminError } from './adminErrors'
+import { useVisibleDeadline } from './adminVisibleDeadline'
 import { computed, onBeforeUnmount, reactive, ref, useId, watch } from 'vue'
 import AdminIcon from './AdminIcon.vue'
 import type { AdminControlRequest } from './adminControls'
@@ -19,7 +20,7 @@ import {
   type RiderRosterRow,
 } from './riderRoster'
 
-const props = defineProps<{ request: AdminControlRequest; refreshKey: number }>()
+const props = defineProps<{ request: AdminControlRequest; refreshKey?: number; active?: boolean }>()
 const emit = defineEmits<{
   openRider: [rider: RiderRosterRow, pane: RiderRosterPane]
   openMission: [missionId: string]
@@ -189,6 +190,11 @@ function refreshQuietly() {
 }
 watch(() => props.refreshKey, () => { void refreshQuietly() })
 onBeforeUnmount(() => { requestVersion++ })
+useVisibleDeadline(
+  () => roster.value.filter(rider => rider.paused).map(rider => rider.pausedUntil),
+  () => { void refreshQuietly() },
+  () => props.active !== false,
+)
 defineExpose({ refreshQuietly })
 </script>
 

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { localDeadline } from '../src/adminVisibleDeadline.ts'
 import { formatAdminCode, formatAdminNotification, translateAdminControlCopy } from '../src/adminControlCopy.ts'
 import test from 'node:test'
 import { adminReasonSuggestions } from '../src/adminActionReasons.ts'
@@ -540,4 +541,27 @@ test('catalog creation reads back only the listing created for that shop', async
     assert.equal(confirmation.readback, null)
     assert.match(confirmation.readbackError, /Action received/)
   }
+})
+
+test('overdue relay reads expose an upcoming deadline even for an empty queue', async () => {
+  const values = { relayPointId: 'tokoin-test' }
+  const metadata = {
+    parcels: [],
+    evaluatedAt: '2026-03-05T13:00:00Z',
+    nextDeadlineAt: '2026-03-05T13:01:00Z',
+  }
+  const result = await readAdminControl('relay-overdue', values, async path => {
+    const { pathname, searchParams } = new URL(path, 'https://api.example.test')
+    assert.equal(pathname, '/api/relay/parcels/overdue')
+    assert.equal(searchParams.get('relayPointId'), values.relayPointId)
+    assert.equal(searchParams.get('includeNextDeadline'), 'true')
+    return metadata
+  })
+  assert.deepEqual(result.rows, [])
+  assert.equal(localDeadline(result.data.nextDeadlineAt, result.data.evaluatedAt, Date.parse('2026-03-05T12:55:00Z')),
+    '2026-03-05T12:56:00.000Z')
+  assert.equal(localDeadline(null, metadata.evaluatedAt), undefined)
+
+  const legacy = await readAdminControl('relay-overdue', values, async () => [{ id: 'legacy-parcel' }])
+  assert.deepEqual(legacy.rows, [{ id: 'legacy-parcel' }])
 })

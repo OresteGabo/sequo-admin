@@ -11,14 +11,20 @@ const HandshakeTimeoutMs = 8_000
 const MaxPendingFrameLength = 8_192
 const ReconnectBaseMs = 1_000
 const ReconnectMaxMs = 30_000
-export type AdminOperationsArea = 'ORDERS' | 'DELIVERIES' | 'LOCKERS' | 'DASHBOARD'
-const knownAreas: readonly AdminOperationsArea[] = ['ORDERS', 'DELIVERIES', 'LOCKERS', 'DASHBOARD']
+const HeartbeatIntervalMs = 15_000
+const HeartbeatGraceMs = 5_000
+export const adminOperationsAreas = [
+  'ORDERS', 'DELIVERIES', 'LOCKERS', 'DASHBOARD', 'RETURNS', 'MERCHANTS', 'CATALOG', 'USERS', 'PAYMENTS',
+  'COMMISSIONS', 'NEGOTIATIONS', 'COOPERATIVES', 'BENEFITS', 'AUDIT', 'SETTINGS', 'NOTIFICATION_OUTBOX',
+] as const
+export type AdminOperationsArea = typeof adminOperationsAreas[number]
 
 type Options = {
   url: string
   token: () => string
   onSubscribed: () => void
   onDisconnected?: () => void
+  isVisible?: () => boolean
   onAreas: (areas: readonly AdminOperationsArea[]) => void
   notificationsAvailable?: () => boolean
   onNotificationsChanged?: () => void
@@ -40,7 +46,7 @@ export function adminOperationsWebSocketUrl(apiBaseUrl: string, origin: string):
 }
 
 function isArea(area: unknown): area is AdminOperationsArea {
-  return knownAreas.some(known => known === area)
+  return adminOperationsAreas.some(known => known === area)
 }
 
 function affectedAreas(body: string): AdminOperationsArea[] | undefined {
@@ -76,6 +82,12 @@ function isNotificationChange(body: string): boolean {
   }
 }
 
+function readHeartbeat(value: string | undefined) {
+  if (!value || !/^\d{1,9},\d{1,9}$/.test(value)) return [0, 0] as const
+  const [send, receive] = value.split(',').map(Number)
+  return [send ?? 0, receive ?? 0] as const
+}
+
 function parseFrame(source: string) {
   const boundary = /\r?\n\r?\n/.exec(source)
   if (!boundary) return undefined
@@ -91,7 +103,7 @@ function parseFrame(source: string) {
 }
 
 export function createAdminOperationsRealtime({
-  url, token, onSubscribed, onDisconnected, onAreas, notificationsAvailable, onNotificationsChanged,
+  url, token, onSubscribed, onDisconnected, isVisible, onAreas, notificationsAvailable, onNotificationsChanged,
   partnerApplicationChangesAvailable, onPartnerApplicationsChanged,
 }: Options) {
   let running = false
@@ -102,10 +114,16 @@ export function createAdminOperationsRealtime({
   let failures = 0
   let handshakeTimer: ReturnType<typeof setTimeout> | undefined
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined
+  let sendHeartbeatTimer: ReturnType<typeof setTimeout> | undefined
+  let receiveHeartbeatTimer: ReturnType<typeof setTimeout> | undefined
+  let resetHeartbeatDeadline: (() => void) | undefined
   const decoder = new TextDecoder()
 
   function closeSocket() {
     clearTimeout(handshakeTimer)
+    clearTimeout(sendHeartbeatTimer)
+    clearTimeout(receiveHeartbeatTimer)
+    resetHeartbeatDeadline = undefined
     const previous = socket
     socket = undefined
     if (!previous) return
@@ -165,6 +183,36 @@ export function createAdminOperationsRealtime({
       subscribeOptional(PartnerApplicationsSubscription, PartnerApplicationsTopic))
   }
 
+  function negotiateHeartbeat(connection: WebSocket, value: string | undefined, fail: () => void) {
+    const [serverSend, serverReceive] = readHeartbeat(value)
+    if (serverReceive) {
+      const interval = Math.max(serverReceive, HeartbeatIntervalMs)
+      const send = () => {
+        if (socket !== connection) return
+        try {
+          connection.send('\n')
+          sendHeartbeatTimer = setTimeout(send, interval)
+        } catch {
+          fail()
+        }
+      }
+      sendHeartbeatTimer = setTimeout(send, interval)
+    }
+    if (serverSend) {
+      const timeout = Math.max(serverSend, HeartbeatIntervalMs) * 2 + HeartbeatGraceMs
+      const reset = () => {
+        clearTimeout(receiveHeartbeatTimer)
+        receiveHeartbeatTimer = setTimeout(() => {
+          if (socket !== connection) return
+          if (isVisible?.() === false) reset()
+          else fail()
+        }, timeout)
+      }
+      resetHeartbeatDeadline = reset
+      reset()
+    }
+  }
+
   function connect() {
     if (!running || socket || closingSocket || reconnectTimer !== undefined) return
     const bearer = token()
@@ -191,7 +239,7 @@ export function createAdminOperationsRealtime({
       if (socket !== connection) return
       connection.onopen = null
       try {
-        connection.send(`CONNECT\naccept-version:1.2\nhost:${new URL(url).hostname}\nAuthorization:Bearer ${bearer}\n\n\0`)
+        connection.send(`CONNECT\naccept-version:1.2\nhost:${new URL(url).hostname}\nheart-beat:${HeartbeatIntervalMs},${HeartbeatIntervalMs}\nAuthorization:Bearer ${bearer}\n\n\0`)
       } catch {
         fail()
       }
@@ -199,6 +247,7 @@ export function createAdminOperationsRealtime({
     connection.onmessage = ({ data }) => {
       if (socket !== connection) return
       const text = typeof data === 'string' ? data : data instanceof ArrayBuffer ? decoder.decode(data) : ''
+      if (text) resetHeartbeatDeadline?.()
       pending += text
       if (pending.length > MaxPendingFrameLength) {
         fail()
@@ -224,6 +273,7 @@ export function createAdminOperationsRealtime({
           clearTimeout(handshakeTimer)
           failures = 0
           subscribed = true
+          negotiateHeartbeat(connection, frame.headers.get('heart-beat'), fail)
           subscribeToNotifications()
           subscribeToPartnerApplications()
           if (socket === connection) onSubscribed()
@@ -258,6 +308,9 @@ export function createAdminOperationsRealtime({
   return {
     subscribeToNotifications,
     subscribeToPartnerApplications,
+    resumeHeartbeat() {
+      resetHeartbeatDeadline?.()
+    },
     start() {
       if (running) return
       running = true

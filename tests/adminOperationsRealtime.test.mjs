@@ -51,6 +51,7 @@ function fixture(t) {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   t.mock.method(Math, 'random', () => 0)
   let bearer = 'fixture-token'
+  let visible = true
   let notificationsAvailable = false
   let partnerApplicationChangesAvailable = false
   const notificationChanges = []
@@ -61,6 +62,7 @@ function fixture(t) {
   const realtime = createAdminOperationsRealtime({
     url: 'wss://api.sequoservice.com/ws',
     token: () => bearer,
+    isVisible: () => visible,
     onSubscribed: () => subscribed.push(sockets.length),
     onDisconnected: () => disconnected.push(sockets.length),
     onAreas: areas => changes.push(areas),
@@ -72,6 +74,7 @@ function fixture(t) {
   return {
     sockets, changes, notificationChanges, partnerApplicationChanges, subscribed, disconnected, realtime,
     setBearer: value => { bearer = value },
+    setVisible: value => { visible = value },
     enableNotifications: () => { notificationsAvailable = true },
     enablePartnerApplicationChanges: () => { partnerApplicationChangesAvailable = true },
   }
@@ -101,7 +104,7 @@ test('the client sends a bearer via CONNECT and accepts only valid changes after
   assert.equal(socket.url, 'wss://api.sequoservice.com/ws')
   assert.equal(socket.protocol, 'v12.stomp')
   socket.open()
-  assert.match(socket.sent[0], /^CONNECT\n.*\n.*\nAuthorization:Bearer fixture-token\n\n\0$/)
+  assert.match(socket.sent[0], /^CONNECT\n.*\n.*\nheart-beat:15000,15000\nAuthorization:Bearer fixture-token\n\n\0$/)
   socket.receive(message({ version: 1, areas: ['ORDERS'] }))
   assert.deepEqual(changes, [])
   socket.receive(connected)
@@ -289,4 +292,74 @@ test('application hints use the shared socket only after staff capability is ava
   assert.deepEqual(partnerApplicationChanges, [['VENDOR', 'RIDER', 'HUB'], ['VENDOR', 'RIDER', 'HUB']])
   realtime.stop()
   reconnected.finishClose()
+})
+
+test('extended areas are accepted without losing the legacy areas from the same commit', t => {
+  const { sockets, changes, realtime } = fixture(t)
+  realtime.start()
+  const [socket] = sockets
+  socket.open()
+  socket.receive(connected)
+  socket.receive(message({ version: 1, areas: ['ORDERS', 'DASHBOARD'] }) +
+    message({ version: 1, areas: ['RETURNS', 'PAYMENTS', 'AUDIT', 'CATALOG', 'RETURNS'] }))
+  assert.deepEqual(changes, [['ORDERS', 'DASHBOARD'], ['RETURNS', 'PAYMENTS', 'AUDIT', 'CATALOG']])
+  realtime.stop()
+  socket.finishClose()
+})
+
+test('negotiated heartbeats keep an idle connection active and reconnect when input goes silent', t => {
+  const { sockets, disconnected, realtime } = fixture(t)
+  realtime.start()
+  const [socket] = sockets
+  socket.open()
+  socket.receive('CONNECTED\nversion:1.2\nheart-beat:15000,15000\n\n\0')
+  t.mock.timers.tick(15_000)
+  assert.equal(socket.sent.at(-1), '\n')
+  socket.receive('\n')
+  t.mock.timers.tick(30_000)
+  assert.equal(socket.readyState, 1)
+  t.mock.timers.tick(5_000)
+  assert.equal(socket.readyState, 2)
+  assert.deepEqual(disconnected, [1])
+  socket.finishClose()
+  t.mock.timers.tick(800)
+  assert.equal(sockets.length, 2)
+  realtime.stop()
+  sockets[1].finishClose()
+})
+
+test('a hidden tab may suspend heartbeat timers and gets a new grace period on return', t => {
+  const { sockets, realtime, setVisible } = fixture(t)
+  realtime.start()
+  const [socket] = sockets
+  socket.open()
+  socket.receive('CONNECTED\nversion:1.2\nheart-beat:15000,15000\n\n\0')
+  setVisible(false)
+  t.mock.timers.tick(35_000)
+  assert.equal(socket.readyState, 1)
+  setVisible(true)
+  realtime.resumeHeartbeat()
+  t.mock.timers.tick(34_999)
+  assert.equal(socket.readyState, 1)
+  socket.receive('\n')
+  t.mock.timers.tick(1)
+  assert.equal(socket.readyState, 1)
+  realtime.stop()
+  socket.finishClose()
+  t.mock.timers.tick(60_000)
+  assert.equal(sockets.length, 1)
+})
+
+test('older servers without heartbeat support need no traffic or watchdog', t => {
+  const { sockets, realtime } = fixture(t)
+  realtime.start()
+  const [socket] = sockets
+  socket.open()
+  socket.receive('CONNECTED\nversion:1.2\nheart-beat:0,0\n\n\0')
+  const frames = socket.sent.slice()
+  t.mock.timers.tick(80_000)
+  assert.deepEqual(socket.sent, frames)
+  assert.equal(socket.readyState, 1)
+  realtime.stop()
+  socket.finishClose()
 })

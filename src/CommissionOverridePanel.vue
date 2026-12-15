@@ -4,7 +4,7 @@ import { adminLanguage, formatAdminDateTime, t } from "./adminLocale";
 import { referenceText, referenceField } from "./adminReferences";
 import AdminReferenceInput from './AdminReferenceInput.vue'
 import AdminRecordHistory from './AdminRecordHistory.vue'
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { commissionIntentRecorded, commissionWritesSupported, createCommissionIntent, readCommission, validMerchantId, writeCommissionIntent, type CommissionIntent, type CommissionRead, type CommissionRequest } from './commissionOverrides'
 const props = defineProps<{ request: import('./adminControls').AdminControlRequest; actorId: string }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -14,6 +14,8 @@ const current = ref<CommissionRead | null>(null); const stale = ref(true); const
 const error = ref<(() => string) | null>(null); const notice = ref<(() => string) | null>(null); const preview = ref<CommissionIntent | null>(null)
 const pending = ref<CommissionIntent | null>(restore())
 let disposed = false
+let quietlyReading = false
+let deferredLiveRead = false
 onUnmounted(() => { disposed = true })
 const rate = (bps: number | undefined) => typeof bps === 'number'
   ? (bps / 10000).toLocaleString(adminLanguage.value === 'fr' ? 'fr-FR' : 'en-US', { style: 'percent', maximumFractionDigits: 2 })
@@ -53,6 +55,40 @@ async function refresh() {
   } catch (caught) { if (!disposed) error.value = () => displayAdminError(caught, t("Commission terms could not be read.", "Impossible de lire les conditions de commission.")) }
   finally { if (!disposed) busy.value = false }
 }
+const blockLiveRead = computed(() => Boolean(busy.value || preview.value || pending.value))
+async function refreshQuietly() {
+  if (blockLiveRead.value) {
+    deferredLiveRead = true
+    return
+  }
+  if (!current.value || quietlyReading || merchantId.value.trim() !== current.value.merchantId) return
+  const selected = current.value
+  quietlyReading = true
+  try {
+    const read = await readCommission(selected.merchantId, props.request)
+    if (disposed || current.value !== selected || merchantId.value.trim() !== selected.merchantId) return
+    if (blockLiveRead.value) {
+      deferredLiveRead = true
+      return
+    }
+    if (percent.value === (selected.commissionRateBps / 100).toFixed(2) && !reason.value.trim()) {
+      percent.value = (read.commissionRateBps / 100).toFixed(2)
+    }
+    current.value = read
+    stale.value = false
+    error.value = null
+  } catch (caught) {
+    if (!disposed && current.value === selected) error.value = () => displayAdminError(caught,
+      t('Could not update the current commission rate.', 'Impossible d’actualiser le taux de commission actuel.'))
+  } finally {
+    quietlyReading = false
+  }
+}
+watch(blockLiveRead, blocked => {
+  if (blocked || !deferredLiveRead) return
+  deferredLiveRead = false
+  void refreshQuietly()
+})
 function prepare(action: 'SET' | 'RESET') {
   if (busy.value || stale.value || pending.value || !current.value) return
   error.value = null; notice.value = null
@@ -81,7 +117,7 @@ function revise() {
 }
 onMounted(() => { if (pending.value) { merchantId.value = pending.value.merchantId; void refresh() } })
 
-defineExpose({ busy })
+defineExpose({ busy, refreshQuietly })
 </script>
 
 <template>

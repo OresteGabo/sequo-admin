@@ -152,11 +152,37 @@ async function retry() {
 }
 async function reviewUncertain() { pending.value = null; await load() }
 const working = computed(() => busy.value || cameraStarting.value || pending.value !== null)
+const blockLiveRead = computed(() => Boolean(working.value || streaming.value || capture.value || genericFile.value || reason.value.trim()))
+let deferredLiveRead = false
+let quietlyReading = false
+async function refreshQuietly() {
+  if (blockLiveRead.value) {
+    deferredLiveRead = true
+    return
+  }
+  if (quietlyReading) return
+  const version = generation
+  quietlyReading = true
+  try {
+    if (await readback(props.productId, version)) error.value = null
+  } catch (failure) {
+    if (version === generation) fail(failure)
+  } finally {
+    quietlyReading = false
+  }
+}
+watch(blockLiveRead, blocked => {
+  if (blocked || !deferredLiveRead) return
+  deferredLiveRead = false
+  void refreshQuietly()
+})
+
 watch(() => [props.actorId, props.productId], () => {
   reset()
+  deferredLiveRead = false
   void load()
 }, { immediate: true })
-defineExpose({ working })
+defineExpose({ working, refreshQuietly })
 </script>
 
 <template>

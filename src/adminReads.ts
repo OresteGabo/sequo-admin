@@ -19,6 +19,7 @@ type AdminReadGroupCopy = {
 export type AdminReadGroup = AdminReadGroupCopy & {
   french?: AdminReadGroupCopy
   paymentUpdates?: PaymentProviderUpdate[]
+  nextEffectiveAt?: string | null
 }
 
 export function localizeAdminReadGroup(group: AdminReadGroup, language: AdminLanguage): AdminReadGroupCopy {
@@ -95,6 +96,7 @@ type ReturnRow = {
   relayPointId: string | null; updatedAt: string
 }
 type DeliveryPricing = {
+  nextEffectiveAt?: string | null
   active: {
     profile: string; minimumDeliveryFeeCfa: number; extraKmFeeCfa: number
     includedKm: number; effectiveFrom: string | null
@@ -632,7 +634,7 @@ export async function readAdminSection(section: AdminReadSection, request: Admin
       })
     }
     case 'settings': {
-      const [{ active }, parameters] = await Promise.all([
+      const [{ active, nextEffectiveAt }, parameters] = await Promise.all([
         request<DeliveryPricing>(`${prefix}/delivery-pricing`),
         request<BusinessParameters>(`${prefix}/business-parameters`),
       ])
@@ -658,7 +660,8 @@ export async function readAdminSection(section: AdminReadSection, request: Admin
           ] satisfies [string, string, string, string][]).map(([id, name, value, area]) => ({ id, cells: [name, value, area] })),
         }]
       })
-      return [...groups, ...(parameters.parameters ?? []).map(businessPolicyGroup)]
+      return groups.map((group, index) => index === 0 ? { ...group, nextEffectiveAt } : group)
+        .concat((parameters.parameters ?? []).map(businessPolicyGroup))
     }
   }
 }
