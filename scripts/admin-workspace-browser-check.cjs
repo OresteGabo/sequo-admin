@@ -121,6 +121,13 @@ const server = http.createServer(async (req, res) => {
   else if (url.pathname === "/api/admin/monitoring/operations")
     result = snapshot;
   else if (url.pathname === "/api/admin/web/orders") result = ordersToServe;
+  else if (url.pathname === "/api/admin/web/orders/queue") {
+    const query = url.searchParams.get("q")?.trim().toUpperCase() ?? "";
+    const rows = ordersToServe.filter(order => order.publicReference.includes(query))
+      .map(order => ({ ...order, queueSignals: [] }));
+    result = { rows, page: 0, pageSize: 50, total: rows.length, pendingCount: 0, attentionCount: 0,
+      evaluatedAt: revision, nextDeadlineAt: null };
+  }
   else if (url.pathname === "/api/admin/web/merchants/search") {
     const query = url.searchParams.get("q") ?? "";
     result = { items: merchants.filter(({ name }) => name.toLowerCase().includes(query.toLowerCase())), page: 0, limit: 50, hasNext: false };
@@ -257,7 +264,7 @@ const server = http.createServer(async (req, res) => {
     assert.notEqual(initial[0].background, initial[2].background, `${section} selection differs from the odd stripe`);
 
     await (await page.$$(rows))[1].click();
-    await page.waitForFunction((text) => document.querySelector(".detail-card h3")?.textContent.trim() === text, {}, details[1]);
+    await page.waitForFunction((text) => document.querySelector(".record-preview")?.textContent.includes(text), {}, details[1]);
     await (await page.$$(rows))[1].hover();
     const afterClick = await rowState();
     assert.deepEqual(afterClick.map(({ current }) => current), [false, true, false, false], `${section} moves selection on click`);
@@ -265,12 +272,12 @@ const server = http.createServer(async (req, res) => {
 
     await (await page.$$(rows))[2].focus();
     await page.keyboard.press("Enter");
-    await page.waitForFunction((text) => document.querySelector(".detail-card h3")?.textContent.trim() === text, {}, details[2]);
+    await page.waitForFunction((text) => document.querySelector(".record-preview")?.textContent.includes(text), {}, details[2]);
     assert.deepEqual((await rowState()).map(({ current }) => current), [false, false, true, false], `${section} selection works with the keyboard`);
   }
   async function checkOrderSelectionAfterFilteringAndRefresh(page) {
     const rows = '.table[aria-label="Order list"] .selectable-row';
-    const orderSearch = 'input[aria-label="Search orders"]';
+    const orderSearch = 'input[aria-label="Search orders by reference"]';
     await page.locator(orderSearch).fill(orders[0].publicReference);
     await page.waitForFunction((selector, reference) => {
       const current = document.querySelectorAll(selector);
@@ -289,7 +296,8 @@ const server = http.createServer(async (req, res) => {
       const current = document.querySelectorAll(selector);
       return current.length === 4 && current[1].getAttribute("aria-current") === "true" && current[1].textContent.includes(reference);
     }, {}, rows, orders[2].publicReference);
-    assert.equal(await page.$eval('.detail-card h3', heading => heading.textContent.trim()), orders[2].customerFacingStatus);
+    assert.ok(await page.$eval('.orders-split-panel .record-preview',
+      (preview, reference) => preview.textContent.includes(reference), orders[2].publicReference));
   }
   try {
     const anonymous = await pageFor(null, 390);
@@ -384,7 +392,7 @@ const server = http.createServer(async (req, res) => {
       document.querySelector(".page-heading h1")?.textContent?.trim() === "Riders",
     );
 
-    await checkSelectableRows(page, "Orders", "Order list", orders.map(({ customerFacingStatus }) => customerFacingStatus));
+    await checkSelectableRows(page, "Orders", "Order list", orders.map(({ publicReference }) => publicReference));
     await checkOrderSelectionAfterFilteringAndRefresh(page);
     await checkSelectableRows(page, "Merchants", "Merchant list", merchants.map(({ name }) => name));
 

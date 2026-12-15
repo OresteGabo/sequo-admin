@@ -56,6 +56,11 @@ const server = http.createServer((request, response) => {
     if (pathname === '/api/auth/me') return json({ id: token, displayName: 'Fixture operator', active: true, roles: ['ADMIN'] })
     if (pathname === '/api/admin/web/partner-applications/pending-counts') return json({ HUB: 0, RIDER: 0, VENDOR: 0 })
     if (pathname === '/api/admin/web/orders') return json(orders)
+    if (pathname === '/api/admin/web/orders/queue') return json({
+      rows: orders.map(order => ({ ...order, queueSignals: [] })),
+      page: 0, pageSize: 50, total: orders.length, pendingCount: 0, attentionCount: 0,
+      evaluatedAt: time, nextDeadlineAt: null,
+    })
     if (pathname === '/api/admin/web/rider-roster') return json({ riders })
     if (pathname === '/api/admin/web/merchants/search' || pathname === '/api/admin/web/users/search') {
       const page = Number(searchParams.get('page') ?? 0)

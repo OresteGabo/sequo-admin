@@ -45,13 +45,19 @@ const server = http.createServer((request, response) => {
   })
   if (pathname === '/api/admin/web/overview') return json({ totals: { orders: 1 } })
   if (pathname === '/api/admin/monitoring/operations') return json({ generatedAt: '2026-03-06T14:00:00Z' })
-  if (pathname === '/api/admin/web/orders') return json([{
-    id: 'fixture-order', publicReference: orderReference, customerId: 'fixture-customer',
-    orderStatus: 'REFUNDED', customerFacingStatus: 'Refund confirmation is unavailable.',
-    serviceLevel: 'REGULAR', fulfillmentPriority: 'STANDARD', route: 'POINT_DE_RELAI',
-    itemSubtotalCfa: 9900, deliveryFeeCfa: 400, totalCfa: 10300,
-    paymentProvider: 'YAS_TOGO', paymentStatus: 'VALIDATED', createdAt: '2026-03-06T14:00:00Z',
-  }])
+  if (pathname === '/api/admin/web/orders' || pathname === '/api/admin/web/orders/queue') {
+    const order = {
+      id: 'fixture-order', publicReference: orderReference, customerId: 'fixture-customer',
+      orderStatus: 'REFUNDED', customerFacingStatus: 'Refund confirmation is unavailable.',
+      serviceLevel: 'REGULAR', fulfillmentPriority: 'STANDARD', route: 'POINT_DE_RELAI',
+      itemSubtotalCfa: 9900, deliveryFeeCfa: 400, totalCfa: 10300,
+      paymentProvider: 'YAS_TOGO', paymentStatus: 'VALIDATED', createdAt: '2026-03-06T14:00:00Z',
+    }
+    return pathname === '/api/admin/web/orders' ? json([order]) : json({
+      rows: [{ ...order, queueSignals: [] }], page: 0, pageSize: 50, total: 1,
+      pendingCount: 0, attentionCount: 0, evaluatedAt: '2026-03-06T14:00:00Z', nextDeadlineAt: null,
+    })
+  }
   if (pathname === '/api/admin/web/merchants/search') return json({
     items: [{ id: 'fixture-merchant', name: 'Marché de Tokoin', status: 'ACTIVE', commissionRateBps: 1755 }],
     page: 0, limit: 50, hasNext: false,
