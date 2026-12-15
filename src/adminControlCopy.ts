@@ -1038,6 +1038,7 @@ const codeLabels: Record<string, CopyPair> = {
   FAILED_RETRYABLE: ['Waiting to retry', 'En attente de relance'],
   FAILED_FINAL: ['Failed', 'Échec'],
   SUPPRESSED: ['Not sent', 'Non envoyé'],
+  ADMIN_LIVE_UPDATE_TEST: ['Live updates test', 'Test des mises à jour en direct'],
   ORDER_CREATED: ['Order placed', 'Commande passée'],
   PAYMENT_CONFIRMED: ['Payment confirmed', 'Paiement confirmé'],
   BARGAINING_PROPOSAL_CREATED: ['Offer made', 'Offre proposée'],
@@ -1079,6 +1080,10 @@ export function formatAdminCode(value: string, language: Language): string {
 
 // Match both fields of shipped notices. Staff-authored text is returned verbatim.
 const notificationTemplates: Record<string, readonly [CopyPair, CopyPair]> = {
+  ADMIN_LIVE_UPDATE_TEST: [
+    ['Live updates test', 'This test notification was sent to your Admin inbox.'],
+    ['Test des mises à jour en direct', 'Cette notification de test a été envoyée dans votre boîte de réception Admin.'],
+  ],
   ORDER_CREATED: [
     ['Order created', 'Your order has been created.'],
     ['Commande créée', 'Votre commande a été créée.'],

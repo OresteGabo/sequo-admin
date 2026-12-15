@@ -468,6 +468,28 @@ test('every configured operator caption has French copy', () => {
   }
 })
 
+test('the notification list limits results to the Admin inbox while keeping the list filters', () => {
+  const request = buildAdminControlRequest('notification-inbox', null, { limit: 25, includeArchived: true })
+  const { pathname, searchParams } = new URL(request.path, 'https://api.example.test')
+  assert.equal(pathname, '/api/notifications/inbox')
+  assert.equal(searchParams.get('appFamily'), 'SEQUO_ADMIN')
+  assert.equal(searchParams.get('limit'), '25')
+  assert.equal(searchParams.get('includeArchived'), 'true')
+})
+
+test('the inbox labels test notifications in both languages', () => {
+  const row = {
+    eventType: 'ADMIN_LIVE_UPDATE_TEST',
+    title: 'Live updates test',
+    body: 'This test notification was sent to your Admin inbox.',
+  }
+  assert.equal(formatAdminCode(row.eventType, 'en'), 'Live updates test')
+  assert.equal(formatAdminCode(row.eventType, 'fr'), 'Test des mises à jour en direct')
+  assert.equal(formatAdminNotification(row, 'title', 'fr'), 'Test des mises à jour en direct')
+  assert.equal(formatAdminNotification(row, 'body', 'fr'),
+    'Cette notification de test a été envoyée dans votre boîte de réception Admin.')
+})
+
 test('inbox translates recognized platform notices and preserves written messages', () => {
   const payment = {
     eventType: 'PAYMENT_CONFIRMED',

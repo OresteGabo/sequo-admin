@@ -1839,6 +1839,62 @@ watch([partnerReviewerId, partnerEntry], ([reviewerId, entry], [previousReviewer
   }
   if (reviewerId && (entry || reviewerId !== previousReviewer)) void loadPendingApplications();
 });
+const unreadNotifications = ref(0);
+const notificationsAvailable = ref(false);
+const testNotificationsEnabled = ref(false);
+const sendingTestNotification = ref(false);
+const testNotificationNotice = ref<WorkspaceMessage>("");
+let unreadNotificationRequest = 0;
+
+const unreadNotificationDescription = computed(() => {
+  const count = unreadNotifications.value;
+  return t(
+    `${formatCount(count)} unread ${count === 1 ? "notification" : "notifications"}`,
+    `${formatCount(count)} ${count === 1 ? "notification non lue" : "notifications non lues"}`,
+  );
+});
+
+async function loadUnreadNotifications() {
+  const session = sessionVersion;
+  const request = ++unreadNotificationRequest;
+  try {
+    const status = await apiRequest<{ unreadCount: number; testEnabled: boolean }>("/api/admin/web/notifications/unread-count");
+    if (session !== sessionVersion || request !== unreadNotificationRequest ||
+        !Number.isSafeInteger(status?.unreadCount) || status.unreadCount < 0) return;
+    unreadNotifications.value = status.unreadCount;
+    testNotificationsEnabled.value = status.testEnabled === true;
+    if (!notificationsAvailable.value) {
+      notificationsAvailable.value = true;
+      // Read once more if the inbox subscribed after the initial count request.
+      if (workspaceRealtime?.subscribeToNotifications()) queueNotificationRefresh();
+    }
+  } catch {
+    // Keep the last confirmed count until the next event or manual refresh.
+  }
+}
+
+async function sendTestNotification() {
+  if (!testNotificationsEnabled.value || !browserOnline.value || sendingTestNotification.value) return;
+  const session = sessionVersion;
+  sendingTestNotification.value = true;
+  testNotificationNotice.value = "";
+  try {
+    await apiRequest<void>("/api/admin/web/notifications/test", true, "POST");
+    if (session !== sessionVersion) return;
+    testNotificationNotice.value = () => liveConnected.value
+      ? t("Test notification sent to your inbox.", "Notification de test envoyée dans votre boîte de réception.")
+      : t("Test notification sent. Use Refresh to check your inbox.",
+        "Notification de test envoyée. Actualisez pour la voir dans votre boîte de réception.");
+  } catch (failure) {
+    if (session === sessionVersion) {
+      testNotificationNotice.value = () => displayAdminError(failure,
+        t("Could not send the test notification.", "Impossible d’envoyer la notification de test."));
+    }
+  } finally {
+    if (session === sessionVersion) sendingTestNotification.value = false;
+  }
+}
+
 const controlRefreshKey = ref(0);
 const serviceControls = ref<InstanceType<typeof OperationsControlPanel> | null>(
   null,
@@ -1877,6 +1933,7 @@ const pendingLiveAreas = new Set<AdminOperationsArea>();
 let liveRefreshTimer: number | undefined;
 let liveSubscriptionStarted = false;
 let pendingWorkspaceCatchup = false;
+let pendingNotificationRefresh = false;
 const liveConnected = ref(false);
 const liveUrl = adminOperationsWebSocketUrl(apiBaseUrl, window.location.origin);
 const workspaceRealtime = liveUrl ? createAdminOperationsRealtime({
@@ -1886,11 +1943,16 @@ const workspaceRealtime = liveUrl ? createAdminOperationsRealtime({
     liveConnected.value = true;
     stopLiveFallback();
     if (liveSubscriptionStarted) queueWorkspaceCatchup();
-    else if (visibleOperationsRefresh(liveAreas)) queueLiveWorkspaceRefresh(liveAreas);
+    else {
+      if (visibleOperationsRefresh(liveAreas)) queueLiveWorkspaceRefresh(liveAreas);
+      queueNotificationRefresh();
+    }
     liveSubscriptionStarted = true;
   },
   onDisconnected: () => { liveConnected.value = false; },
   onAreas: queueLiveWorkspaceRefresh,
+  notificationsAvailable: () => notificationsAvailable.value,
+  onNotificationsChanged: queueNotificationRefresh,
 }) : null;
 const liveAccount = computed(() => isAuthenticated.value ? currentUser.value?.id ?? "" : "");
 watch([liveAccount, accessToken], ([account, token], [previousAccount, previousToken]) => {
@@ -1899,12 +1961,20 @@ watch([liveAccount, accessToken], ([account, token], [previousAccount, previousT
     liveSubscriptionStarted = false;
     pendingLiveAreas.clear();
     pendingWorkspaceCatchup = false;
+    pendingNotificationRefresh = Boolean(account);
+    unreadNotificationRequest++;
+    unreadNotifications.value = 0;
+    notificationsAvailable.value = false;
+    testNotificationsEnabled.value = false;
+    sendingTestNotification.value = false;
+    testNotificationNotice.value = "";
     workspaceHiddenAt = undefined;
     stopLiveFallback();
   }
   if (!account || !workspaceMounted || !browserOnline.value) return;
   if (account === previousAccount && token !== previousToken) workspaceRealtime?.reconnect();
   else workspaceRealtime?.start();
+  scheduleLiveWorkspaceRefresh();
 }, { flush: "sync" });
 watch([liveAccount, accessToken, refreshToken], () => scheduleSessionRenewal(), { flush: "post" });
 watch([liveAccount, liveConnected, browserOnline, () => Boolean(visibleOperationsRefresh(liveAreas))],
@@ -2428,8 +2498,14 @@ function queueWorkspaceCatchup() {
   scheduleLiveWorkspaceRefresh();
 }
 
+function queueNotificationRefresh() {
+  pendingNotificationRefresh = true;
+  scheduleLiveWorkspaceRefresh();
+}
+
 function scheduleLiveWorkspaceRefresh() {
-  if (liveRefreshTimer !== undefined || (!pendingWorkspaceCatchup && !pendingLiveAreas.size) || !canRefreshVisibleWorkspace()) return;
+  if (liveRefreshTimer !== undefined ||
+      (!pendingWorkspaceCatchup && !pendingLiveAreas.size && !pendingNotificationRefresh) || !canRefreshVisibleWorkspace()) return;
   liveRefreshTimer = window.setTimeout(() => {
     liveRefreshTimer = undefined;
     if (!canRefreshVisibleWorkspace()) return;
@@ -2438,10 +2514,18 @@ function scheduleLiveWorkspaceRefresh() {
       return;
     }
     const catchup = pendingWorkspaceCatchup;
+    const updateNotifications = catchup || pendingNotificationRefresh;
     const refresh = catchup ? visibleWorkspaceCatchup : visibleOperationsRefresh(pendingLiveAreas);
     pendingWorkspaceCatchup = false;
+    pendingNotificationRefresh = false;
     pendingLiveAreas.clear();
     refresh?.();
+    if (updateNotifications) {
+      void loadUnreadNotifications();
+      if (activeSection.value === "notifications" && !workspaceLayer.value) {
+        void serviceControls.value?.refreshQuietly(["notification-inbox"]);
+      }
+    }
     if (catchup) void loadPendingApplications();
   }, Math.max(LiveRefreshBatchMs, workspaceRetryAt - Date.now()));
 }
@@ -2552,7 +2636,6 @@ function visibleWorkspaceCatchup() {
       void loadSection(activeSection.value);
       break;
     case "audit":
-    case "notifications":
       void serviceControls.value?.refreshQuietly();
       break;
     case "payments":
@@ -2638,6 +2721,7 @@ function onWorkspacePageHide() {
 function refreshWorkspace() {
   if (!isAuthenticated.value || !browserOnline.value) return;
   void loadPendingApplications();
+  void loadUnreadNotifications();
   controlRefreshKey.value++;
   switch (activeSection.value) {
     case "dashboard":
@@ -3094,7 +3178,8 @@ function onWorkspaceLocation() {
             class="nav-button"
             :class="{ active: activeSection === section.id }"
             :aria-current="activeSection === section.id ? 'page' : undefined"
-            :aria-describedby="pendingApplicationCount(partnerSections[section.id]?.kind) ? `partner-pending-${partnerSections[section.id]?.kind}` : undefined"
+            :aria-describedby="section.id === 'notifications' && unreadNotifications ? 'unread-notifications' :
+              pendingApplicationCount(partnerSections[section.id]?.kind) ? `partner-pending-${partnerSections[section.id]?.kind}` : undefined"
             :href="workspacePath(section.id)"
             @click="navigateWorkspace($event, section.id)"
           >
@@ -3114,6 +3199,9 @@ function onWorkspaceLocation() {
               class="partner-count"
               aria-hidden="true"
             >{{ formatCount(pendingApplicationCount(partnerSections[section.id]?.kind)) }}</span>
+            <span v-if="section.id === 'notifications' && unreadNotifications" class="partner-count" aria-hidden="true">
+              {{ formatCount(unreadNotifications) }}
+            </span>
           </a>
         </div>
       </nav>
@@ -3124,6 +3212,7 @@ function onWorkspaceLocation() {
       :key="kind"
       hidden
     >{{ pendingApplicationDescription(kind, pendingApplicationCount(kind)) }}</span>
+    <span v-if="unreadNotifications" id="unread-notifications" hidden>{{ unreadNotificationDescription }}</span>
     <section class="workspace">
       <header class="topbar">
         <div class="topbar-breadcrumb">
@@ -3194,6 +3283,10 @@ function onWorkspaceLocation() {
               {{ workspaceToolsLabel }}
             </button>
             <template v-if="active.id === 'notifications'">
+              <button v-if="testNotificationsEnabled" type="button" class="secondary"
+                :aria-disabled="sendingTestNotification || !browserOnline" @click="sendTestNotification">
+                {{ sendingTestNotification ? t("Sending…", "Envoi…") : t("Send me a test notification", "M’envoyer une notification de test") }}
+              </button>
               <button type="button" class="secondary" @click="openWorkspaceControl('notification-outbox', {})">
                 {{ t("Processing queue", "File de traitement") }}
               </button>
@@ -3268,6 +3361,9 @@ function onWorkspaceLocation() {
 
         <div class="workspace-refresh-status" role="status">
           <p v-if="workspaceRefreshNotice" class="notice-text">{{ workspaceRefreshNotice }}</p>
+          <p v-if="active.id === 'notifications' && !workspaceLayer && testNotificationNotice" class="notice-text">
+            {{ messageText(testNotificationNotice) }}
+          </p>
         </div>
         <AdminErrorBoundary :reset-key="activeSection" @retry="refreshWorkspace">
         <template v-if="active.id === 'dashboard'"
@@ -4017,7 +4113,7 @@ function onWorkspaceLocation() {
             :refresh-key="controlRefreshKey"
             :control-ids="[active.id === 'notifications' ? 'notification-inbox' : 'activity-journal']"
             tool-layer
-            @changed="onControlChanged"
+            @changed="active.id === 'notifications' ? queueNotificationRefresh() : onControlChanged()"
           />
           <OperationsControlPanel
             v-if="!['relay', 'catalog', 'riders', 'cooperatives', 'negotiations', 'benefits', 'settings'].includes(active.id) && !layeredSections.has(active.id)"

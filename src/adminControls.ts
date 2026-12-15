@@ -434,7 +434,7 @@ export const adminControlCatalog: readonly AdminControlDescriptor[] = [
   unavailable('benefit-activation', 'benefits', 'Subscription, loyalty and referral activation', 'There is no admin activation or benefit-award API. SEQUO must approve the policy and payment/tenure evidence; authorized operations applies the documented server process. A customer cannot grant benefits or cash out referral credit.'),
   {
     id: 'notification-inbox', group: 'notifications', label: 'Your operator inbox', supported: true, description: 'Only the signed-in operator’s messages. This does not reveal other users’ inboxes or send broadcasts.',
-    read: { path: '/api/notifications/inbox', fields: [pageLimit, { name: 'includeArchived', label: 'Include archived', type: 'boolean', location: 'query', defaultValue: false }], shape: 'list', rowId: 'id', columns: cols('title', 'eventType', 'severity', 'createdAt', 'readAt', 'archivedAt') },
+    read: { path: '/api/notifications/inbox?appFamily=SEQUO_ADMIN', fields: [pageLimit, { name: 'includeArchived', label: 'Include archived', type: 'boolean', location: 'query', defaultValue: false }], shape: 'list', rowId: 'id', columns: cols('title', 'eventType', 'severity', 'createdAt', 'readAt', 'archivedAt') },
     actions: [
       { id: 'read', label: 'Mark message read', supported: true, method: 'PATCH', path: '/api/notifications/inbox/{messageId}/read', fields: [idField('messageId', 'Selected message')], confirmation: 'Mark your message as read?', readback: { controlId: 'notification-inbox' } },
       { id: 'archive', label: 'Archive message', supported: true, method: 'POST', path: '/api/notifications/inbox/{messageId}/archive', fields: [idField('messageId', 'Selected message')], confirmation: 'Archive your message?', readback: { controlId: 'notification-inbox' } },
@@ -547,7 +547,7 @@ function build(pathTemplate: string, method: AdminControlMethod, fields: readonl
     else body[field.name] = value
   }
   if (/[{}]/.test(path)) throw new AdminDisplayError('Select a record to continue.', 'Sélectionnez un dossier pour continuer.')
-  if (query.size) path += `?${query}`
+  if (query.size) path += `${path.includes('?') ? '&' : '?'}${query}`
   return { path, method, ...(Object.keys(body).length ? { body } : {}) }
 }
 

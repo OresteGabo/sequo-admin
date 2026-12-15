@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { adminOperationsWebSocketUrl, createAdminOperationsRealtime } from '../src/adminOperationsRealtime.ts'
 
 const topic = '/topic/admin/operations/changes'
+const notificationQueue = '/user/queue/admin-notification-changes'
 
 function fixture(t) {
   const sockets = []
@@ -49,6 +50,8 @@ function fixture(t) {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   t.mock.method(Math, 'random', () => 0)
   let bearer = 'fixture-token'
+  let notificationsAvailable = false
+  const notificationChanges = []
   const subscribed = []
   const disconnected = []
   const changes = []
@@ -58,8 +61,14 @@ function fixture(t) {
     onSubscribed: () => subscribed.push(sockets.length),
     onDisconnected: () => disconnected.push(sockets.length),
     onAreas: areas => changes.push(areas),
+    notificationsAvailable: () => notificationsAvailable,
+    onNotificationsChanged: () => notificationChanges.push(sockets.length),
   })
-  return { sockets, changes, subscribed, disconnected, realtime, setBearer: value => { bearer = value } }
+  return {
+    sockets, changes, notificationChanges, subscribed, disconnected, realtime,
+    setBearer: value => { bearer = value },
+    enableNotifications: () => { notificationsAvailable = true },
+  }
 }
 
 function message(body, destination = topic, subscription = 'admin-operations') {
@@ -185,4 +194,47 @@ test('a broker error and a remote close each report a disconnected subscription 
   next.finishClose()
   realtime.stop()
   assert.deepEqual(disconnected, [1, 2])
+})
+
+test('private inbox hints use the existing connection after the API reports support', t => {
+  const { sockets, changes, notificationChanges, realtime, enableNotifications } = fixture(t)
+  const hint = message({ version: 1 }, notificationQueue, 'admin-notifications')
+  realtime.start()
+  const [socket] = sockets
+  socket.open()
+  socket.receive(connected)
+  assert.equal(realtime.subscribeToNotifications(), false)
+  socket.receive(hint)
+  assert.deepEqual(notificationChanges, [])
+
+  enableNotifications()
+  assert.equal(realtime.subscribeToNotifications(), true)
+  assert.equal(realtime.subscribeToNotifications(), false)
+  assert.equal(sockets.length, 1)
+  assert.equal(socket.sent[2],
+    `SUBSCRIBE\nid:admin-notifications\ndestination:${notificationQueue}\nack:auto\n\n\0`)
+  socket.receive(message({ version: 1 }, topic, 'admin-notifications'))
+  socket.receive(message({ version: 1 }, notificationQueue, 'admin-operations'))
+  socket.receive(message({ version: 1, title: 'Private data' }, notificationQueue, 'admin-notifications'))
+  socket.receive(message({ version: 2 }, notificationQueue, 'admin-notifications'))
+  assert.deepEqual(notificationChanges, [])
+
+  socket.receive(hint)
+  socket.receive(message({ version: 1, areas: ['ORDERS'] }))
+  assert.deepEqual(notificationChanges, [1])
+  assert.deepEqual(changes, [['ORDERS']])
+  realtime.reconnect()
+  assert.deepEqual(socket.sent.slice(-2), [
+    'UNSUBSCRIBE\nid:admin-operations\n\n\0',
+    'UNSUBSCRIBE\nid:admin-notifications\n\n\0',
+  ])
+  socket.finishClose()
+  const [, reconnected] = sockets
+  reconnected.open()
+  reconnected.receive(connected)
+  assert.equal(reconnected.sent[2], socket.sent[2])
+  reconnected.receive(hint)
+  assert.deepEqual(notificationChanges, [1, 2])
+  realtime.stop()
+  reconnected.finishClose()
 })

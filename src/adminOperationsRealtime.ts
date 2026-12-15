@@ -2,6 +2,8 @@ import { pollDelay } from './adminPolling.ts'
 
 const Topic = '/topic/admin/operations/changes'
 const Subscription = 'admin-operations'
+const NotificationQueue = '/user/queue/admin-notification-changes'
+const NotificationSubscription = 'admin-notifications'
 const HandshakeTimeoutMs = 8_000
 const MaxPendingFrameLength = 8_192
 const ReconnectBaseMs = 1_000
@@ -15,6 +17,8 @@ type Options = {
   onSubscribed: () => void
   onDisconnected?: () => void
   onAreas: (areas: readonly AdminOperationsArea[]) => void
+  notificationsAvailable?: () => boolean
+  onNotificationsChanged?: () => void
 }
 
 export function adminOperationsWebSocketUrl(apiBaseUrl: string, origin: string): string | null {
@@ -46,6 +50,15 @@ function affectedAreas(body: string): AdminOperationsArea[] | undefined {
   }
 }
 
+function isNotificationChange(body: string): boolean {
+  try {
+    const message = JSON.parse(body) as { version?: unknown } | null
+    return message?.version === 1 && Object.keys(message).length === 1
+  } catch {
+    return false
+  }
+}
+
 function parseFrame(source: string) {
   const boundary = /\r?\n\r?\n/.exec(source)
   if (!boundary) return undefined
@@ -60,11 +73,14 @@ function parseFrame(source: string) {
   return { command, headers, body: source.slice(boundary.index + boundary[0].length) }
 }
 
-export function createAdminOperationsRealtime({ url, token, onSubscribed, onDisconnected, onAreas }: Options) {
+export function createAdminOperationsRealtime({
+  url, token, onSubscribed, onDisconnected, onAreas, notificationsAvailable, onNotificationsChanged,
+}: Options) {
   let running = false
   let socket: WebSocket | undefined
   let closingSocket: WebSocket | undefined
   let subscribed = false
+  let notificationsSubscribed = false
   let failures = 0
   let handshakeTimer: ReturnType<typeof setTimeout> | undefined
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined
@@ -77,10 +93,13 @@ export function createAdminOperationsRealtime({ url, token, onSubscribed, onDisc
     if (!previous) return
     const hadSubscription = subscribed
     subscribed = false
+    const hadNotificationSubscription = notificationsSubscribed
+    notificationsSubscribed = false
     previous.onopen = previous.onmessage = previous.onerror = previous.onclose = null
     if (previous.readyState === WebSocket.OPEN && hadSubscription) {
       try {
         previous.send(`UNSUBSCRIBE\nid:${Subscription}\n\n\0`)
+        if (hadNotificationSubscription) previous.send(`UNSUBSCRIBE\nid:${NotificationSubscription}\n\n\0`)
       } catch {
         // Closing the connection also removes its subscription at the broker.
       }
@@ -105,6 +124,19 @@ export function createAdminOperationsRealtime({ url, token, onSubscribed, onDisc
       reconnectTimer = undefined
       connect()
     }, delay * (0.8 + Math.random() * 0.2))
+  }
+
+  function subscribeToNotifications() {
+    if (!socket || !subscribed || notificationsSubscribed || !notificationsAvailable?.()) return false
+    try {
+      socket.send(`SUBSCRIBE\nid:${NotificationSubscription}\ndestination:${NotificationQueue}\nack:auto\n\n\0`)
+      notificationsSubscribed = true
+      return true
+    } catch {
+      scheduleReconnect()
+      closeSocket()
+      return false
+    }
   }
 
   function connect() {
@@ -166,12 +198,17 @@ export function createAdminOperationsRealtime({ url, token, onSubscribed, onDisc
           clearTimeout(handshakeTimer)
           failures = 0
           subscribed = true
-          onSubscribed()
+          subscribeToNotifications()
+          if (socket === connection) onSubscribed()
         }
         if (frame.command === 'MESSAGE' && subscribed && frame.headers.get('destination') === Topic &&
             frame.headers.get('subscription') === Subscription) {
           const areas = affectedAreas(frame.body)
           if (areas) onAreas(areas)
+        }
+        if (frame.command === 'MESSAGE' && notificationsSubscribed && frame.headers.get('destination') === NotificationQueue &&
+            frame.headers.get('subscription') === NotificationSubscription && isNotificationChange(frame.body)) {
+          onNotificationsChanged?.()
         }
       }
       // The simple broker can send standalone line breaks between complete frames.
@@ -187,6 +224,7 @@ export function createAdminOperationsRealtime({ url, token, onSubscribed, onDisc
   }
 
   return {
+    subscribeToNotifications,
     start() {
       if (running) return
       running = true

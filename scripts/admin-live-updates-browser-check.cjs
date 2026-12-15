@@ -9,9 +9,14 @@ const { encodeReference } = require('../src/humanReference.ts')
 
 const dist = fs.realpathSync(process.env.ADMIN_FIXTURE_DIST || path.resolve('dist'))
 const topic = '/topic/admin/operations/changes'
+const notificationQueue = '/user/queue/admin-notification-changes'
+const unreadCountPath = '/api/admin/web/notifications/unread-count'
+const sendTestPath = '/api/admin/web/notifications/test'
+const inboxPath = '/api/notifications/inbox'
 const observerToken = 'fixture-live-observer'
 const authorToken = 'fixture-live-author'
 const tokens = new Set([observerToken, authorToken])
+const notifications = new Map()
 const renewalCredentials = { previous: '', next: '', refresh: 'fixture-refresh-token' }
 const detailPath = '/api/delivery/missions/fixture-live-delivery'
 const assignmentPath = `${detailPath}/assign-policy`
@@ -71,6 +76,17 @@ function publish(areas) {
   }
 }
 
+function publishNotification(recipientToken) {
+  const body = JSON.stringify({ version: 1 })
+  for (const socket of sockets) {
+    if (socket.readyState !== socket.OPEN || socket.token !== recipientToken || !socket.notificationSubscription) continue
+    send(socket, 'MESSAGE', {
+      destination: notificationQueue, subscription: socket.notificationSubscription, 'message-id': ++messageId,
+      'content-type': 'application/json', 'content-length': Buffer.byteLength(body),
+    }, body)
+  }
+}
+
 broker.on('connection', socket => {
   sockets.add(socket)
   socket.on('close', () => sockets.delete(socket))
@@ -89,10 +105,14 @@ broker.on('connection', socket => {
         send(socket, 'CONNECTED', { version: '1.2', 'heart-beat': '0,0' })
       } else if (command === 'SUBSCRIBE' && socket.token && headers.destination === topic && headers.id) {
         socket.subscription = headers.id
+      } else if (command === 'SUBSCRIBE' && socket.token && headers.destination === notificationQueue && headers.id) {
+        socket.notificationSubscription = headers.id
       } else if (command === 'DISCONNECT') {
         if (headers.receipt) send(socket, 'RECEIPT', { 'receipt-id': headers.receipt })
-      } else if (command === 'UNSUBSCRIBE') {
+      } else if (command === 'UNSUBSCRIBE' && headers.id === socket.subscription) {
         socket.subscription = undefined
+      } else if (command === 'UNSUBSCRIBE' && headers.id === socket.notificationSubscription) {
+        socket.notificationSubscription = undefined
       } else {
         socketErrors.push(`Unexpected client STOMP command ${command}`)
       }
@@ -101,7 +121,7 @@ broker.on('connection', socket => {
 })
 
 const server = http.createServer(async (request, response) => {
-  const { pathname } = new URL(request.url, 'http://127.0.0.1')
+  const { pathname, searchParams } = new URL(request.url, 'http://127.0.0.1')
   const json = (body, status = 200) => response.writeHead(status, {
     'Content-Type': 'application/json', 'Cache-Control': 'no-store',
   }).end(JSON.stringify(body))
@@ -131,11 +151,31 @@ const server = http.createServer(async (request, response) => {
       publish(['DELIVERIES', 'ORDERS'])
       return
     }
+    if (request.method === 'POST' && pathname === sendTestPath) {
+      const current = notifications.get(token) || []
+      notifications.set(token, [{
+        id: `test-notification-${current.length + 1}`,
+        eventType: 'ADMIN_LIVE_UPDATE_TEST',
+        title: 'Live updates test',
+        body: 'This test notification was sent to your Admin inbox.',
+        severity: 'INFO',
+        createdAt: at,
+      }, ...current])
+      response.writeHead(204).end()
+      publishNotification(token)
+      publishNotification(token)
+      return
+    }
     if (request.method === 'POST' && pathname === '/api/auth/logout') return json({})
     if (request.method !== 'GET') return json({ message: 'Unexpected write' }, 405)
     if (pathname === '/api/auth/me') {
       const id = token === renewalCredentials.previous || token === renewalCredentials.next ? 'fixture-renewing-admin' : token
       return json({ id, displayName: `Operator ${id}`, active: true, roles: ['ADMIN'] })
+    }
+    if (pathname === unreadCountPath) return json({ unreadCount: notifications.get(token)?.length || 0, testEnabled: true })
+    if (pathname === inboxPath) {
+      if (searchParams.get('appFamily') !== 'SEQUO_ADMIN') return json({ message: 'Expected the Admin inbox' }, 400)
+      return json(notifications.get(token) || [])
     }
     if (pathname === '/api/admin/web/partner-applications/pending-counts') return json({ HUB: 0, RIDER: 0, VENDOR: 0 })
     if (pathname === '/api/admin/web/deliveries') return json({ missions: [delivery] })
@@ -340,6 +380,19 @@ async function run() {
     assert.equal(writes[0].reason, assignmentReason)
     assert.deepEqual(observerReads(before), [detailPath], 'One burst refreshes only the visible delivery')
 
+    const beforeNotification = requests.length
+    const testNotice = await fetch(`${origin}${sendTestPath}`, {
+      method: 'POST', headers: { Authorization: `Bearer ${observerToken}` },
+    })
+    assert.equal(testNotice.status, 204)
+    await observer.waitForFunction(() => document.getElementById('unread-notifications')?.textContent === '1 unread notification')
+    await observer.waitForNetworkIdle()
+    assert.deepEqual(observerReads(beforeNotification), [sendTestPath, unreadCountPath],
+      'Private hints are grouped and reload only the count when the inbox is closed')
+    assert.ok(!requests.slice(beforeNotification).some(entry => entry.token === authorToken && entry.pathname === unreadCountPath),
+      'A different account does not refresh its private inbox')
+    await expectSteady(observer)
+
     const beforeReconnect = requests.length
     const interrupted = subscribed(observerToken)
     interrupted.close(1012, 'Fixture reconnect')
@@ -348,7 +401,8 @@ async function run() {
     await observer.waitForFunction(name => document.querySelector('.delivery-journey')?.innerText.includes(name), {}, missedPickup)
     await delay(300)
     await expectSteady(observer)
-    assert.deepEqual(observerReads(beforeReconnect), [detailPath], 'Reconnect catches up once with the open delivery')
+    assert.deepEqual(observerReads(beforeReconnect), [detailPath, unreadCountPath],
+      'Reconnect catches up with the open delivery and unread count once')
     assert.equal([...sockets].filter(socket => socket.token === observerToken).length, 1)
 
     await observer.evaluate(() => {
@@ -366,7 +420,7 @@ async function run() {
     await observer.waitForFunction(name => document.querySelector('.delivery-journey')?.innerText.includes(name), {}, offlinePickup)
     await delay(300)
     await expectSteady(observer)
-    assert.deepEqual(observerReads(beforeOnline), [detailPath], 'Coming back online catches up once')
+    assert.deepEqual(observerReads(beforeOnline), [detailPath, unreadCountPath], 'Coming back online catches up once')
 
     await observer.evaluate(() => window.fixtureVisibility('hidden'))
     delivery.journey.pickup.name = stalePickup
@@ -426,6 +480,21 @@ async function run() {
     await delay(300)
     assert.deepEqual(observerReads(beforePause), [availabilityPath], 'A rider pause reloads only the visible availability record')
     console.log('PASS rider pause refreshes only the visible availability record')
+
+    await observer.click('a[href="/notifications"]')
+    await observer.waitForFunction(() => document.querySelectorAll('.resource-table tbody tr').length === 1)
+    await observer.waitForNetworkIdle()
+    const beforeInboxTest = requests.length
+    await observer.$$eval('.page-actions button', buttons =>
+      buttons.find(button => button.textContent.trim() === 'Send me a test notification').click())
+    await observer.waitForFunction(() => document.getElementById('unread-notifications')?.textContent === '2 unread notifications' &&
+      document.querySelectorAll('.resource-table tbody tr').length === 2)
+    await observer.waitForNetworkIdle()
+    const inboxTestReads = observerReads(beforeInboxTest)
+    assert.equal(inboxTestReads.shift(), sendTestPath)
+    assert.deepEqual(inboxTestReads.sort(), [unreadCountPath, inboxPath].sort(),
+      'One self-test reloads the open inbox and count once without a workspace refresh')
+    console.log('PASS private notification hints update the unread badge and visible inbox')
 
     await observer.click('[aria-label="Account menu"]')
     await observer.waitForSelector('.account-popover-actions', { visible: true })
