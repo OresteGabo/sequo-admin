@@ -8,7 +8,7 @@ import type { AdminControlRequest } from './adminControls'
 import { formatAdminDateTime, t } from './adminLocale'
 import {
   blankPartnerDraft, draftFromDetails, partnerDetails, partnerRejectionEmailMessage as rejectionEmailMessage,
-  preparePartnerIntent, restorePartnerIntent, sendPartnerIntent, verifyPartnerOperation,
+  parsePartnerMapPin, partnerMapPinUrl, preparePartnerIntent, restorePartnerIntent, sendPartnerIntent, verifyPartnerOperation,
   type PartnerApplication, type PartnerIntent, type PartnerKind, type PartnerOperation, type PartnerPreview,
 } from './partnerOnboarding'
 
@@ -62,10 +62,26 @@ const countDescription = computed(() => count.value === undefined ? '' : t(
 ))
 const selected = ref<PartnerApplication | null>(null)
 const draft = reactive(blankPartnerDraft())
+const mapPinLink = ref('')
+const savedPinUrl = computed(() => partnerMapPinUrl(
+  draft.latitude.trim() ? Number(draft.latitude) : null,
+  draft.longitude.trim() ? Number(draft.longitude) : null,
+))
+const draftPinUrl = computed(() => {
+  if (!mapPinLink.value.trim()) return savedPinUrl.value
+  const pin = parsePartnerMapPin(mapPinLink.value)
+  return pin ? partnerMapPinUrl(pin.latitude, pin.longitude) : null
+})
+const applicationPinUrl = computed(() => partnerMapPinUrl(
+  selected.value?.details.latitude ?? null, selected.value?.details.longitude ?? null,
+))
 const reason = ref('')
 const workforce = ref('Freelancer')
 const preview = ref<PartnerPreview | null>(null)
 const reviewed = ref<PartnerIntent | null>(null)
+const reviewedPinUrl = computed(() => partnerMapPinUrl(
+  reviewed.value?.body.details?.latitude ?? null, reviewed.value?.body.details?.longitude ?? null,
+))
 const pending = ref<PartnerIntent | null>(null)
 const result = ref<PartnerOperation | null>(null)
 const resultEmail = computed(() => result.value && rejectionEmailMessage(result.value))
@@ -108,6 +124,7 @@ function actionLabel(action: string) {
 }
 function clearDraft() {
   Object.assign(draft, blankPartnerDraft())
+  mapPinLink.value = ''
   reason.value = ''
   workforce.value = 'Freelancer'
   preview.value = null
@@ -269,7 +286,7 @@ async function review() {
   const current = generation
   busy.value = true
   try {
-    const details = partnerDetails(props.kind, draft)
+    const details = partnerDetails(props.kind, draft, mapPinLink.value)
     if (!reason.value.trim()) throw new AdminDisplayError('Add the reason for this registration or approval.', 'Indiquez le motif de cette inscription ou approbation.')
     const data = await props.request<PartnerPreview>('/api/admin/web/onboarding/preview', true, 'POST', { kind: props.kind, details })
     if (current !== generation) return
@@ -582,6 +599,9 @@ defineExpose({ open, refreshVisibleApplications })
             <div><dt>{{ t('Employment type', 'Type d’emploi') }}</dt><dd>{{ reviewed.body.workforceType === 'SequoSalaried' ? t('SEQUO salaried', 'Salarié SEQUO') : t('Independent rider', 'Livreur indépendant') }}</dd></div>
           </template>
         </dl>
+        <p v-if="kind === 'HUB' && reviewedPinUrl">
+          <a :href="reviewedPinUrl" target="_blank" rel="noopener noreferrer">{{ t('Check relay point on the map', 'Vérifier le point relais sur la carte') }}</a>
+        </p>
         <p><strong>{{ t('Reason', 'Motif') }}</strong> {{ reviewed.body.reason }}</p>
       </template>
       <div class="partner-actions">
@@ -645,13 +665,9 @@ defineExpose({ open, refreshVisibleApplications })
         <div v-if="selected.details.vehicleType"><dt>{{ t('Vehicle', 'Véhicule') }}</dt><dd>{{ vehicleLabel(selected.details.vehicleType) }}</dd></div>
         <div><dt>{{ t('Submitted', 'Date de candidature') }}</dt><dd>{{ formatAdminDateTime(selected.submittedAt) }}</dd></div>
       </dl>
-      <details v-if="selected.details.latitude != null && selected.details.longitude != null">
-        <summary>{{ t('Exact location', 'Emplacement exact') }}</summary>
-        <dl class="operational-facts">
-          <div><dt>{{ t('Latitude', 'Latitude') }}</dt><dd>{{ selected.details.latitude }}</dd></div>
-          <div><dt>{{ t('Longitude', 'Longitude') }}</dt><dd>{{ selected.details.longitude }}</dd></div>
-        </dl>
-      </details>
+      <p v-if="kind === 'HUB' && applicationPinUrl">
+        <a :href="applicationPinUrl" target="_blank" rel="noopener noreferrer">{{ t('View the submitted map pin', 'Voir le repère fourni sur la carte') }}</a>
+      </p>
       <p v-if="selected.reviewReason"><strong>{{ t('Review reason', 'Motif de la décision') }}</strong> {{ selected.reviewReason }}</p>
       <p v-if="selected.operation && rejectionEmailMessage(selected.operation)">{{ rejectionEmailMessage(selected.operation) }}</p>
       <details v-if="selected.history.length">
@@ -704,10 +720,21 @@ defineExpose({ open, refreshVisibleApplications })
             <label>{{ t('Vehicle', 'Véhicule') }}<select v-model="draft.vehicleType" required><option value="" disabled>{{ t('Choose vehicle', 'Choisir un véhicule') }}</option><option v-for="vehicle in ['Moto', 'Bicycle', 'Car', 'Van']" :key="vehicle" :value="vehicle">{{ vehicleLabel(vehicle) }}</option></select></label>
             <label>{{ t('Recorded workforce', 'Statut professionnel') }}<select v-model="workforce"><option value="Freelancer">{{ t('Independent rider', 'Livreur indépendant') }}</option><option value="SequoSalaried">{{ t('SEQUO salaried · confirmed contract', 'Salarié SEQUO · contrat confirmé') }}</option></select></label>
           </template>
-          <template v-else>
-            <label>Latitude{{ kind === 'HUB' ? '' : t(' (optional)', ' (facultative)') }}<input v-model="draft.latitude" type="number" step="any" min="-90" max="90" :required="kind === 'HUB'" /></label>
-            <label>Longitude{{ kind === 'HUB' ? '' : t(' (optional)', ' (facultative)') }}<input v-model="draft.longitude" type="number" step="any" min="-180" max="180" :required="kind === 'HUB'" /></label>
-          </template>
+          <div v-if="kind === 'HUB'" class="partner-map-pin">
+            <label>
+              <span>{{ t('Map pin link', 'Lien du repère sur la carte') }}</span>
+              <input v-model="mapPinLink" type="url" autocomplete="off" maxlength="2048" aria-describedby="partner-map-pin-help"
+                :placeholder="savedPinUrl ? t('Paste a link to change the location', 'Collez un lien pour modifier l’emplacement') : 'https://www.openstreetmap.org/…'" />
+            </label>
+            <p id="partner-map-pin-help" class="subtle">
+              <a href="https://www.openstreetmap.org/" target="_blank" rel="noopener noreferrer">{{ t('Open OpenStreetMap', 'Ouvrir OpenStreetMap') }}</a>
+              {{ t(' and use Share → Include marker. Place the marker on the site and paste the full link.', ' et utilisez Partager → Inclure un marqueur. Placez le repère sur le site et collez le lien complet.') }}
+            </p>
+            <p v-if="draftPinUrl" role="status">
+              {{ mapPinLink.trim() ? t('Map pin ready.', 'Repère prêt.') : t('Location already provided.', 'Emplacement déjà renseigné.') }}
+              <a :href="draftPinUrl" target="_blank" rel="noopener noreferrer">{{ t('Check on map', 'Vérifier sur la carte') }}</a>
+            </p>
+          </div>
           <label>{{ reviewingApplication ? t('Reason for approval', 'Motif de l’approbation') : t('Reason for registration', 'Motif de l’inscription') }}<textarea v-model="reason" required maxlength="1000" rows="2" /></label>
         </div>
       </fieldset>
@@ -767,6 +794,9 @@ defineExpose({ open, refreshVisibleApplications })
 }
 .partner-onboarding fieldset { border: 0; padding: 0; min-width: 0; }
 .partner-onboarding form { display: grid; gap: 13px; }
+.partner-map-pin { grid-column: 1 / -1; display: grid; gap: 6px; min-width: 0; }
+.partner-map-pin a { text-underline-offset: 2px; }
+.partner-map-pin p { font-size: .82rem; }
 .partner-review { display: grid; gap: 9px; overflow-wrap: anywhere; }
 .partner-review details > summary { cursor: pointer; }
 .partner-result { display: grid; gap: 16px; overflow-wrap: anywhere; }
