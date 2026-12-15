@@ -401,8 +401,26 @@ export const adminControlCatalog: readonly AdminControlDescriptor[] = [
   ] }, actions: [] },
   unavailable('provider-money-actions', 'payments', 'Refund execution and money transfers', 'Provider refund and payout adapters are not integrated. A persisted refund instruction or payable is not proof of funds sent. Approved provider specifications, account binding, credentials and sandbox verification are required.'),
   adminRead('commission-policy', 'commissions', 'Commission policy and overrides', '/api/admin/web/commissions', cols('merchantId', 'commissionRateBps', 'reason', 'updatedByUserId', 'updatedAt'), 'overrides', 'Use the dedicated commission panel for guarded writes with revision, reason, stable retry key and audit readback. Existing order snapshots retain their commission.'),
-  { id: 'negotiation-oversight', group: 'negotiations', label: 'Customer and seller negotiations', supported: true, description: 'Read-only administrator oversight of actual thread status, attempts and accepted-price validity. Participant messages, contact details and bargaining floors are excluded. Administrators cannot submit offers, accept or counter on behalf of either party.', read: { path: '/api/admin/web/bargaining-threads', fields: [pageLimit, { ...merchantQuery, required: false }], shape: 'list', rowId: 'id', columns: cols('productName', 'merchantId', 'status', 'lastOfferCfa', 'acceptedPriceCfa', 'customerAttemptsUsed', 'merchantAttemptsUsed', 'expiresAt') }, actions: [] },
-  { id: 'negotiation-detail', group: 'negotiations', label: 'Negotiation status and actor history', supported: true, description: 'Recorded negotiation actors, offer types, amounts and timestamps. Read-only; no participant message text, contact, floor price or retry credentials.', read: { path: '/api/admin/web/bargaining-threads/{threadId}', fields: [idField('threadId', 'Negotiation ID')], shape: 'record', rowId: 'id', columns: cols('productName', 'status', 'acceptedPriceCfa', 'acceptedAt', 'expiresAt', 'customerAttemptsUsed', 'merchantAttemptsUsed', 'nextActor', 'history') }, actions: [] },
+  {
+    id: 'negotiation-oversight', group: 'negotiations', label: 'Recent negotiations', supported: true,
+    description: 'Each row is a price negotiation for one product listing. An agreed price can be used at checkout until it expires. See Catalog for listings that allow offers and Orders for purchases.',
+    read: {
+      path: '/api/admin/web/bargaining-threads', fields: [pageLimit, { ...merchantQuery, required: false }], shape: 'list', rowId: 'id',
+      columns: [
+        { key: 'productName', label: 'Product' },
+        { key: 'merchantId', label: 'Merchant reference' },
+        { key: 'status', label: 'Status' },
+        { key: 'lastOfferCfa', label: 'Latest offer', format: 'money' },
+        { key: 'acceptedPriceCfa', label: 'Agreed price', format: 'money' },
+        { key: 'expiresAt', label: 'Agreed price valid until', format: 'date' },
+        { key: 'openedAt', label: 'Started', format: 'date' },
+      ],
+    },
+    actions: [],
+  },
+  { id: 'negotiation-detail', group: 'negotiations', label: 'Offer details', supported: true,
+    description: 'Review the offers, who responded, and when they responded.',
+    read: { path: '/api/admin/web/bargaining-threads/{threadId}', fields: [idField('threadId', 'Negotiation ID')], shape: 'record', rowId: 'id', columns: cols('productName', 'status', 'acceptedPriceCfa', 'acceptedAt', 'expiresAt', 'customerAttemptsUsed', 'merchantAttemptsUsed', 'nextActor', 'history') }, actions: [] },
   { id: 'cooperative-directory', group: 'cooperatives', label: 'Cooperatives and approval', supported: true, description: 'Operator-assisted grouping uses persisted approved cooperatives. Approval and membership changes retain authenticated actor history.', read: { path: '/api/admin/cooperatives', shape: 'list', rowId: 'id', columns: [...cols('name', 'city', 'status'), { key: 'members', label: 'Members', format: 'count' }, ...cols('code')] }, actions: [] },
   {
     id: 'cooperatives', group: 'cooperatives', label: 'Cooperatives and approval', supported: true, description: 'Operator-assisted grouping uses persisted approved cooperatives. Approval and membership changes retain authenticated actor history.',

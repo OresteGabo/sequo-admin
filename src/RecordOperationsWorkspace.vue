@@ -43,7 +43,7 @@ const title = computed(() => {
   if (current?.kind === 'record') {
     if (current.label) return current.label
     if (cooperatives.value) return t('Cooperative details', 'Détail de la coopérative')
-    return benefits.value ? t('Subscription plan', 'Abonnement') : t('Negotiation history', 'Historique de la négociation')
+    return benefits.value ? t('Subscription plan', 'Abonnement') : t('Negotiation details', 'Détail de la négociation')
   }
   if (current?.kind === 'create') return t('Add cooperative', 'Ajouter une coopérative')
   if (current?.kind === 'members') return t('Add merchants', 'Ajouter des commerçants')

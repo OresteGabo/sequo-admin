@@ -82,6 +82,7 @@ const notice = computed(() => noticeMessage.value?.() ?? "");
 const search = ref("");
 const isRecordView = computed(() => scopedRecord.value || selected.value?.read?.shape === "record");
 const isOrderDetail = computed(() => selected.value?.id === "order-detail");
+const isNegotiationOverview = computed(() => selected.value?.id === "negotiation-oversight");
 const isActivityHistory = computed(() => selected.value?.id === "activity-journal");
 const isNotificationInbox = computed(() => selected.value?.id === "notification-inbox");
 const isPaymentCheckout = computed(() => selected.value?.id === "payment-checkouts");
@@ -143,6 +144,16 @@ const orderLookup = computed(() => isOrderDetail.value ? readFields.value.find(f
 function submitOrderLookup() {
   if (orderReferenceInput.value?.referenceReady && readValues.orderId) void refresh();
 }
+const negotiationMerchantId = useId();
+const negotiationLimitId = useId();
+const negotiationMerchantInput = ref<InstanceType<typeof AdminReferenceInput> | null>(null);
+const negotiationLookup = computed(() => {
+  if (!isNegotiationOverview.value) return;
+  const merchant = readFields.value.find(field => field.name === "merchantId");
+  const limit = readFields.value.find(field => field.name === "limit");
+  if (merchant && limit) return { merchant, limit };
+});
+const negotiationReferencePending = computed(() => negotiationMerchantInput.value?.referenceReady === false);
 const relatedControls = computed(() => {
   if (!selectedRecord.value) return [];
   const row = selectedRecord.value;
@@ -336,6 +347,12 @@ function format(value: unknown, path = "", kind?: string): string {
     if (isPaymentUpdate.value && key === "reconciliationStatus") return paymentReconciliationLabel(value, adminLanguage.value);
     if (isPaymentUpdate.value && key === "reconciliationReason") return paymentReconciliationReason(value, adminLanguage.value);
     if (isPaymentCheckout.value && key === "status" && value === "COMPLETED") return t("Session complete", "Session terminée");
+    if (key === "status" && value === "ACCEPTED" && (isNegotiationOverview.value || selected.value?.id === "negotiation-detail"))
+      return t("Price agreed", "Prix convenu");
+    if (key === "offerType" && selected.value?.id === "negotiation-detail") {
+      if (value === "ACCEPT") return t("Offer accepted", "Offre acceptée");
+      if (value === "REJECT") return t("Offer declined", "Offre refusée");
+    }
     if (isMerchantPayout.value && key === "status" && value === "Paid") return t("Recorded as paid", "Enregistré comme payé");
     if (kind === "code" || kind === "role-list" || enumFields.has(key)) return enumLabel(value);
     return value === "Reference unavailable" ? t("Reference unavailable", "Référence indisponible") : value;
@@ -637,7 +654,7 @@ async function openQuickAccessAction() {
 }
 async function refresh() {
   const service = selected.value;
-  if (props.actionOnly || !service?.supported || !service.read || loading.value || busy.value)
+  if (props.actionOnly || !service?.supported || !service.read || loading.value || busy.value || negotiationReferencePending.value)
     return;
   const requestGeneration = generation;
   const parameters = structuredClone({ ...readValues });
@@ -1053,6 +1070,33 @@ defineExpose({ refresh, openControl, working });
             <AdminIcon name="search" :size="16" />{{ t('Load order', 'Charger la commande') }}
           </button>
         </form>
+        <form v-else-if="negotiationLookup && !actionOnly" class="control-filter-grid negotiation-lookup" @submit.prevent="refresh">
+          <label :for="negotiationMerchantId" class="negotiation-merchant-label">
+            {{ t('Merchant reference (optional)', 'Référence du commerçant (facultative)') }}
+          </label>
+          <label :for="negotiationLimitId" class="negotiation-limit-label">{{ t('Show up to', 'Afficher au maximum') }}</label>
+          <AdminReferenceInput
+            ref="negotiationMerchantInput"
+            v-model="readValues.merchantId"
+            class="negotiation-merchant-input"
+            :input-id="negotiationMerchantId"
+            :field="negotiationLookup.merchant"
+            :request="request"
+          />
+          <input
+            :id="negotiationLimitId"
+            v-model="readValues.limit"
+            class="negotiation-limit-input"
+            type="number"
+            :required="negotiationLookup.limit.required"
+            :min="negotiationLookup.limit.min"
+            :max="negotiationLookup.limit.max"
+            step="1"
+          />
+          <button type="submit" class="secondary" :disabled="loading || busy || negotiationReferencePending">
+            <AdminIcon name="search" :size="16" />{{ t('Find negotiations', 'Rechercher des négociations') }}
+          </button>
+        </form>
         <form
           v-else-if="!actionOnly && !deliveryMission && !isActivityHistory && readFields.length"
           v-show="!isNotificationInbox || inboxFiltersOpen"
@@ -1128,7 +1172,9 @@ defineExpose({ refresh, openControl, working });
           <div v-if="!isRecordView">
             <strong>{{ visibleRecords.length }}</strong>
             <span class="subtle">{{
-              visibleRecords.length === 1 ? t('record', 'dossier') : t('records', 'dossiers')
+              isNegotiationOverview
+                ? (visibleRecords.length === 1 ? t('negotiation', 'négociation') : t('negotiations', 'négociations'))
+                : (visibleRecords.length === 1 ? t('record', 'dossier') : t('records', 'dossiers'))
             }}</span>
           </div>
           <div class="resource-toolbar-actions">
@@ -1145,8 +1191,8 @@ defineExpose({ refresh, openControl, working });
               ><AdminIcon name="search" :size="16" /><input
                 v-model="search"
                 type="search"
-                :aria-label="t('Search loaded service records', 'Rechercher dans les dossiers chargés')"
-                :placeholder="t('Search records…', 'Rechercher des dossiers…')" /></label>
+                :aria-label="isNegotiationOverview ? t('Search loaded negotiations', 'Rechercher dans les négociations affichées') : t('Search loaded service records', 'Rechercher dans les dossiers chargés')"
+                :placeholder="isNegotiationOverview ? t('Search these negotiations…', 'Rechercher dans ces négociations…') : t('Search records…', 'Rechercher des dossiers…')" /></label>
             <button
               v-if="isNotificationInbox"
               type="button"
@@ -1161,8 +1207,8 @@ defineExpose({ refresh, openControl, working });
             <button
               class="icon-button secondary"
               type="button"
-              :disabled="loading || busy"
-              :aria-label="t('Refresh service records', 'Actualiser les dossiers')"
+              :disabled="loading || busy || negotiationReferencePending"
+              :aria-label="isNegotiationOverview ? t('Refresh negotiations', 'Actualiser les négociations') : t('Refresh service records', 'Actualiser les dossiers')"
               @click="refresh"
             >
               <AdminIcon
@@ -1188,8 +1234,19 @@ defineExpose({ refresh, openControl, working });
         >
           <AdminIcon name="inventory_2" :size="28" />
           <h3 v-if="isActivityHistory">{{ t('No matching activity on this page', 'Aucune activité correspondante sur cette page') }}</h3>
+          <h3 v-else-if="isNegotiationOverview">
+            {{ search.trim() ? t('No matching negotiations.', 'Aucune négociation ne correspond à la recherche.')
+              : t('No negotiations found.', 'Aucune négociation trouvée.') }}
+          </h3>
           <h3 v-else>{{ t('No records to show', 'Aucun dossier à afficher') }}</h3>
-          <p v-if="!isActivityHistory">
+          <p v-if="isNegotiationOverview">
+            {{ search.trim()
+              ? t('Try a different search.', 'Essayez une autre recherche.')
+              : loadedMerchantId
+                ? t('Clear the merchant reference or choose another merchant.', 'Effacez la référence ou choisissez un autre commerçant.')
+                : t('Negotiations appear here when a customer proposes a price.', 'Les négociations apparaissent ici lorsqu’un client propose un prix.') }}
+          </p>
+          <p v-else-if="!isActivityHistory">
             {{
               readFields.some((field) => field.required)
                 ? t('Choose the required filters, then load records.', 'Choisissez les filtres requis puis chargez les dossiers.')
@@ -1230,7 +1287,8 @@ defineExpose({ refresh, openControl, working });
                     :disabled="openRecords && (!!pending || working)"
                     @click="openRecord(row)"
                   >
-                    {{ caseQueues.includes(selected.id) ? t('Open case', 'Ouvrir le dossier') : t('Manage', 'Gérer') }}<AdminIcon name="chevron_right" :size="15" />
+                    {{ isNegotiationOverview ? t('View negotiation', 'Voir la négociation')
+                      : caseQueues.includes(selected.id) ? t('Open case', 'Ouvrir le dossier') : t('Manage', 'Gérer') }}<AdminIcon name="chevron_right" :size="15" />
                   </button>
                 </td>
               </tr>

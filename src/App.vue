@@ -543,9 +543,8 @@ const sections: Section[] = [
   },
   {
     id: "negotiations",
-    label: "Negotiations",
-    description:
-      "Review the available bargaining controls and participant boundaries.",
+    label: "Price negotiations",
+    description: "Track customer offers and seller counteroffers for individual products.",
     icon: "negotiations",
     statusLabel: "Ready",
   },

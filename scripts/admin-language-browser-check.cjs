@@ -23,7 +23,7 @@ const sections = [
   ['Cooperatives', 'Coopératives'],
   ['Payments', 'Paiements'],
   ['Commissions', 'Commissions'],
-  ['Negotiations', 'Négociations'],
+  ['Price negotiations', 'Négociations de prix'],
   ['Benefits', 'Avantages'],
   ['Notifications', 'Notifications'],
   ['Activity', 'Activité'],

@@ -470,3 +470,33 @@
   }
   .admin-shell .order-lookup > button { justify-self: start }
 }
+
+.admin-shell .negotiation-lookup {
+  --negotiation-control-height: 38px;
+  grid-template-columns: minmax(0, 25rem) minmax(0, 9.5rem) max-content;
+  grid-template-areas: "merchant-label limit-label ." "merchant limit submit";
+  align-items: start;
+  align-content: start;
+  row-gap: 6px;
+}
+.negotiation-merchant-label { grid-area: merchant-label }
+.negotiation-limit-label { grid-area: limit-label }
+.negotiation-merchant-input { grid-area: merchant }
+.negotiation-limit-input { grid-area: limit }
+.negotiation-merchant-input > input,
+.negotiation-limit-input { height: var(--negotiation-control-height) }
+.admin-shell .negotiation-lookup > button {
+  grid-area: submit;
+  justify-self: start;
+  align-self: start;
+  min-height: var(--negotiation-control-height);
+  height: auto;
+  padding-block: 6px;
+}
+@media (max-width: 640px) {
+  .admin-shell .negotiation-lookup {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "merchant-label" "merchant" "limit-label" "limit" "submit";
+  }
+  .negotiation-limit-input { max-width: 9.5rem }
+}

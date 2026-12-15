@@ -160,22 +160,32 @@ export const adminRecordDetails: Record<string, readonly RecordSection[]> = {
   ],
   'negotiation-detail': [
     {
-      title: ['Price and attempts', 'Prix et tentatives'],
+      title: ['Price and status', 'Prix et état'],
       fields: [
-        ['productName', 'Product', 'Produit'], ['status', 'Status', 'État', 'code'],
-        ['catalogPriceCfa', 'Catalog price', 'Prix au catalogue', 'money'], ['acceptedPriceCfa', 'Agreed price', 'Prix convenu', 'money'],
-        ['expiresAt', 'Price reserved until', 'Prix réservé jusqu’au', 'date'], ['nextActor', 'Next response from', 'Prochaine réponse de', 'code'],
-        ['customerAttemptsUsed', 'Customer attempts used', 'Tentatives utilisées par le client'],
-        ['maxCustomerAttempts', 'Customer attempt limit', 'Nombre maximal de tentatives du client'],
-        ['merchantAttemptsUsed', 'Merchant attempts used', 'Tentatives utilisées par le commerçant'],
-        ['maxMerchantAttempts', 'Merchant attempt limit', 'Nombre maximal de tentatives du commerçant'],
+        ['id', 'Negotiation reference', 'Référence de la négociation', undefined, ['Copy negotiation reference', 'Copier la référence de la négociation']],
+        ['productId', 'Product reference', 'Référence du produit', undefined, ['Copy product reference', 'Copier la référence du produit']],
+        ['merchantId', 'Merchant reference', 'Référence du commerçant', undefined, ['Copy merchant reference', 'Copier la référence du commerçant']],
+        ['status', 'Status', 'État', 'code'], ['openedAt', 'Started', 'Début', 'date'],
+        ['catalogPriceCfa', 'Current catalog price', 'Prix actuel au catalogue', 'money'],
+        ['lastOfferCfa', 'Latest offer', 'Dernière offre', 'money'], ['acceptedPriceCfa', 'Agreed price', 'Prix convenu', 'money'],
+        ['acceptedAt', 'Price agreed on', 'Accord le', 'date'], ['expiresAt', 'Agreed price valid until', 'Prix convenu valable jusqu’au', 'date'],
+        ['nextActor', 'Next response from', 'Prochaine réponse de', 'code'],
+      ],
+    },
+    {
+      title: ['Offer limits', 'Limites d’offres'],
+      fields: [
+        ['customerAttemptsUsed', 'Customer offers used', 'Offres utilisées par le client'],
+        ['maxCustomerAttempts', 'Customer offer limit', 'Limite d’offres du client'],
+        ['merchantAttemptsUsed', 'Seller counteroffers used', 'Contre-offres utilisées par le commerçant'],
+        ['maxMerchantAttempts', 'Seller counteroffer limit', 'Limite de contre-offres du commerçant'],
       ],
     },
     {
       title: ['Negotiation history', 'Historique de la négociation'], path: 'history', timeline: true,
       fields: [
-        ['createdAt', 'Recorded', 'Enregistré le', 'date'], ['offerType', 'Offer', 'Offre', 'code'],
-        ['actorType', 'Proposed by', 'Proposé par', 'code'], ['amountCfa', 'Amount', 'Montant', 'money'],
+        ['createdAt', 'Recorded', 'Enregistré le', 'date'], ['offerType', 'Activity', 'Activité', 'code'],
+        ['actorType', 'By', 'Par', 'code'], ['amountCfa', 'Amount', 'Montant', 'money'],
       ],
     },
   ],
