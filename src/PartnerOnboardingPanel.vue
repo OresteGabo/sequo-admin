@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { AdminDisplayError, displayAdminError } from './adminErrors'
+import AdminIcon from './AdminIcon.vue'
 import AdminRecordHistory from './AdminRecordHistory.vue'
 import CopyableReference from './CopyableReference.vue'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
@@ -15,8 +16,20 @@ const props = defineProps<{ kind: PartnerKind; request: AdminControlRequest; act
 const emit = defineEmits<{ changed: [operation: PartnerOperation]; manage: [operation: PartnerOperation] }>()
 const label = computed(() => ({ VENDOR: 'vendor', RIDER: 'rider', HUB: 'hub' }[props.kind]))
 const frenchLabel = computed(() => ({ VENDOR: 'commerçant', RIDER: 'livreur', HUB: 'point relais' }[props.kind]))
+const applicationTitles: Record<PartnerKind, readonly [string, string]> = {
+  VENDOR: ['Merchant applications', 'Candidatures des commerçants'],
+  RIDER: ['Rider applications', 'Candidatures des livreurs'],
+  HUB: ['Relay point applications', 'Candidatures des points relais'],
+}
 const modes = ['DIRECT', 'APPLICATIONS'] as const
 const states = computed(() => ({ PENDING: t('Pending', 'En attente'), APPROVED: t('Approved', 'Approuvée'), REJECTED: t('Declined', 'Refusée') }))
+const queueStatuses = ['PENDING', 'APPROVED', 'REJECTED'] as const
+const queueStatusLabels = computed(() => ({
+  ...states.value,
+  APPROVED: t('Approved', 'Approuvées'),
+  REJECTED: t('Declined', 'Refusées'),
+}))
+const queueIcon = computed(() => ({ VENDOR: 'storefront', RIDER: 'riders', HUB: 'inventory_2' }[props.kind]))
 const vehicleLabels: Readonly<Record<string, readonly [string, string]>> = {
   Moto: ['Motorcycle', 'Moto'], Bicycle: ['Bicycle', 'Vélo'], Car: ['Car', 'Voiture'], Van: ['Van', 'Camionnette'],
 }
@@ -55,6 +68,19 @@ const preview = ref<PartnerPreview | null>(null)
 const reviewed = ref<PartnerIntent | null>(null)
 const pending = ref<PartnerIntent | null>(null)
 const result = ref<PartnerOperation | null>(null)
+const resultEmail = computed(() => result.value && rejectionEmailMessage(result.value))
+const decisionTime = computed(() => result.value && new Date(result.value.createdAt).toLocaleString(
+  t('en-US', 'fr-FR'), { dateStyle: 'medium', timeStyle: 'short' },
+))
+const decisionTitle = computed(() => {
+  if (result.value?.action === 'REJECT') return t('Application declined', 'Candidature refusée')
+  const titles: Record<PartnerKind, readonly [string, string]> = {
+    VENDOR: ['Merchant profile ready', 'Profil du commerçant prêt'],
+    RIDER: ['Rider profile ready', 'Profil du livreur prêt'],
+    HUB: ['Relay point profile ready', 'Profil du point relais prêt'],
+  }
+  return t(...titles[props.kind])
+})
 const loading = ref(false)
 const busy = ref(false)
 const error = ref<(() => string) | null>(null)
@@ -73,6 +99,9 @@ function message(error: unknown) {
 }
 function vehicleLabel(vehicle: string | null | undefined) {
   return vehicle && Object.hasOwn(vehicleLabels, vehicle) ? t(...vehicleLabels[vehicle]!) : t('Vehicle unavailable', 'Véhicule indisponible')
+}
+function applicationDate(submittedAt: string) {
+  return new Date(submittedAt).toLocaleDateString(t('en-US', 'fr-FR'), { dateStyle: 'medium' })
 }
 function actionLabel(action: string) {
   return Object.hasOwn(actionLabels, action) ? t(...actionLabels[action]!) : t('Action unavailable', 'Action indisponible')
@@ -107,7 +136,7 @@ async function loadQueue(quiet = false) {
     if (filter === 'PENDING') queuePendingCount.value = data.length
   } catch (failure) {
     if (current === generation && requestId === queueRequest) {
-      if (quiet) refreshFailed.value = true
+      if (quiet || rows.value.length) refreshFailed.value = true
       else {
         rows.value = []
         error.value = () => message(failure)
@@ -117,6 +146,13 @@ async function loadQueue(quiet = false) {
     if (current === generation && requestId === queueRequest) loading.value = false
   }
 }
+function selectQueueStatus(status: PartnerApplication['state']) {
+  if (state.value === status) return
+  rows.value = []
+  state.value = status
+  void loadQueue()
+}
+
 async function refreshVisibleApplications(kinds: readonly PartnerKind[]) {
   if (!kinds.includes(props.kind) || !dialog.value?.open || mode.value !== 'APPLICATIONS' ||
       pending.value || busy.value) return
@@ -172,8 +208,8 @@ function chooseMode(next: typeof mode.value) {
   reviewChanged.value = false
   clearDraft()
   if (next === 'APPLICATIONS') {
-    state.value = 'PENDING'
-    void loadQueue()
+    if (state.value !== 'PENDING') selectQueueStatus('PENDING')
+    else void loadQueue()
   }
   void focusView()
 }
@@ -290,9 +326,9 @@ function applyResult(operation: PartnerOperation, recovered = false) {
     step.value = 'QUEUE'
     state.value = 'PENDING'
   }
-  notice.value = () => recovered ? t('Action confirmed in the history.', 'Action confirmée dans l’historique.') : operation.action === 'REJECT'
-    ? t('Application rejected. The review was recorded.', 'Candidature refusée. La décision a été enregistrée.')
-    : t('Registration recorded. The person can sign in through their own app to obtain the approved access.', 'Inscription enregistrée. La personne peut se connecter à son application pour accéder aux fonctions approuvées.')
+  reviewChanged.value = false
+  refreshFailed.value = false
+  notice.value = recovered ? () => t('Action confirmed in the history.', 'Action confirmée dans l’historique.') : null
   emit('changed', operation)
   void focusView()
 }
@@ -418,12 +454,14 @@ defineExpose({ open, refreshVisibleApplications })
 <template>
   <dialog ref="dialog" class="confirm-dialog partner-onboarding" aria-labelledby="partner-onboarding-title" @cancel.prevent="close" @keydown.stop>
     <header class="partner-header">
-      <h2 id="partner-onboarding-title">{{ t(`Add a ${label}`, `Ajouter un ${frenchLabel}`) }}</h2>
-      <button type="button" class="secondary" :disabled="busy" @click="close">{{ t('Close', 'Fermer') }}</button>
+      <h2 id="partner-onboarding-title">{{ mode === 'APPLICATIONS' ? t(...applicationTitles[kind]) : t(`Add a ${label}`, `Ajouter un ${frenchLabel}`) }}</h2>
+      <button type="button" class="icon-button partner-close" :aria-label="t('Close', 'Fermer')" :title="t('Close', 'Fermer')" :disabled="busy" @click="close">
+        <AdminIcon name="close" :size="19" />
+      </button>
     </header>
     <nav class="partner-modes" :aria-label="t('Onboarding view', 'Inscription des partenaires')">
       <button
-        v-for="item in modes" :key="item" type="button" class="secondary"
+        v-for="item in modes" :key="item" type="button"
         :aria-pressed="mode === item" :disabled="locked"
         :aria-describedby="item === 'APPLICATIONS' && countDescription ? 'partner-onboarding-pending-count' : undefined"
         @click="chooseMode(item)"
@@ -439,24 +477,67 @@ defineExpose({ open, refreshVisibleApplications })
       {{ t('This application changed in another session. Return to the list to see the latest decision.', 'Cette candidature a changé dans une autre session. Revenez à la liste pour consulter la dernière décision.') }}
     </p>
 
-    <section v-if="result" class="partner-result">
-      <h3 ref="focusTarget" tabindex="-1">{{ result.action === 'REJECT' ? t('Review recorded', 'Décision enregistrée') : t(`${label[0]!.toUpperCase() + label.slice(1)} profile ready`, `Profil du ${frenchLabel} prêt`) }}</h3>
-      <p v-if="result.entityReference || result.userReference">{{ result.entityReference }}<span v-if="result.userReference"> · {{ t('Account', 'Compte') }} {{ result.userReference }}</span></p>
-      <p>{{ result.details.displayName }}<span v-if="result.details.businessName"> · {{ result.details.businessName }}</span></p>
-      <p>{{ t('Recorded by', 'Enregistré par') }} {{ result.actorReference || t('Applicant', 'Personne candidate') }} · {{ formatAdminDateTime(result.createdAt) }}</p>
-      <p>{{ result.reason }}</p>
-      <details v-if="!result.entityReference && result.applicationId">
-        <summary>{{ t('Support details', 'Détails pour l’assistance') }}</summary>
-        <p>
-          {{ t('Application identifier', 'Identifiant de la candidature') }}
-          <CopyableReference :reference="result.applicationId" :label="copyApplicationLabel" />
-        </p>
-      </details>
-      <p v-if="rejectionEmailMessage(result)">{{ rejectionEmailMessage(result) }}</p>
-      <div class="partner-actions">
-        <button v-if="result.entityId" type="button" @click="manage(result)">{{ t(`Open ${label} settings`, `Ouvrir les paramètres du ${frenchLabel}`) }}</button>
-        <button type="button" class="secondary" @click="chooseMode(mode === 'DIRECT' ? 'DIRECT' : 'APPLICATIONS')">{{ mode === 'DIRECT' ? t(`Add another ${label}`, `Ajouter un autre ${frenchLabel}`) : t('Back to applications', 'Retour aux candidatures') }}</button>
+    <section v-if="result" class="partner-result" aria-labelledby="partner-decision-title">
+      <header class="partner-decision" :class="{ 'is-declined': result.action === 'REJECT' }">
+        <span class="partner-decision-icon"><AdminIcon :name="result.action === 'REJECT' ? 'close' : 'check'" :size="22" /></span>
+        <div>
+          <h3 id="partner-decision-title" ref="focusTarget" tabindex="-1">{{ decisionTitle }}</h3>
+          <p class="partner-applicant">{{ result.details.displayName }}</p>
+          <p v-if="result.details.businessName" class="partner-business">{{ result.details.businessName }}</p>
+        </div>
+      </header>
+
+      <p v-if="result.action !== 'REJECT'" class="partner-sign-in">
+        {{ t('They can now sign in through their app to access their profile.', 'La personne peut maintenant se connecter à son application pour accéder à son profil.') }}
+      </p>
+      <dl class="partner-decision-facts">
+        <div>
+          <dt>{{ t('Recorded on', 'Date de décision') }}</dt>
+          <dd><time :datetime="result.createdAt">{{ decisionTime }}</time></dd>
+        </div>
+        <div v-if="result.actorReference">
+          <dt>{{ t('Recorded by', 'Enregistrée par') }}</dt>
+          <dd>{{ result.actorReference }}</dd>
+        </div>
+        <div v-if="result.entityReference">
+          <dt>{{ t('Profile reference', 'Référence du profil') }}</dt>
+          <dd><CopyableReference :reference="result.entityReference" /></dd>
+        </div>
+        <div v-if="result.userReference">
+          <dt>{{ t('Account reference', 'Référence du compte') }}</dt>
+          <dd><CopyableReference :reference="result.userReference" /></dd>
+        </div>
+      </dl>
+
+      <div v-if="result.reason || resultEmail" class="partner-result-cards">
+        <section v-if="result.reason">
+          <h4>{{ result.action === 'REJECT' ? t('Reason for declining', 'Motif du refus') : t('Reason', 'Motif') }}</h4>
+          <p class="partner-result-reason">{{ result.reason }}</p>
+        </section>
+        <section v-if="resultEmail" class="partner-result-email">
+          <h4><AdminIcon name="mail" :size="16" />{{ t('Email status', 'Statut de l’e-mail') }}</h4>
+          <p role="status">{{ resultEmail }}</p>
+        </section>
       </div>
+
+      <details v-if="result.applicationId" class="partner-support">
+        <summary>
+          <AdminIcon name="info" :size="16" />{{ t('Support details', 'Détails pour l’assistance') }}
+          <AdminIcon name="expand_more" :size="16" class="partner-support-caret" />
+        </summary>
+        <div class="partner-support-detail">
+          <span>{{ t('Application identifier', 'Identifiant de la candidature') }}</span>
+          <CopyableReference :reference="result.applicationId" :label="copyApplicationLabel" />
+        </div>
+      </details>
+
+      <footer class="partner-actions partner-result-actions">
+        <button v-if="result.entityId" type="button" @click="manage(result)">{{ t(`Open ${label} settings`, `Ouvrir les paramètres du ${frenchLabel}`) }}</button>
+        <button type="button" :class="{ secondary: result.entityId }" @click="chooseMode(mode === 'DIRECT' ? 'DIRECT' : 'APPLICATIONS')">
+          <AdminIcon v-if="mode === 'APPLICATIONS'" name="arrow_forward" :size="16" class="partner-back-arrow" />
+          {{ mode === 'DIRECT' ? t(`Add another ${label}`, `Ajouter un autre ${frenchLabel}`) : t('Back to applications', 'Retour aux candidatures') }}
+        </button>
+      </footer>
     </section>
 
     <section v-else-if="pending" class="partner-review">
@@ -510,24 +591,45 @@ defineExpose({ open, refreshVisibleApplications })
       </div>
     </section>
 
-    <section v-else-if="mode === 'APPLICATIONS' && step === 'QUEUE'" class="partner-queue">
+    <section v-else-if="mode === 'APPLICATIONS' && step === 'QUEUE'" class="partner-queue" aria-labelledby="partner-queue-title">
+      <h3 id="partner-queue-title" ref="focusTarget" tabindex="-1" class="sr-only">{{ t('Application list', 'Liste des candidatures') }}</h3>
       <div class="partner-queue-tools">
-        <h3 ref="focusTarget" tabindex="-1">{{ t('Partner applications', 'Candidatures de partenaires') }}</h3>
-        <label>{{ t('Status', 'Statut') }}<select v-model="state" @change="loadQueue()"><option v-for="(text, key) in states" :key="key" :value="key">{{ text }}</option></select></label>
-        <button type="button" class="secondary" :disabled="loading" @click="loadQueue()">{{ t('Refresh applications', 'Actualiser les candidatures') }}</button>
+        <div class="partner-status-filters" role="group" :aria-label="t('Application status', 'Statut de la candidature')">
+          <button v-for="status in queueStatuses" :key="status" type="button" :aria-pressed="state === status"
+            @click="selectQueueStatus(status)">{{ queueStatusLabels[status] }}</button>
+        </div>
+        <button type="button" class="secondary icon-button partner-queue-refresh"
+          :aria-label="t('Refresh applications', 'Actualiser les candidatures')"
+          :title="t('Refresh applications', 'Actualiser les candidatures')"
+          :aria-disabled="loading" @click="!loading && loadQueue()">
+          <AdminIcon name="refresh" :size="18" :class="{ spinning: loading }" />
+        </button>
       </div>
-      <p v-if="loading" role="status">{{ t('Loading applications…', 'Chargement des candidatures…') }}</p>
-      <p v-else-if="!error && !rows.length" class="subtle">{{ emptyQueueText }}</p>
-      <ul v-else-if="rows.length" class="partner-application-list">
-        <li v-for="row in rows" :key="row.id">
-          <div>
-            <strong>{{ row.details.businessName || row.details.displayName }}</strong>
-            <p>{{ row.details.displayName }} · {{ row.details.phoneNumber || row.details.email }} · {{ row.details.city }}, {{ row.details.neighborhood }}</p>
-            <small>{{ formatAdminDateTime(row.submittedAt) }} · {{ states[row.state] }}</small>
-          </div>
-          <button type="button" class="secondary" @click="reviewApplication(row)">{{ row.state === 'PENDING' ? t('Review application', 'Examiner la candidature') : t('View review', 'Voir la décision') }}</button>
-        </li>
-      </ul>
+      <div :aria-busy="loading">
+        <ul v-if="rows.length" class="partner-application-list">
+          <li v-for="row in rows" :key="row.id">
+            <span class="partner-application-icon"><AdminIcon :name="queueIcon" :size="20" /></span>
+            <div class="partner-application-copy">
+              <h4>{{ row.details.businessName || row.details.displayName }}</h4>
+              <p v-if="row.details.businessName && row.details.businessName !== row.details.displayName">{{ row.details.displayName }}</p>
+              <div class="partner-application-meta">
+                <span v-if="row.details.city || row.details.neighborhood">{{ [row.details.city, row.details.neighborhood].filter(Boolean).join(', ') }}</span>
+                <span class="partner-application-date">
+                  <AdminIcon name="calendar" :size="14" />
+                  <time :datetime="row.submittedAt" :title="formatAdminDateTime(row.submittedAt)">{{ applicationDate(row.submittedAt) }}</time>
+                </span>
+              </div>
+            </div>
+            <button type="button" class="secondary partner-application-action" @click="reviewApplication(row)">
+              {{ row.state === 'PENDING' ? t('Review application', 'Examiner la candidature') : t('View decision', 'Voir la décision') }}
+              <AdminIcon name="chevron_right" :size="15" />
+            </button>
+          </li>
+        </ul>
+        <p v-else-if="!error" class="partner-queue-empty" role="status">
+          {{ loading ? t('Loading applications…', 'Chargement des candidatures…') : emptyQueueText }}
+        </p>
+      </div>
     </section>
 
     <section v-else-if="mode === 'APPLICATIONS' && selected && step === 'DETAIL'" class="partner-review">
@@ -619,28 +721,202 @@ defineExpose({ open, refreshVisibleApplications })
 
 <style scoped>
 .partner-onboarding {
-  width: min(720px, calc(100vw - 28px));
+  width: min(660px, calc(100vw - 28px));
   max-width: none;
   max-height: calc(100dvh - 28px);
   margin: auto;
+  padding: clamp(16px, 3.5vw, 28px);
   border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  overscroll-behavior: contain;
 }
 .partner-onboarding::backdrop { background: #28282170; }
 .partner-onboarding > .error-text { color: var(--red); }
-.partner-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
-.partner-modes, .partner-actions, .partner-queue-tools { display: flex; gap: 9px; align-items: center; flex-wrap: wrap; }
-.partner-modes { padding: 10px 0; border-bottom: 1px solid var(--line); margin-bottom: 14px; }
-.partner-modes [aria-pressed='true'] { background: var(--surface-soft); border-color: var(--green); }
-.partner-count { font-weight: 700; }
+.partner-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.partner-header h2 { margin: 0; }
+.partner-close { flex: 0 0 auto; border: 1px solid var(--line); }
+.partner-modes, .partner-actions { display: flex; gap: 9px; align-items: center; flex-wrap: wrap; }
+.partner-modes {
+  align-items: stretch;
+  gap: 16px;
+  margin: 4px 0 18px;
+  border-bottom: 1px solid var(--line);
+}
+.partner-modes button {
+  justify-content: flex-start;
+  padding: 8px 2px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  box-shadow: none;
+}
+.partner-modes button:hover:not(:disabled) { color: var(--ink); }
+.partner-modes [aria-pressed='true'] { border-bottom-color: var(--green); color: var(--green-ink); font-weight: 700; }
+.partner-count {
+  min-width: 20px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  color: var(--green-ink);
+  text-align: center;
+  font-size: .75rem;
+  font-weight: 700;
+}
 .partner-onboarding fieldset { border: 0; padding: 0; min-width: 0; }
 .partner-onboarding form { display: grid; gap: 13px; }
-.partner-review, .partner-result { display: grid; gap: 9px; overflow-wrap: anywhere; }
-.partner-review details > summary, .partner-result details > summary { cursor: pointer; }
-.partner-application-list { list-style: none; padding: 0; border-top: 1px solid var(--line); }
-.partner-application-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--line); }
-.partner-application-list p { margin: 5px 0; }
-.partner-application-list small { color: var(--muted); }
+.partner-review { display: grid; gap: 9px; overflow-wrap: anywhere; }
+.partner-review details > summary { cursor: pointer; }
+.partner-result { display: grid; gap: 16px; overflow-wrap: anywhere; }
+.partner-decision {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  padding: 15px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--mint-2);
+}
+.partner-decision.is-declined { background: var(--amber-soft); }
+.partner-decision-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 8px;
+  color: #355a41;
+  background: #e3efe5;
+}
+.is-declined .partner-decision-icon { color: #863f36; background: #f5e1da; }
+.partner-decision h3 { font-size: clamp(19px, 3vw, 24px); line-height: 1.2; letter-spacing: -.025em; }
+.partner-applicant { margin-top: 4px; font-size: .94rem; font-weight: 650; }
+.partner-business, .partner-sign-in { color: var(--muted); }
+.partner-decision-facts, .partner-result-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 10px 18px;
+  margin: 0;
+}
+.partner-decision-facts {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding-inline: 1px;
+}
+.partner-decision-facts > div {
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 3px;
+  padding: 2px 0 8px;
+  border-color: var(--line);
+}
+.partner-decision-facts dt, .partner-support-detail > span:first-child { color: var(--muted); font-size: .78rem; }
+.partner-decision-facts dd { color: var(--ink); font-size: .88rem; font-weight: 570; }
+.partner-result-cards > section {
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.partner-result-cards h4 { display: flex; align-items: center; gap: 7px; margin-bottom: 4px; font-size: .83rem; }
+.partner-result-cards p { color: var(--ink-soft); }
+.partner-result-reason { white-space: pre-wrap; }
+.partner-support { border-block: 1px solid var(--line); }
+.partner-support summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 7px 3px;
+  color: var(--muted);
+  cursor: pointer;
+  list-style: none;
+}
+.partner-support summary::-webkit-details-marker { display: none; }
+.partner-support summary:hover { color: var(--ink); }
+.partner-support-caret { margin-inline-start: auto; }
+.partner-support[open] .partner-support-caret { transform: rotate(180deg); }
+.partner-support-detail { display: grid; justify-items: start; gap: 2px; padding: 0 3px 8px 27px; }
+.partner-result-actions { justify-content: flex-end; }
+.partner-back-arrow { transform: rotate(180deg); }
+.partner-queue { display: grid; gap: 12px; }
+.partner-queue-tools { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.partner-status-filters {
+  justify-self: start;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  max-width: 100%;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-soft);
+}
+.partner-status-filters button {
+  min-height: 32px;
+  padding: 4px 11px;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: .82rem;
+}
+.partner-status-filters button:hover { color: var(--ink); }
+.partner-status-filters [aria-pressed='true'] {
+  border-color: var(--line-strong);
+  background: var(--surface);
+  color: var(--green-ink);
+  font-weight: 700;
+}
+.partner-queue-refresh { flex-shrink: 0; margin-inline-start: auto; }
+.partner-queue-empty {
+  padding: 24px 12px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 8px;
+  color: var(--muted);
+  text-align: center;
+}
+.partner-application-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.partner-application-list li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 11px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.partner-application-list li:focus-within { border-color: var(--line-strong); }
+.partner-application-icon {
+  display: grid;
+  place-items: center;
+  align-self: start;
+  width: 36px;
+  height: 36px;
+  border-radius: 7px;
+  background: var(--surface-soft);
+  color: var(--green-ink);
+}
+.partner-application-copy { min-width: 0; overflow-wrap: anywhere; }
+.partner-application-copy h4 { font-size: .94rem; line-height: 1.3; }
+.partner-application-copy :is(h4, p), .partner-application-meta > span:first-child:not(.partner-application-date) {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.partner-application-copy p, .partner-application-meta { color: var(--muted); font-size: .8rem; }
+.partner-application-copy p { margin-top: 2px; }
+.partner-application-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 12px; margin-top: 5px; }
+.partner-application-date { display: flex; align-items: center; gap: 4px; }
+.partner-application-action { max-width: 100%; }
 @media (max-width: 550px) {
-  .partner-application-list li { display: grid; }
+  .partner-status-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); justify-self: stretch; }
+  .partner-status-filters button { min-width: 0; padding-inline: 4px; overflow-wrap: anywhere; }
+  .partner-application-list li { grid-template-columns: auto minmax(0, 1fr); align-items: start; }
+  .partner-application-action { grid-column: 2; justify-self: start; }
+  .partner-result { gap: 12px; }
+  .partner-result-actions > button { flex: 1 1 auto; }
 }
 </style>
