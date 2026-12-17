@@ -1059,6 +1059,14 @@ function sanitizeEmailCodeInput() {
     .slice(0, 16);
 }
 
+function pasteEmailCode(event: ClipboardEvent) {
+  const text = event.clipboardData?.getData("text/plain").trimStart();
+  const code = text?.match(/^[ABCDEFGHJKMNPQRSTUVWXYZ2-9]{3}-[ABCDEFGHJKMNPQRSTUVWXYZ2-9]{3}(?=$|[\s·–—])/i)?.[0];
+  if (!code) return;
+  event.preventDefault();
+  emailCode.value = code.toUpperCase();
+}
+
 function startEmailCodeTimer() {
   stopEmailCodeTimer();
   currentTimeMs.value = Date.now();
@@ -3097,6 +3105,7 @@ function onWorkspaceLocation() {
               inputmode="text"
               placeholder="ABC-DEF"
               maxlength="16"
+              @paste="pasteEmailCode"
               @input="sanitizeEmailCodeInput" /></label
           ><span
             v-if="emailCodeRequested && emailCodeCountdownLabel"
