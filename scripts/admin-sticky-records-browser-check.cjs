@@ -76,22 +76,23 @@ const cases = [
   { path: 'merchants', rows: '.merchant-row.selectable-row', expected: merchants[target].name },
   { path: 'orders', rows: '.order-row.selectable-row', expected: '3,144 CFA' },
   { path: 'users', rows: '.user-row-select', expected: users[target].displayName },
-  { path: 'riders', rows: '.roster-rider-button', expected: riders[target].displayName },
+  { path: 'riders', rows: '.roster-rider-button', clickCell: 'td:nth-child(2)', expected: riders[target].displayName },
 ]
 
 async function chooseDeepRow(page, origin, testCase) {
   await page.goto(`${origin}/#${testCase.path}`)
   await page.waitForFunction(({ rows, target }) => document.querySelectorAll(rows).length > target, {}, { rows: testCase.rows, target })
   await page.waitForSelector('.record-preview', { visible: true })
-  const before = await page.evaluate(async ({ rows, target }) => {
+  const before = await page.evaluate(async ({ rows, target, clickCell }) => {
     const row = document.querySelectorAll(rows)[target]
     row.scrollIntoView({ block: 'center', behavior: 'instant' })
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-    const bounds = row.getBoundingClientRect()
+    const clickTarget = clickCell ? row.closest('tr').querySelector(clickCell) : row
+    const bounds = clickTarget.getBoundingClientRect()
     const x = bounds.left + Math.min(bounds.width / 2, 120)
     const y = bounds.top + bounds.height / 2
-    return { x, y, scrollY: window.scrollY, reached: row.contains(document.elementFromPoint(x, y)) }
-  }, { rows: testCase.rows, target })
+    return { x, y, scrollY: window.scrollY, reached: clickTarget.contains(document.elementFromPoint(x, y)) }
+  }, { rows: testCase.rows, target, clickCell: testCase.clickCell })
   assert.ok(before.scrollY > 700, `${testCase.path} must exercise more than one viewport of scrolling`)
   assert.equal(before.reached, true, `${testCase.path} row remains reachable after scrolling at viewport width ${page.viewport().width}`)
   await page.mouse.click(before.x, before.y)
@@ -178,19 +179,28 @@ async function run() {
         await page.screenshot({ path: process.env.STICKY_RECORD_SCREENSHOT })
       }
     }
+    const nextRiderButton = '.roster-row:nth-child(' + (target + 2) + ') .roster-rider-button'
+    await page.focus(nextRiderButton)
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(value => document.querySelector('.record-preview h2')?.textContent.trim() === value, {}, riders[target + 1].displayName)
+    assert.equal(await page.$eval(nextRiderButton, button => button.getAttribute('aria-pressed')), 'true')
+    assert.equal(await page.$eval(nextRiderButton, button => button === document.activeElement), true)
+
     const compact = await fixturePage(browser, origin, errors, 700, 700)
-    await chooseDeepRow(compact, origin, cases[0])
-    await compact.waitForFunction(() => {
-      const preview = document.querySelector('.record-preview')
-      const topbar = document.querySelector('.topbar')
-      if (!preview || !topbar || !preview.contains(document.activeElement)) return false
-      const { top } = preview.getBoundingClientRect()
-      return top >= topbar.getBoundingClientRect().bottom - 1 && top < window.innerHeight
-    })
-    assert.equal(await compact.$eval('.record-preview', preview => getComputedStyle(preview).position), 'static')
+    for (const testCase of cases.filter(({ path }) => path === 'merchants' || path === 'riders')) {
+      await chooseDeepRow(compact, origin, testCase)
+      await compact.waitForFunction(() => {
+        const preview = document.querySelector('.record-preview')
+        const topbar = document.querySelector('.topbar')
+        if (!preview || !topbar || !preview.contains(document.activeElement)) return false
+        const { top } = preview.getBoundingClientRect()
+        return top >= topbar.getBoundingClientRect().bottom - 1 && top < window.innerHeight
+      })
+      assert.equal(await compact.$eval('.record-preview', preview => getComputedStyle(preview).position), 'static')
+    }
     assert.deepEqual(errors, [])
     assert.deepEqual(writes, [])
-    console.log('PASS pinned Admin titles, tools and selected records on four desktop pages, plus compact merchant layout')
+    console.log('PASS pinned Admin titles, tools and selected records on four desktop pages, plus rider keyboard selection and compact merchant and rider layouts')
   } finally {
     await browser?.close()
     server.close()
