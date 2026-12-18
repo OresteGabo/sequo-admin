@@ -708,247 +708,370 @@ defineExpose({ open, refreshVisibleApplications })
     </form>
 
     <form v-else @submit.prevent="review">
-      <h3 ref="focusTarget" tabindex="-1">{{ reviewingApplication ? `${t('Approve', 'Approuver')} ${selected?.details.businessName || selected?.details.displayName}` : t('Contact and profile details', 'Coordonnées et profil') }}</h3>
+      <h3 ref="focusTarget" tabindex="-1">
+        {{ reviewingApplication ? `${t('Approve', 'Approuver')} ${selected?.details.businessName || selected?.details.displayName}` : t('Contact and profile details', 'Coordonnées et profil') }}
+      </h3>
+
       <fieldset :disabled="locked">
         <div class="action-field-grid">
-          <label>{{ t('Person’s full name', 'Nom complet') }}<input v-model="draft.displayName" required maxlength="160" autocomplete="name" /></label>
-          <label>{{ t('Email', 'E-mail') }}<input v-model="draft.email" type="email" maxlength="254" autocomplete="email" /></label>
-          <label>{{ t('Phone with country code', 'Téléphone avec indicatif international') }}<input v-model="draft.phoneNumber" type="tel" maxlength="32" placeholder="+228…" autocomplete="tel" /></label>
-          <label v-if="kind !== 'RIDER'">{{ kind === 'VENDOR' ? t('Shop name', 'Nom de la boutique') : t('Hub name', 'Nom du point relais') }}<input v-model="draft.businessName" required :maxlength="kind === 'HUB' ? 120 : 160" /></label>
-          <label>{{ t('City', 'Ville') }}<input v-model="draft.city" required maxlength="128" /></label>
-          <label>{{ t('Neighborhood', 'Quartier') }}<input v-model="draft.neighborhood" required maxlength="128" /></label>
-          <label>{{ t('Address / directions', 'Adresse ou indications d’accès') }}<textarea v-model="draft.landmark" maxlength="500" rows="2" /></label>
+          <label>
+            {{ t('Person’s full name', 'Nom complet') }}
+            <input
+              v-model="draft.displayName"
+              required
+              maxlength="160"
+              autocomplete="name"
+              :readonly="reviewingApplication"
+            />
+          </label>
+
+          <label>
+            {{ t('Email', 'E-mail') }}
+            <input
+              v-model="draft.email"
+              type="email"
+              maxlength="254"
+              autocomplete="email"
+              :readonly="reviewingApplication"
+            />
+          </label>
+
+          <label>
+            {{ t('Phone with country code', 'Téléphone avec indicatif international') }}
+            <input
+              v-model="draft.phoneNumber"
+              type="tel"
+              maxlength="32"
+              placeholder="+228…"
+              autocomplete="tel"
+              :readonly="reviewingApplication"
+            />
+          </label>
+
+          <label v-if="kind !== 'RIDER'">
+            {{ kind === 'VENDOR' ? t('Shop name', 'Nom de la boutique') : t('Hub name', 'Nom du point relais') }}
+            <input
+              v-model="draft.businessName"
+              required
+              :maxlength="kind === 'HUB' ? 120 : 160"
+              :readonly="reviewingApplication"
+            />
+          </label>
+
+          <label>
+            {{ t('City', 'Ville') }}
+            <input
+              v-model="draft.city"
+              required
+              maxlength="128"
+              :readonly="reviewingApplication"
+            />
+          </label>
+
+          <label>
+            {{ t('Neighborhood', 'Quartier') }}
+            <input
+              v-model="draft.neighborhood"
+              required
+              maxlength="128"
+              :readonly="reviewingApplication"
+            />
+          </label>
+
+          <label>
+            {{ t('Address / directions', 'Adresse ou indications d’accès') }}
+            <textarea
+              v-model="draft.landmark"
+              maxlength="500"
+              rows="2"
+              :readonly="reviewingApplication"
+            ></textarea>
+          </label>
+
           <template v-if="kind === 'RIDER'">
-            <label>{{ t('Vehicle', 'Véhicule') }}<select v-model="draft.vehicleType" required><option value="" disabled>{{ t('Choose vehicle', 'Choisir un véhicule') }}</option><option v-for="vehicle in ['Moto', 'Bicycle', 'Car', 'Van']" :key="vehicle" :value="vehicle">{{ vehicleLabel(vehicle) }}</option></select></label>
-            <label>{{ t('Recorded workforce', 'Statut professionnel') }}<select v-model="workforce"><option value="Freelancer">{{ t('Independent rider', 'Livreur indépendant') }}</option><option value="SequoSalaried">{{ t('SEQUO salaried · confirmed contract', 'Salarié SEQUO · contrat confirmé') }}</option></select></label>
+            <label>
+              {{ t('Vehicle', 'Véhicule') }}
+              <select v-model="draft.vehicleType" required>
+                <option value="" disabled>{{ t('Choose vehicle', 'Choisir un véhicule') }}</option>
+                <option v-for="vehicle in ['Moto', 'Bicycle', 'Car', 'Van']" :key="vehicle" :value="vehicle">
+                  {{ vehicleLabel(vehicle) }}
+                </option>
+              </select>
+            </label>
+
+            <label>
+              {{ t('Recorded workforce', 'Statut professionnel') }}
+              <select v-model="workforce">
+                <option value="Freelancer">{{ t('Independent rider', 'Livreur indépendant') }}</option>
+                <option value="SequoSalaried">{{ t('SEQUO salaried · confirmed contract', 'Salarié SEQUO · contrat confirmé') }}</option>
+              </select>
+            </label>
           </template>
+
           <div v-if="kind === 'HUB'" class="partner-map-pin">
             <label>
               <span>{{ t('Map pin link', 'Lien du repère sur la carte') }}</span>
-              <input v-model="mapPinLink" type="url" autocomplete="off" maxlength="2048" aria-describedby="partner-map-pin-help"
-                :placeholder="savedPinUrl ? t('Paste a link to change the location', 'Collez un lien pour modifier l’emplacement') : 'https://www.openstreetmap.org/…'" />
+              <input
+                v-model="mapPinLink"
+                type="url"
+                autocomplete="off"
+                maxlength="2048"
+                aria-describedby="partner-map-pin-help"
+                :placeholder="savedPinUrl ? t('Paste a link to change the location', 'Collez un lien pour modifier l’emplacement') : 'https://www.openstreetmap.org/…'"
+              />
             </label>
             <p id="partner-map-pin-help" class="subtle">
-              <a href="https://www.openstreetmap.org/" target="_blank" rel="noopener noreferrer">{{ t('Open OpenStreetMap', 'Ouvrir OpenStreetMap') }}</a>
+              <a href="https://www.openstreetmap.org/" target="_blank" rel="noopener noreferrer">
+                {{ t('Open OpenStreetMap', 'Ouvrir OpenStreetMap') }}
+              </a>
               {{ t(' and use Share → Include marker. Place the marker on the site and paste the full link.', ' et utilisez Partager → Inclure un marqueur. Placez le repère sur le site et collez le lien complet.') }}
             </p>
             <p v-if="draftPinUrl" role="status">
               {{ mapPinLink.trim() ? t('Map pin ready.', 'Repère prêt.') : t('Location already provided.', 'Emplacement déjà renseigné.') }}
-              <a :href="draftPinUrl" target="_blank" rel="noopener noreferrer">{{ t('Check on map', 'Vérifier sur la carte') }}</a>
+              <a :href="draftPinUrl" target="_blank" rel="noopener noreferrer">
+                {{ t('Check on map', 'Vérifier sur la carte') }}
+              </a>
             </p>
           </div>
-          <label>{{ reviewingApplication ? t('Reason for approval', 'Motif de l’approbation') : t('Reason for registration', 'Motif de l’inscription') }}<textarea v-model="reason" required maxlength="1000" rows="2" /></label>
+
+          <label>
+            {{ reviewingApplication ? t('Reason for approval', 'Motif de l’approbation') : t('Reason for registration', 'Motif de l’inscription') }}
+            <textarea
+              v-model="reason"
+              required
+              maxlength="1000"
+              rows="2"
+            ></textarea>
+          </label>
         </div>
       </fieldset>
+
       <div class="partner-actions">
-        <button type="submit" :disabled="locked" :aria-disabled="reviewChanged">{{ busy ? t('Checking…', 'Vérification…') : reviewingApplication ? t('Review approval', 'Vérifier l’approbation') : t(`Review new ${label}`, `Vérifier le nouveau ${frenchLabel}`) }}</button>
-        <button v-if="reviewingApplication" type="button" class="secondary" :disabled="locked" @click="returnToQueue(true)">{{ t('Review later', 'Examiner plus tard') }}</button>
+        <button type="submit" :disabled="locked" :aria-disabled="reviewChanged">
+          {{ busy ? t('Checking…', 'Vérification…') : reviewingApplication ? t('Review approval', 'Vérifier l’approbation') : t(`Review new ${label}`, `Vérifier le nouveau ${frenchLabel}`) }}
+        </button>
+        <button
+          v-if="reviewingApplication"
+          type="button"
+          class="secondary"
+          :disabled="locked"
+          @click="returnToQueue(true)"
+        >
+          {{ t('Review later', 'Examiner plus tard') }}
+        </button>
       </div>
     </form>
   </dialog>
 </template>
 
 <style scoped>
-.partner-onboarding {
-  width: min(660px, calc(100vw - 28px));
-  max-width: none;
-  max-height: calc(100dvh - 28px);
-  margin: auto;
-  padding: clamp(16px, 3.5vw, 28px);
-  border: 1px solid var(--line);
-  background: var(--surface);
-  color: var(--ink);
-  overscroll-behavior: contain;
+/* Dialog container */
+dialog.partner-onboarding {
+  width: min(720px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 0;
+  border: 1px solid #e8e6e1;
+  border-radius: 20px;
+  background: #f8f7f4;
+  color: #1a1c1a;
+  box-shadow: 0 20px 50px rgba(26, 28, 26, 0.16);
+  overflow-y: auto;
 }
-.partner-onboarding::backdrop { background: #28282170; }
-.partner-onboarding > .error-text { color: var(--red); }
-.partner-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.partner-header h2 { margin: 0; }
-.partner-close { flex: 0 0 auto; border: 1px solid var(--line); }
-.partner-modes, .partner-actions { display: flex; gap: 9px; align-items: center; flex-wrap: wrap; }
-.partner-modes {
-  align-items: stretch;
-  gap: 16px;
-  margin: 4px 0 18px;
-  border-bottom: 1px solid var(--line);
+
+dialog.partner-onboarding::backdrop {
+  background: rgba(26, 28, 26, 0.45);
+  backdrop-filter: blur(2px);
 }
-.partner-modes button {
-  justify-content: flex-start;
-  padding: 8px 2px;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  border-radius: 0;
-  background: transparent;
-  color: var(--muted);
-  box-shadow: none;
-}
-.partner-modes button:hover:not(:disabled) { color: var(--ink); }
-.partner-modes [aria-pressed='true'] { border-bottom-color: var(--green); color: var(--green-ink); font-weight: 700; }
-.partner-count {
-  min-width: 20px;
-  padding: 1px 5px;
-  border-radius: 999px;
-  background: var(--surface-soft);
-  color: var(--green-ink);
-  text-align: center;
-  font-size: .75rem;
-  font-weight: 700;
-}
-.partner-onboarding fieldset { border: 0; padding: 0; min-width: 0; }
-.partner-onboarding form { display: grid; gap: 13px; }
-.partner-map-pin { grid-column: 1 / -1; display: grid; gap: 6px; min-width: 0; }
-.partner-map-pin a { text-underline-offset: 2px; }
-.partner-map-pin p { font-size: .82rem; }
-.partner-review { display: grid; gap: 9px; overflow-wrap: anywhere; }
-.partner-review details > summary { cursor: pointer; }
-.partner-result { display: grid; gap: 16px; overflow-wrap: anywhere; }
-.partner-decision {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: start;
-  gap: 12px;
-  padding: 15px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: var(--mint-2);
-}
-.partner-decision.is-declined { background: var(--amber-soft); }
-.partner-decision-icon {
-  display: grid;
-  place-items: center;
-  width: 38px;
-  height: 38px;
-  border-radius: 8px;
-  color: #355a41;
-  background: #e3efe5;
-}
-.is-declined .partner-decision-icon { color: #863f36; background: #f5e1da; }
-.partner-decision h3 { font-size: clamp(19px, 3vw, 24px); line-height: 1.2; letter-spacing: -.025em; }
-.partner-applicant { margin-top: 4px; font-size: .94rem; font-weight: 650; }
-.partner-business, .partner-sign-in { color: var(--muted); }
-.partner-decision-facts, .partner-result-cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
-  gap: 10px 18px;
-  margin: 0;
-}
-.partner-decision-facts {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  padding-inline: 1px;
-}
-.partner-decision-facts > div {
-  grid-template-columns: minmax(0, 1fr);
-  align-content: start;
-  gap: 3px;
-  padding: 2px 0 8px;
-  border-color: var(--line);
-}
-.partner-decision-facts dt, .partner-support-detail > span:first-child { color: var(--muted); font-size: .78rem; }
-.partner-decision-facts dd { color: var(--ink); font-size: .88rem; font-weight: 570; }
-.partner-result-cards > section {
-  min-width: 0;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-}
-.partner-result-cards h4 { display: flex; align-items: center; gap: 7px; margin-bottom: 4px; font-size: .83rem; }
-.partner-result-cards p { color: var(--ink-soft); }
-.partner-result-reason { white-space: pre-wrap; }
-.partner-support { border-block: 1px solid var(--line); }
-.partner-support summary {
+
+/* Header & mode switcher */
+.partner-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 38px;
-  padding: 7px 3px;
-  color: var(--muted);
-  cursor: pointer;
-  list-style: none;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  background: #f8f7f4;
+  border-bottom: 1px solid #e8e6e1;
 }
-.partner-support summary::-webkit-details-marker { display: none; }
-.partner-support summary:hover { color: var(--ink); }
-.partner-support-caret { margin-inline-start: auto; }
-.partner-support[open] .partner-support-caret { transform: rotate(180deg); }
-.partner-support-detail { display: grid; justify-items: start; gap: 2px; padding: 0 3px 8px 27px; }
-.partner-result-actions { justify-content: flex-end; }
-.partner-back-arrow { transform: rotate(180deg); }
-.partner-queue { display: grid; gap: 12px; }
-.partner-queue-tools { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
-.partner-status-filters {
-  justify-self: start;
+
+.partner-header h2 {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: #1a1c1a;
+}
+
+.partner-modes {
+  display: flex;
+  gap: 8px;
+  padding: 12px 20px 0;
+}
+
+.partner-modes button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border: 1px solid #e8e6e1;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #6b706c;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.partner-modes button[aria-pressed='true'] {
+  background: #e3f3e8;
+  border-color: #214e3a;
+  color: #214e3a;
+}
+
+.partner-count {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #214e3a;
+  color: #ffffff;
+  font-size: 0.75rem;
+}
+
+/* Form wrapper & card */
+.partner-onboarding form,
+.partner-onboarding .partner-review,
+.partner-onboarding .partner-result,
+.partner-onboarding .partner-queue {
+  padding: 16px 20px 20px;
+}
+
+.partner-onboarding fieldset {
+  margin: 0;
+  padding: 16px;
+  border: 1px solid #e8e6e1;
+  border-radius: 16px;
+  background: #ffffff;
+}
+
+.partner-onboarding fieldset:disabled {
+  opacity: 0.85;
+}
+
+/* Field grid */
+.action-field-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 14px;
+}
+
+.action-field-grid > label,
+.action-field-grid > .partner-map-pin {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #1a1c1a;
+}
+
+/* Keep City & Neighborhood side-by-side when paired */
+.action-field-grid > label:has(input[maxlength='128']) {
+  grid-column: span 1;
+}
+
+.action-field-grid input,
+.action-field-grid select,
+.action-field-grid textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid #d6d3cb;
+  border-radius: 12px;
+  background: #ffffff;
+  color: #1a1c1a;
+  font: inherit;
+  font-weight: 400;
+}
+
+.action-field-grid input:focus,
+.action-field-grid select:focus,
+.action-field-grid textarea:focus {
+  outline: none;
+  border-color: #214e3a;
+  box-shadow: 0 0 0 3px rgba(33, 78, 58, 0.12);
+}
+
+/* Read-only / database-backed fields */
+.action-field-grid input:read-only,
+.action-field-grid textarea:read-only,
+.action-field-grid input:disabled,
+.action-field-grid select:disabled,
+.action-field-grid textarea:disabled {
+  background: #f8f7f4;
+  color: #6b706c;
+  border-color: #e8e6e1;
+  cursor: default;
+}
+
+/* Map pin helper */
+.partner-map-pin .subtle {
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 400;
+  color: #6b706c;
+}
+
+.partner-map-pin a {
+  color: #214e3a;
+  font-weight: 600;
+}
+
+/* Actions */
+.partner-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 3px;
-  max-width: 100%;
-  padding: 3px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface-soft);
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 16px;
 }
-.partner-status-filters button {
-  min-height: 32px;
-  padding: 4px 11px;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--muted);
-  font-size: .82rem;
+
+.partner-actions button {
+  padding: 10px 16px;
+  border: 1px solid #214e3a;
+  border-radius: 12px;
+  background: #214e3a;
+  color: #ffffff;
+  font-weight: 600;
+  cursor: pointer;
 }
-.partner-status-filters button:hover { color: var(--ink); }
-.partner-status-filters [aria-pressed='true'] {
-  border-color: var(--line-strong);
-  background: var(--surface);
-  color: var(--green-ink);
-  font-weight: 700;
+
+.partner-actions button.secondary {
+  background: #ffffff;
+  color: #214e3a;
+  border-color: #d6d3cb;
 }
-.partner-queue-refresh { flex-shrink: 0; margin-inline-start: auto; }
-.partner-queue-empty {
-  padding: 24px 12px;
-  border: 1px dashed var(--line-strong);
-  border-radius: 8px;
-  color: var(--muted);
-  text-align: center;
+
+.partner-actions button:disabled,
+.partner-actions button[aria-disabled='true'] {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
-.partner-application-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.partner-application-list li {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 11px;
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface);
+
+/* Feedback messages */
+.partner-onboarding .error-text,
+.partner-onboarding .notice-text,
+.partner-onboarding .subtle {
+  margin: 10px 20px 0;
 }
-.partner-application-list li:focus-within { border-color: var(--line-strong); }
-.partner-application-icon {
-  display: grid;
-  place-items: center;
-  align-self: start;
-  width: 36px;
-  height: 36px;
-  border-radius: 7px;
-  background: var(--surface-soft);
-  color: var(--green-ink);
-}
-.partner-application-copy { min-width: 0; overflow-wrap: anywhere; }
-.partner-application-copy h4 { font-size: .94rem; line-height: 1.3; }
-.partner-application-copy :is(h4, p), .partner-application-meta > span:first-child:not(.partner-application-date) {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-.partner-application-copy p, .partner-application-meta { color: var(--muted); font-size: .8rem; }
-.partner-application-copy p { margin-top: 2px; }
-.partner-application-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 12px; margin-top: 5px; }
-.partner-application-date { display: flex; align-items: center; gap: 4px; }
-.partner-application-action { max-width: 100%; }
-@media (max-width: 550px) {
-  .partner-status-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); justify-self: stretch; }
-  .partner-status-filters button { min-width: 0; padding-inline: 4px; overflow-wrap: anywhere; }
-  .partner-application-list li { grid-template-columns: auto minmax(0, 1fr); align-items: start; }
-  .partner-application-action { grid-column: 2; justify-self: start; }
-  .partner-result { gap: 12px; }
-  .partner-result-actions > button { flex: 1 1 auto; }
+
+@media (max-width: 600px) {
+  .action-field-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .action-field-grid > label:has(input[maxlength='128']) {
+    grid-column: 1 / -1;
+  }
 }
 </style>
