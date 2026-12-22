@@ -143,7 +143,7 @@ export function packWrite(draft: PackFormDraft, reason: string, key: string, rev
   }
 }
 
-function validLibraryBarcode(code: string) {
+export function validLibraryBarcode(code: string) {
   if (![8, 12, 13, 14].includes(code.length) || !/^\d+$/.test(code) || /^0+$/.test(code)) return false
   const total = [...code.slice(0, -1)].reverse().reduce((sum, digit, index) => sum + Number(digit) * (index % 2 === 0 ? 3 : 1), 0)
   return (10 - total % 10) % 10 === Number(code.at(-1))

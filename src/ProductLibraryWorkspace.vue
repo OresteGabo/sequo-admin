@@ -5,6 +5,7 @@ import CopyableReference from './CopyableReference.vue'
 import ProductLibraryEditor from './ProductLibraryEditor.vue'
 import ProductLibraryBrands from './ProductLibraryBrands.vue'
 import ProductLibraryRequests from './ProductLibraryRequests.vue'
+import ProductLibraryOfferLinks from './ProductLibraryOfferLinks.vue'
 import type { AdminControlRequest } from './adminControls'
 import { hasAdminRole } from './adminPermissions'
 import type { AdminDirectoryPage } from './adminDirectory'
@@ -22,7 +23,8 @@ const props = defineProps<{
   refreshKey: number
   active: boolean
 }>()
-const tab = ref<'items' | 'brands' | 'requests'>('items')
+const tab = ref<'items' | 'brands' | 'requests' | 'offer-links'>('items')
+const offerReviewVisited = ref(false)
 const canEdit = computed(() => hasAdminRole(props.roles, 'ADMIN'))
 const canPublish = computed(() => hasAdminRole(props.roles, 'STAFF_MANAGER'))
 const queryInput = ref<HTMLInputElement>()
@@ -57,6 +59,7 @@ function submitFilters() {
 function selectTab(next: typeof tab.value) {
   opening.value = ''
   openGeneration++
+  if (next === 'offer-links') offerReviewVisited.value = true
   tab.value = next
 }
 
@@ -158,6 +161,8 @@ function prepareDraft(seed?: Partial<PackFormDraft>) {
         <button type="button" class="secondary" :aria-current="tab === 'items' ? 'page' : undefined" @click="selectTab('items')">{{ t('Packaged items', 'Articles emballés') }}</button>
         <button type="button" class="secondary" :aria-current="tab === 'brands' ? 'page' : undefined" @click="selectTab('brands')">{{ t('Brands', 'Marques') }}</button>
         <button type="button" class="secondary" :aria-current="tab === 'requests' ? 'page' : undefined" @click="selectTab('requests')">{{ t('Missing item requests', 'Demandes d’articles manquants') }}</button>
+        <button v-if="canEdit" type="button" class="secondary" :aria-current="tab === 'offer-links' ? 'page' : undefined"
+          @click="selectTab('offer-links')">{{ t('Review offer links', 'Vérifier les liens d’offres') }}</button>
       </nav>
       <template v-if="tab === 'items'">
         <div class="section-caption library-heading">
@@ -227,7 +232,11 @@ function prepareDraft(seed?: Partial<PackFormDraft>) {
         </nav>
       </template>
       <ProductLibraryBrands v-else-if="tab === 'brands'" :request="request" :can-edit="canEdit" @changed="loadDirectories" />
-      <ProductLibraryRequests v-else :request="request" :can-review="canEdit" @open-pack="openItem" @prepare-draft="prepareDraft" />
+      <ProductLibraryRequests v-else-if="tab === 'requests'" :request="request" :can-review="canEdit" @open-pack="openItem" @prepare-draft="prepareDraft" />
+      <ProductLibraryOfferLinks v-if="offerReviewVisited && canEdit" v-show="tab === 'offer-links'"
+        :active="active && tab === 'offer-links'" :request="request" :refresh-key="refreshKey" :can-write="canPublish"
+        :brands="brands" :categories="categories" :families="families" :more-brands="moreBrands"
+        @load-more-brands="loadMoreBrands" @changed="retry++" />
     </template>
   </div>
 </template>
