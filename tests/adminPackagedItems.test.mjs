@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { setAdminLanguage } from '../src/adminLocale.ts'
+import {
+  displayPackSummary, libraryError, libraryPage, packDraft, packSearch, packWrite, publishRequirement,
+} from '../src/adminPackagedItems.ts'
+import { AdminRequestError } from '../src/adminErrors.ts'
+
+test('pack writes preserve a leading-zero barcode and omit shop commercial fields', () => {
+  const draft = { ...packDraft(), nameFr: 'Eau plate', packCount: '12', packType: 'BOTTLE',
+    netUnit: 'L', netQuantity: '0,5', barcode: '012345678905', unbranded: true,
+    grossWeightGrams: '6300', aliases: 'Eau\nEau\nWater' }
+  const payload = packWrite(draft, 'Verified pack', 'fixture-write', 3)
+  assert.equal(payload.name, 'Eau plate')
+  assert.equal(payload.barcode, '012345678905')
+  assert.equal(payload.netQuantity, 0.5)
+  assert.equal(payload.grossWeightGrams, 6300)
+  assert.equal(payload.packCount, 12)
+  assert.equal(payload.expectedRevision, 3)
+  assert.deepEqual(payload.aliases, ['Eau', 'Water'])
+  for (const key of ['priceCfa', 'stock', 'merchantId']) assert.equal(Object.hasOwn(payload, key), false)
+})
+
+test('incomplete drafts are accepted locally while malformed barcode and quantity are rejected', () => {
+  const draft = { ...packDraft(), name: 'Soda' }
+  assert.equal(packWrite(draft, 'Start draft', 'fixture-write').netQuantity, null)
+  assert.throws(() => packWrite({ ...draft, barcode: '012345678901' }, 'Check barcode', 'fixture-write'), /valid.*GTIN/)
+  assert.throws(() => packWrite({ ...draft, netQuantity: '1.0000001' }, 'Check net amount', 'fixture-write'), /six decimal places/)
+})
+
+test('pack search uses independent filters and decodes the API page envelope', () => {
+  const url = new URL(packSearch({ query: ' Eau ', brandId: 'brand-fixture', category: 'grocery',
+    status: 'DRAFT', missingCover: true, page: 2 }), 'https://fixture.invalid')
+  assert.deepEqual(Object.fromEntries(url.searchParams), { page: '2', limit: '25', q: 'Eau', status: 'DRAFT', category: 'grocery', brandId: 'brand-fixture', missingCover: 'true' })
+  assert.equal(libraryPage({ items: [{ id: 'item-fixture' }], page: 2, limit: 25, hasMore: true }, 2).hasNext, true)
+  assert.throws(() => libraryPage({ items: [], page: 1, limit: 25, hasMore: false }, 2), /invalid directory page/)
+})
+
+test('French summary and errors distinguish pack size, stale edits and cover readiness', () => {
+  setAdminLanguage('fr')
+  try {
+    assert.equal(displayPackSummary({ packCount: '12', netQuantity: '0,5', netUnit: 'L', packType: 'BOTTLE' }), '12 × 0,5 L bouteilles')
+    assert.match(libraryError(new AdminRequestError(409, 'product_library_stale'), 'fallback'), /Vos modifications sont toujours présentes/)
+    assert.match(libraryError(new AdminRequestError(409, 'product_library_identity_duplicate'), 'fallback'), /même conditionnement/)
+    assert.match(publishRequirement('APPROVED_COVER'), /photo de couverture/)
+  } finally { setAdminLanguage('en') }
+})
