@@ -292,7 +292,10 @@ def generated_vite_config(admin):
     return (
         "import base from " + json.dumps(str(admin / "vite.config.ts")) + ";\n"
         "const local = " + json.dumps(local) + ";\n"
-        "export default {...base, ...local};\n"
+        "export default async (env) => {\n"
+        "  const config = await (typeof base === 'function' ? base(env) : base);\n"
+        "  return {...config, ...local};\n"
+        "};\n"
     )
 
 

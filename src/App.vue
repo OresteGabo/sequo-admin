@@ -1539,7 +1539,7 @@ async function readProductLibraryPhoto(path: string): Promise<Blob> {
       throw new AdminDisplayError('The photo is unavailable.', 'La photo est indisponible.')
     }
     return image
-  })
+  }, 'image/jpeg')
 }
 
 async function readProductLibraryCsvTemplate(): Promise<Blob> {

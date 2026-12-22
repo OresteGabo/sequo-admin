@@ -92,7 +92,8 @@ class LocalWorkspaceTest(unittest.TestCase):
         self.assertNotIn('headers', config)
         self.assertNotIn('rewrite', config)
         self.assertNotIn('remote.invalid', config)
-        self.assertTrue(config.endswith('export default {...base, ...local};\n'))
+        self.assertIn("const config = await (typeof base === 'function' ? base(env) : base);", config)
+        self.assertTrue(config.endswith('  return {...config, ...local};\n};\n'))
 
     def test_check_with_optional_fixture_flag_still_does_not_seed_or_read_private_settings(self):
         with patch.object(workspace, 'prerequisites', return_value=Path('/fixture/jdk21')), patch.object(workspace, 'run_fixture_seed') as seed, patch.object(workspace, 'load_settings') as private:
