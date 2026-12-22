@@ -231,6 +231,7 @@ type AdminMerchantRow = {
   ownerUserId?: string | null;
   name: string;
   status: string;
+  supportReference?: string | null;
   commissionRateBps: number;
   walletProvider?: string | null;
   createdAt?: string;
@@ -3703,7 +3704,7 @@ function onWorkspaceLocation() {
               type="search"
               maxlength="160"
               :aria-label="w('Search all merchants')"
-              :placeholder="w('Search by merchant, owner or reference')"
+              :placeholder="t('Search by shop, owner or reference', 'Rechercher par boutique, propriétaire ou référence')"
             />
             <nav v-if="merchantPage || moreMerchants" class="filters directory-pages" :aria-label="w('Merchant pages')">
               <button type="button" class="secondary" :disabled="merchantPage === 0" :aria-disabled="merchantsLoading" @click="!merchantsLoading && loadMerchants(merchantPage - 1)">{{ w("Previous") }}</button>
@@ -3731,7 +3732,7 @@ function onWorkspaceLocation() {
                 >
                   <span>
                     <strong>{{ merchant.name }}</strong>
-                    <small>{{ referenceText(merchant) }}</small>
+                    <small>{{ merchant.supportReference || referenceText(merchant) }}</small>
                   </span>
                   <span>{{ (merchant.commissionRateBps / 10_000).toLocaleString(t("en-US", "fr-FR"), {
                     style: "percent", minimumFractionDigits: 2, maximumFractionDigits: 2,
@@ -3771,6 +3772,13 @@ function onWorkspaceLocation() {
                   {{ canManagePartnerPersonnel ? w("Manage team") : t("View team", "Voir l’équipe") }}<AdminIcon name="chevron_right" :size="14" />
                 </button>
                 <dl>
+                  <div v-if="selectedMerchant.supportReference">
+                    <dt>{{ t("Shop support reference", "Référence de la boutique pour l’assistance") }}</dt>
+                    <dd>
+                      <CopyableReference plain :reference="selectedMerchant.supportReference"
+                        :label="t('Copy shop support reference', 'Copier la référence de la boutique pour l’assistance')" />
+                    </dd>
+                  </div>
                   <div>
                     <dt>{{ w("Owner") }}</dt>
                     <dd>
