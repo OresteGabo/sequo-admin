@@ -23,6 +23,15 @@ test('merchant directory does not turn a mismatched or malformed page into an em
   assert.deepEqual(empty.items, [])
 })
 
+test('merchant search forwards a shop support reference and preserves the record identities', async () => {
+  const record = { id: 'merchant-fixture', publicReference: 'VAB-CDE-FVD', supportReference: 'TOKOIN-4827' }
+  const response = await readAdminDirectory('merchants', { query: ' Tokoin-4827 ', page: 0 }, async path => {
+    assert.equal(path, '/api/admin/web/merchants/search?page=0&limit=50&q=Tokoin-4827')
+    return { items: [record], page: 0, limit: 50, hasNext: false }
+  })
+  assert.deepEqual(response.items, [record])
+})
+
 test('generic directory workspaces consume the same paginated API', async () => {
   const result = await readAdminControl('users', { q: 'confirm-test', page: 1, limit: 30, role: 'COURIER' }, async path => {
     assert.equal(path, '/api/admin/web/users/search?q=confirm-test&page=1&limit=30&role=COURIER')
