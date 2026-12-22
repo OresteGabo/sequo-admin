@@ -1457,6 +1457,7 @@ async function apiRequest<T>(
   method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE" = "GET",
   body?: unknown,
   decode: (response: Response) => Promise<T> = readAdminJson<T>,
+  accept = "application/json",
 ): Promise<T> {
   const version = sessionVersion;
   const token = accessToken.value;
@@ -1473,7 +1474,7 @@ async function apiRequest<T>(
         signal,
         cache: "no-store",
         headers: {
-          Accept: "application/json",
+          Accept: accept,
           Authorization: `Bearer ${token}`,
           ...(body === undefined || multipart ? {} : { "Content-Type": "application/json" }),
         },
@@ -1484,7 +1485,7 @@ async function apiRequest<T>(
         const refreshed = token !== accessToken.value || (await refreshSession());
         signal.throwIfAborted();
         if (version !== sessionVersion) throw new Error("session_changed");
-        if (refreshed) return apiRequest<T>(path, false, method, body, decode);
+        if (refreshed) return apiRequest<T>(path, false, method, body, decode, accept);
       }
       if (response.status === 401) {
         clearSession();
@@ -1501,7 +1502,7 @@ async function apiRequest<T>(
         }, async () => token !== accessToken.value || await refreshSession(), retryAfterRefresh && Boolean(refreshToken.value));
         signal.throwIfAborted();
         if (version !== sessionVersion) throw new Error("session_changed");
-        if (diagnostic === "retry") return apiRequest<T>(path, false, method, body, decode);
+        if (diagnostic === "retry") return apiRequest<T>(path, false, method, body, decode, accept);
         if (diagnostic === "unavailable") throw new AdminRequestError(undefined, undefined, responseRequestId(response));
         if (diagnostic === "ended" || diagnostic === "not_admin") {
           clearSession();
@@ -1539,6 +1540,18 @@ async function readProductLibraryPhoto(path: string): Promise<Blob> {
     }
     return image
   })
+}
+
+async function readProductLibraryCsvTemplate(): Promise<Blob> {
+  const { packagedCsvTemplatePath, maximumPackCsvBytes } = await import('./adminProductLibraryCsv')
+  return apiRequest<Blob>(packagedCsvTemplatePath, true, 'GET', undefined, async response => {
+    if (!response.ok) return readAdminJson<Blob>(response)
+    const unavailable = () => new AdminDisplayError('The CSV template is unavailable.', 'Le modèle CSV est indisponible.')
+    if (response.headers.get('Content-Type')?.split(';')[0]?.trim().toLowerCase() !== 'text/csv') throw unavailable()
+    const file = await response.blob()
+    if (!file.size || file.size > maximumPackCsvBytes) throw unavailable()
+    return file
+  }, 'text/csv')
 }
 
 async function refreshSession(): Promise<boolean> {
@@ -4007,6 +4020,7 @@ function onWorkspaceLocation() {
             :key="`${currentUser.id}:catalog`"
             :request="apiRequest"
             :request-library-photo="readProductLibraryPhoto"
+            :request-library-template="readProductLibraryCsvTemplate"
             :roles="currentUser.roles"
             :refresh-key="controlRefreshKey"
             :active="!workspaceLayer"

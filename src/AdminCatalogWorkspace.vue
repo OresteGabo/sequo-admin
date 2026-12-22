@@ -25,7 +25,7 @@ type Listing = Record<string, unknown> & {
 }
 type View = { kind: 'shops' | 'search' | 'unassigned' | 'library' } | { kind: 'shop'; shop: Shop }
 
-const props = defineProps<{ request: AdminControlRequest; refreshKey: number; active: boolean; requestLibraryPhoto: (path: string) => Promise<Blob>; roles: readonly string[] }>()
+const props = defineProps<{ request: AdminControlRequest; refreshKey: number; active: boolean; requestLibraryPhoto: (path: string) => Promise<Blob>; requestLibraryTemplate: () => Promise<Blob>; roles: readonly string[] }>()
 const emit = defineEmits<{ openProduct: [listing: Listing]; createProduct: [shop?: Shop] }>()
 const view = ref<View>({ kind: 'shops' })
 const formInput = ref<HTMLInputElement>()
@@ -152,7 +152,7 @@ watch([view, filters, includeArchived, retry, () => props.refreshKey, () => prop
         @click="openView({ kind: 'library' })">{{ t('Product Library', 'Bibliothèque de produits') }}</button>
     </nav>
 
-    <ProductLibraryWorkspace v-if="libraryVisited" v-show="library" :request="request" :request-photo="requestLibraryPhoto"
+    <ProductLibraryWorkspace v-if="libraryVisited" v-show="library" :request="request" :request-photo="requestLibraryPhoto" :request-template="requestLibraryTemplate"
       :roles="roles" :active="active && library" :refresh-key="refreshKey" />
     <template v-if="!library">
     <form class="catalog-search" @submit.prevent="submitSearch">
