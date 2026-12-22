@@ -52,6 +52,7 @@ import { revealStackedRecord } from "./recordPreview";
 import OwnerAppleLinkDialog from "./OwnerAppleLinkDialog.vue";
 import { canManagePersonnel, hasAdminRole, isOwner } from "./adminPermissions";
 import PartnerOnboardingPanel from "./PartnerOnboardingPanel.vue";
+import MerchantReportsPanel from "./MerchantReportsPanel.vue";
 import { partnerKinds, type PartnerKind, type PartnerOperation } from "./partnerOnboarding";
 import RelayAdministrationPanel from "./RelayAdministrationPanel.vue";
 import RecordOperationsWorkspace from "./RecordOperationsWorkspace.vue";
@@ -3682,15 +3683,18 @@ function onWorkspaceLocation() {
                 <p class="eyebrow">{{ w("Commerce operations") }}</p>
                 <h2>{{ w("Merchants") }}</h2>
               </div>
-              <button
-                class="secondary"
-                type="button"
-                :aria-disabled="merchantsLoading"
-                @click="!merchantsLoading && loadMerchants()"
-              >
-                <AdminIcon name="refresh" :size="16" :class="{ spinning: merchantsLoading }" />
-                {{ w("Refresh") }}
-              </button>
+              <div class="merchant-heading-actions">
+                <MerchantReportsPanel v-if="currentUser?.active" :request="apiRequest" @changed="loadMerchants(merchantPage)" />
+                <button
+                  class="secondary"
+                  type="button"
+                  :aria-disabled="merchantsLoading"
+                  @click="!merchantsLoading && loadMerchants()"
+                >
+                  <AdminIcon name="refresh" :size="16" :class="{ spinning: merchantsLoading }" />
+                  {{ w("Refresh") }}
+                </button>
+              </div>
             </div>
             <p v-if="merchantsError && !directoryLoaded.merchants" class="error-text" role="alert">
               {{ messageText(merchantsError) }}
@@ -4247,6 +4251,16 @@ function onWorkspaceLocation() {
 </template>
 
 <style scoped>
+.merchant-heading-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.merchant-heading-actions :deep(button) {
+  min-height: 31px;
+  font-size: 12px;
+}
 button[aria-disabled="true"] {
   opacity: 0.5;
   cursor: not-allowed;
