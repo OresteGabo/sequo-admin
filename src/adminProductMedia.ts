@@ -1,5 +1,5 @@
 import { AdminDisplayError } from './adminErrors.ts'
-export type MediaProduct = { id: string; merchantId: string | null; name: string; kind: 'SellerSpecific' | 'GenericSealedItem'; status: 'ACTIVE' | 'INACTIVE' | 'ARCHIVED'; photoRequired: boolean; cameraVerified: boolean; imageUrl: string | null; capturedAtLabel: string | null; updatedAt: string }
+export type MediaProduct = { id: string; merchantId: string | null; name: string; kind: 'SellerSpecific' | 'GenericSealedItem'; status: 'ACTIVE' | 'INACTIVE' | 'ARCHIVED'; photoRequired: boolean; productLibraryItemId?: string | null; cameraVerified: boolean; imageUrl: string | null; capturedAtLabel: string | null; updatedAt: string }
 export type MediaHistory = { id: string; action: string; actorUserId: string; reason: string; createdAt: string }
 export type ProductMediaState = { product: MediaProduct; approvedGenericImageUrl: string | null; previewDataUrl: string | null; history: MediaHistory[] }
 const object = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -19,6 +19,7 @@ export function decodeProductMedia(value: unknown, expectedId: string): ProductM
   if (!object(value) || !object(value.product)) return invalid()
   const p = value.product
   if (p.id !== expectedId || !nullable(p.merchantId) || !text(p.name, 180) || !['SellerSpecific', 'GenericSealedItem'].includes(String(p.kind)) || !['ACTIVE', 'INACTIVE', 'ARCHIVED'].includes(String(p.status)) || typeof p.photoRequired !== 'boolean' || typeof p.cameraVerified !== 'boolean' || !nullable(p.imageUrl) || !nullable(p.capturedAtLabel) || !instant(p.updatedAt)) return invalid()
+  if (p.productLibraryItemId !== undefined && !nullable(p.productLibraryItemId)) return invalid()
   if (value.approvedGenericImageUrl !== null && !approvedImageUrl(value.approvedGenericImageUrl)) return invalid()
   if (value.previewDataUrl !== null && (!text(value.previewDataUrl, 200000) || !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(value.previewDataUrl))) return invalid()
   if (!Array.isArray(value.history) || value.history.length > 50 || value.history.some(h => !object(h) || !text(h.id, 128) || !text(h.actorUserId, 128) || !text(h.action, 32) || !text(h.reason, 1000) || !instant(h.createdAt))) return invalid()
@@ -28,13 +29,14 @@ export function mediaIntent(state: ProductMediaState, reason: string, idempotenc
   mediaPath(state.product.id)
   if (!reason.trim() || !text(reason, 1000)) throw new AdminDisplayError('Enter the reason for this change (up to 1000 characters).', 'Saisissez le motif de la modification, en 1 000 caractères maximum.')
   if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(idempotencyKey)) throw new AdminDisplayError('Review the action before trying again.', 'Vérifiez l’action avant de réessayer.')
-  if (action === 'generic' && (state.product.kind !== 'GenericSealedItem' || !state.approvedGenericImageUrl)) throw new AdminDisplayError('No approved generic image is available for this product.', 'Aucune image standard approuvée n’est disponible pour ce produit.')
+  if (action === 'generic' && (state.product.productLibraryItemId || state.product.kind !== 'GenericSealedItem' || !state.approvedGenericImageUrl)) throw new AdminDisplayError('No approved generic image is available for this product.', 'Aucune image standard approuvée n’est disponible pour ce produit.')
   return { path: mediaPath(state.product.id) + (action === 'generic' ? '/photos' : '/publication'), body: {
     reason: reason.trim(), expectedUpdatedAt: state.product.updatedAt, idempotencyKey,
     ...(action === 'generic' ? { source: 'GenericCatalogReference', catalogImageId: 'standard' } : { status: action }),
   } }
 }
 export function genericUploadIntent(state: ProductMediaState, reason: string, key: string, file: File, approved: boolean): { path: string; body: FormData } {
+  if (state.product.productLibraryItemId) throw new AdminDisplayError('Update the shared image in the Product Library.', 'Mettez à jour l’image partagée dans la bibliothèque de produits.')
   if (state.product.kind !== 'GenericSealedItem') throw new AdminDisplayError('A generic upload cannot replace the required camera photograph.', 'Prenez ce produit en photo avec l’appareil photo.')
   if (!approved) throw new AdminDisplayError('Confirm SEQUO approval of this image for the standard product.', 'Confirmez que SEQUO a approuvé cette image pour le produit standard.')
   if (file.type !== 'image/jpeg' || !/\.jpe?g$/i.test(file.name) || file.size <= 0 || file.size > 8 * 1024 * 1024) throw new AdminDisplayError('Choose a JPEG image of at most 8 MiB.', 'Choisissez une image JPEG de 8 Mio maximum.')

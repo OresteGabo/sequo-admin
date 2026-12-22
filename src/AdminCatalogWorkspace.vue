@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue'
 import AdminIcon from './AdminIcon.vue'
 import CopyableReference from './CopyableReference.vue'
 import { formatAdminCode } from './adminControlCopy'
@@ -9,6 +9,8 @@ import { displayAdminError } from './adminErrors'
 import { adminLanguage, t } from './adminLocale'
 import { referenceText } from './adminReferences'
 import { formatPaymentCfa } from './paymentDisplay'
+
+const ProductLibraryWorkspace = defineAsyncComponent(() => import('./ProductLibraryWorkspace.vue'))
 
 type Shop = { id: string; name: string; status: string }
 type Listing = Record<string, unknown> & {
@@ -21,9 +23,9 @@ type Listing = Record<string, unknown> & {
   outOfStock?: boolean
   bargainingEnabled?: boolean
 }
-type View = { kind: 'shops' | 'search' | 'unassigned' } | { kind: 'shop'; shop: Shop }
+type View = { kind: 'shops' | 'search' | 'unassigned' | 'library' } | { kind: 'shop'; shop: Shop }
 
-const props = defineProps<{ request: AdminControlRequest; refreshKey: number; active: boolean }>()
+const props = defineProps<{ request: AdminControlRequest; refreshKey: number; active: boolean; requestLibraryPhoto: (path: string) => Promise<Blob>; roles: readonly string[] }>()
 const emit = defineEmits<{ openProduct: [listing: Listing]; createProduct: [shop?: Shop] }>()
 const view = ref<View>({ kind: 'shops' })
 const formInput = ref<HTMLInputElement>()
@@ -38,9 +40,11 @@ const failure = ref<(() => string)>()
 const retry = ref(0)
 const shop = computed(() => view.value.kind === 'shop' ? view.value.shop : undefined)
 const browsing = computed(() => view.value.kind === 'shops')
+const library = computed(() => view.value.kind === 'library')
+const libraryVisited = ref(false)
 const needsSearch = computed(() => view.value.kind === 'search' && !filters.value.query)
 const result = computed(() => browsing.value ? shops.value : listings.value)
-const heading = computed(() => shop.value?.name ?? (browsing.value
+const heading = computed(() => library.value ? t('Product Library', 'Bibliothèque de produits') : shop.value?.name ?? (browsing.value
   ? t('Browse by shop', 'Parcourir par boutique')
   : view.value.kind === 'unassigned' ? t('Listings without a shop', 'Produits sans boutique') : t('Find a product', 'Trouver un produit')))
 const searchLabel = computed(() => browsing.value
@@ -50,6 +54,7 @@ const searchLabel = computed(() => browsing.value
 function openView(next: View) {
   if (browsing.value) shopFilters = filters.value
   view.value = next
+  if (next.kind === 'library') libraryVisited.value = true
   filters.value = next.kind === 'shops' ? shopFilters : { query: '', page: 0 }
   draft.value = filters.value.query
   if (next.kind !== 'shops') includeArchived.value = false
@@ -83,7 +88,7 @@ watch([view, filters, includeArchived, retry, () => props.refreshKey, () => prop
   const current = () => activeRequest && props.active &&
     view.value === requestedView && filters.value === requestedFilters && includeArchived.value === requestedArchive
   onCleanup(() => { activeRequest = false })
-  loading.value = props.active && !needsSearch.value
+  loading.value = props.active && !needsSearch.value && !library.value
   if (!loading.value) return
 
   const { query, page } = filters.value
@@ -131,7 +136,7 @@ watch([view, filters, includeArchived, retry, () => props.refreshKey, () => prop
           <CopyableReference :reference="referenceText(shop, 'id', '')" :label="t('Copy merchant reference', 'Copier la référence du commerçant')" plain />
         </p>
       </div>
-      <button type="button" class="primary" @click="emit('createProduct', shop)">
+      <button v-if="!library" type="button" class="primary" @click="emit('createProduct', shop)">
         <span aria-hidden="true">+</span> {{ t('Create product', 'Créer un produit') }}
       </button>
     </div>
@@ -143,8 +148,13 @@ watch([view, filters, includeArchived, retry, () => props.refreshKey, () => prop
         @click="openView({ kind: 'search' })">{{ t('Find a product', 'Trouver un produit') }}</button>
       <button type="button" class="text-button" :aria-current="view.kind === 'unassigned' ? 'page' : undefined"
         @click="openView({ kind: 'unassigned' })">{{ t('Listings without a shop', 'Produits sans boutique') }}</button>
+      <button type="button" class="secondary" :aria-current="library ? 'page' : undefined"
+        @click="openView({ kind: 'library' })">{{ t('Product Library', 'Bibliothèque de produits') }}</button>
     </nav>
 
+    <ProductLibraryWorkspace v-if="libraryVisited" v-show="library" :request="request" :request-photo="requestLibraryPhoto"
+      :roles="roles" :active="active && library" :refresh-key="refreshKey" />
+    <template v-if="!library">
     <form class="catalog-search" @submit.prevent="submitSearch">
       <label class="search-field">
         <AdminIcon name="search" :size="17" />
@@ -226,6 +236,7 @@ watch([view, filters, includeArchived, retry, () => props.refreshKey, () => prop
       {{ t('Catalog results could not be refreshed. Showing the last loaded results.', 'Impossible d’actualiser le catalogue. Les derniers résultats chargés restent affichés.') }}
       <button type="button" class="text-button" @click="retry++">{{ t('Retry', 'Réessayer') }}</button>
     </p>
+    </template>
   </section>
 </template>
 

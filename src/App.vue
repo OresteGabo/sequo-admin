@@ -8,7 +8,7 @@ import { formatAdminCode } from "./adminControlCopy";
 import AdminOrdersWorkspace from "./AdminOrdersWorkspace.vue";
 import type { OrderSummary } from "./orderQueues";
 import AdminErrorBoundary from "./AdminErrorBoundary.vue";
-import { AdminNetworkError, AdminRequestError, appendRequestId, browserIsOnline, displayAdminError, isTemporaryAdminFailure, readAdminJson, responseRequestId, withAdminDeadline } from "./adminErrors";
+import { AdminDisplayError, AdminNetworkError, AdminRequestError, appendRequestId, browserIsOnline, displayAdminError, isTemporaryAdminFailure, readAdminJson, responseRequestId, withAdminDeadline } from "./adminErrors";
 import { pollDelay } from "./adminPolling";
 import { adminOperationsWebSocketUrl, createAdminOperationsRealtime, type AdminOperationsArea } from "./adminOperationsRealtime";
 import { adminLanguage, t } from "./adminLocale";
@@ -1456,6 +1456,7 @@ async function apiRequest<T>(
   retryAfterRefresh = true,
   method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE" = "GET",
   body?: unknown,
+  decode: (response: Response) => Promise<T> = readAdminJson<T>,
 ): Promise<T> {
   const version = sessionVersion;
   const token = accessToken.value;
@@ -1483,7 +1484,7 @@ async function apiRequest<T>(
         const refreshed = token !== accessToken.value || (await refreshSession());
         signal.throwIfAborted();
         if (version !== sessionVersion) throw new Error("session_changed");
-        if (refreshed) return apiRequest<T>(path, false, method, body);
+        if (refreshed) return apiRequest<T>(path, false, method, body, decode);
       }
       if (response.status === 401) {
         clearSession();
@@ -1500,7 +1501,7 @@ async function apiRequest<T>(
         }, async () => token !== accessToken.value || await refreshSession(), retryAfterRefresh && Boolean(refreshToken.value));
         signal.throwIfAborted();
         if (version !== sessionVersion) throw new Error("session_changed");
-        if (diagnostic === "retry") return apiRequest<T>(path, false, method, body);
+        if (diagnostic === "retry") return apiRequest<T>(path, false, method, body, decode);
         if (diagnostic === "unavailable") throw new AdminRequestError(undefined, undefined, responseRequestId(response));
         if (diagnostic === "ended" || diagnostic === "not_admin") {
           clearSession();
@@ -1510,7 +1511,7 @@ async function apiRequest<T>(
           new AdminRequestError(403, "forbidden", responseRequestId(response)));
         }
       }
-      const data = response.status === 204 ? (undefined as T) : await readAdminJson<T>(response);
+      const data = response.status === 204 ? (undefined as T) : await decode(response);
       signal.throwIfAborted();
       if (version !== sessionVersion) throw new Error("session_changed");
       return data;
@@ -1524,6 +1525,20 @@ async function apiRequest<T>(
     if (read) workspaceReads.delete(controller);
     else workspaceWrites--;
   }
+}
+
+async function readProductLibraryPhoto(path: string): Promise<Blob> {
+  return apiRequest<Blob>(path, true, 'GET', undefined, async response => {
+    if (!response.ok) return readAdminJson<Blob>(response)
+    if (response.headers.get('Content-Type')?.split(';')[0]?.trim() !== 'image/jpeg') {
+      throw new AdminDisplayError('The photo is unavailable.', 'La photo est indisponible.')
+    }
+    const image = await response.blob()
+    if (image.size < 1 || image.size > 8 * 1024 * 1024) {
+      throw new AdminDisplayError('The photo is unavailable.', 'La photo est indisponible.')
+    }
+    return image
+  })
 }
 
 async function refreshSession(): Promise<boolean> {
@@ -3991,6 +4006,8 @@ function onWorkspaceLocation() {
             v-if="currentUser && active.id === 'catalog'"
             :key="`${currentUser.id}:catalog`"
             :request="apiRequest"
+            :request-library-photo="readProductLibraryPhoto"
+            :roles="currentUser.roles"
             :refresh-key="controlRefreshKey"
             :active="!workspaceLayer"
             @open-product="openCatalogRiderRecord"
