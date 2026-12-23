@@ -18,6 +18,7 @@ import { referenceText, clearAdminReferenceCache } from "./adminReferences";
 import { readAdminDirectory, type AdminDirectoryPage } from "./adminDirectory";
 import {
   computed,
+  defineAsyncComponent,
   nextTick,
   onMounted,
   onUnmounted,
@@ -53,11 +54,14 @@ import OwnerAppleLinkDialog from "./OwnerAppleLinkDialog.vue";
 import { canManagePersonnel, hasAdminRole, isOwner } from "./adminPermissions";
 import PartnerOnboardingPanel from "./PartnerOnboardingPanel.vue";
 import MerchantReportsPanel from "./MerchantReportsPanel.vue";
+import MerchantShopDetails, { type MerchantShopSummary } from "./MerchantShopDetails.vue";
 import { partnerKinds, type PartnerKind, type PartnerOperation } from "./partnerOnboarding";
 import RelayAdministrationPanel from "./RelayAdministrationPanel.vue";
 import RecordOperationsWorkspace from "./RecordOperationsWorkspace.vue";
 import BusinessPolicyRows from "./BusinessPolicyRows.vue";
 import { readWorkspaceSection, workspacePath, type SectionId } from "./workspaceRoutes";
+
+const MerchantSupportLibraryOffer = defineAsyncComponent(() => import("./MerchantSupportLibraryOffer.vue"));
 
 type Section = {
   id: SectionId;
@@ -70,7 +74,7 @@ type Section = {
 type WorkspaceLayer =
   | { kind: "controls"; control?: string; values?: Record<string, unknown>; deliveryMission?: string }
   | { kind: "user-account"; userId: string; pane: "access" | "profile" }
-  | { kind: "merchant-support-offer"; shop: { id: string; name: string; reference: string } }
+  | { kind: "merchant-support-offer"; mode: "library" | "custom"; shop: MerchantShopSummary & { reference: string } }
   | { kind: "catalog-rider-record"; category: "catalog" | "riders"; id: string; name: string; userId?: string; merchantName?: string; initialPane?: RiderRosterPane | "options" }
   | { kind: "merchant-payouts"; candidatesOnly: boolean }
   | { kind: "grouped-deliveries" | "reports" | "finance" | "commission-override" | "rider-directory" };
@@ -227,18 +231,6 @@ type AdminUserRow = {
   roles: RoleCode[];
 };
 
-type AdminMerchantRow = {
-  id: string;
-  ownerUserId?: string | null;
-  name: string;
-  status: string;
-  supportReference?: string | null;
-  commissionRateBps: number;
-  walletProvider?: string | null;
-  createdAt?: string;
-  updatedAt?: string;
-};
-
 const apiBaseUrl =
   import.meta.env.VITE_SEQUO_API_BASE_URL ??
   (import.meta.env.DEV ? "http://localhost:8080" : "https://api.sequoservice.com");
@@ -321,7 +313,8 @@ const merchantsLoading = ref(false);
 const merchantsError = ref<WorkspaceMessage>("");
 const merchantSearch = ref("");
 const selectedMerchantId = ref("");
-const adminMerchants = ref<AdminMerchantRow[]>([]);
+const catalogShop = ref<MerchantShopSummary>();
+const adminMerchants = ref<MerchantShopSummary[]>([]);
 const merchantPage = ref(0);
 const moreMerchants = ref(false);
 const directoryRequests = { users: 0, merchants: 0 };
@@ -687,6 +680,7 @@ const selectedMerchant = computed(
 );
 function selectSection(section: SectionId, updateLocation = true) {
   dashboardQueue.value = null;
+  catalogShop.value = undefined;
   workspaceLayer.value = null;
   workspaceReturnFocus = null;
   if (localFixtureTarget.value?.category !== section)
@@ -710,7 +704,7 @@ function selectSection(section: SectionId, updateLocation = true) {
       void loadUsers();
       break;
     case "merchants":
-      void loadMerchants();
+    void loadMerchants();
       break;
     case "commissions":
     case "relay":
@@ -1343,7 +1337,7 @@ async function loadDirectory<T>(
 }
 
 function loadMerchants(page = merchantPage.value) {
-  return loadDirectory<AdminMerchantRow>("merchants", { query: merchantSearch.value, page },
+  return loadDirectory<MerchantShopSummary>("merchants", { query: merchantSearch.value, page },
     merchantsLoading, merchantsError, (data) => {
       if (!selectedMerchantId.value && data.page === merchantPage.value) selectedMerchantId.value = selectedMerchant.value?.id ?? "";
       adminMerchants.value = data.items;
@@ -1643,14 +1637,6 @@ function humanize(value?: string | null): string {
     : formatAdminCode(value, adminLanguage.value);
 }
 
-function merchantWalletLabel(value?: string | null): string {
-  if (!value) return w("Not configured");
-  const provider = value.toUpperCase();
-  return ["YAS_TOGO", "MOOV_AFRICA", "KKIAPAY"].includes(provider)
-    ? formatAdminCode(provider, adminLanguage.value)
-    : value;
-}
-
 function humanizeRoles(roles: RoleCode[]): string {
   return roles.map(humanize).join(", ");
 }
@@ -1900,6 +1886,7 @@ const controlRefreshKey = ref(0);
 const serviceControls = ref<InstanceType<typeof OperationsControlPanel> | null>(
   null,
 );
+const merchantLibraryOffer = ref<InstanceType<typeof MerchantSupportLibraryOffer>>();
 const catalogRiderRecord = ref<InstanceType<typeof CatalogRiderRecord>>();
 const groupedDeliveries = ref<InstanceType<typeof ConsolidationPanel>>();
 const deliveryQueue = ref<InstanceType<typeof DeliveryQueue>>();
@@ -1909,7 +1896,7 @@ const recordOperations = ref<InstanceType<typeof RecordOperationsWorkspace>>();
 const commissionOverrides = ref<InstanceType<typeof CommissionOverridePanel>>();
 const relayAdministration = ref<InstanceType<typeof RelayAdministrationPanel> | null>(null);
 const workspaceWorking = computed(() => Boolean(
-  serviceControls.value?.working || catalogRiderRecord.value?.working || groupedDeliveries.value?.busy || commissionOverrides.value?.busy ||
+  serviceControls.value?.working || merchantLibraryOffer.value?.working || catalogRiderRecord.value?.working || groupedDeliveries.value?.busy || commissionOverrides.value?.busy ||
   relayAdministration.value?.handoffWorking,
 ));
 const lastUpdatedAt = ref<Date | null>(null);
@@ -2246,7 +2233,9 @@ const workspaceLayerTitle = computed(() => {
   const layer = workspaceLayer.value;
   if (layer?.kind === "user-account") return t("User account details", "Détails du compte utilisateur");
   if (layer?.kind === "controls" && layer.control === "merchant-memberships") return t("Merchant team", "Équipe du commerçant");
-  if (layer?.kind === "merchant-support-offer") return t("Create an offer", "Créer une offre");
+  if (layer?.kind === "merchant-support-offer") return layer.mode === "library"
+    ? t("Add from the Sequo catalog", "Ajouter depuis le catalogue Sequo")
+    : t("Create an offer", "Créer une offre");
   if (layer?.kind === "catalog-rider-record")
     return layer.name || (layer.category === "catalog" ? t("Product details", "Détails du produit") : t("Rider details", "Détails du livreur"));
   if (layer?.kind === "rider-directory") return t("Rider directory", "Répertoire des livreurs");
@@ -2280,6 +2269,20 @@ function showWorkspaceLayer(layer: WorkspaceLayer) {
     void loadSection(activeSection.value);
   if (layer.kind === "merchant-payouts") void loadSection("payments");
   void nextTick(() => workspaceLayerHeading.value?.focus());
+}
+
+function openMerchantListings(shop: MerchantShopSummary) {
+  if (workspaceWorking.value) return;
+  selectSection("catalog");
+  catalogShop.value = shop;
+}
+
+function openMerchantSupportOffer(shop: MerchantShopSummary, mode: "library" | "custom") {
+  showWorkspaceLayer({
+    kind: "merchant-support-offer",
+    mode,
+    shop: { ...shop, reference: shop.supportReference || referenceText(shop, "id", "") },
+  });
 }
 
 function openWorkspaceTools() {
@@ -3717,7 +3720,7 @@ function onWorkspaceLocation() {
                   class="secondary"
                   type="button"
                   :aria-disabled="merchantsLoading"
-                  @click="!merchantsLoading && loadMerchants()"
+                  @click="!merchantsLoading && refreshWorkspace()"
                 >
                   <AdminIcon name="refresh" :size="16" :class="{ spinning: merchantsLoading }" />
                   {{ w("Refresh") }}
@@ -3772,77 +3775,15 @@ function onWorkspaceLocation() {
                   <span>{{ humanize(merchant.status) }}</span>
                 </button>
               </div>
-              <aside v-if="selectedMerchant" class="detail-card record-preview" tabindex="-1" :aria-label="w('Merchant detail')">
-                <p class="eyebrow">{{ w("Merchant detail") }}</p>
-                <h3>{{ selectedMerchant.name }}</h3>
-                <p v-if="referenceText(selectedMerchant, 'id', '')" class="subtle">
-                  <CopyableReference plain :reference="referenceText(selectedMerchant, 'id', '')"
-                    :label="t('Copy merchant reference', 'Copier la référence du commerçant')" />
-                </p>
-                <button
-                  class="text-button"
-                  type="button"
-                  @click="
-                    openService('merchants', 'merchant-store-settings', {
-                      merchantId: selectedMerchant.id,
-                    })
-                  "
-                >
-                  {{ w("Manage store") }}<AdminIcon
-                    name="chevron_right"
-                    :size="14"
-                  /></button
-                ><button
-                  class="text-button"
-                  type="button"
-                  @click="
-                    openService('users', 'merchant-memberships', {
-                      merchantId: selectedMerchant.id,
-                    })
-                  "
-                >
-                  {{ canManagePartnerPersonnel ? w("Manage team") : t("View team", "Voir l’équipe") }}<AdminIcon name="chevron_right" :size="14" />
-                </button>
-                <dl>
-                  <div v-if="selectedMerchant.supportReference">
-                    <dt>{{ t("Shop support reference", "Référence de la boutique pour l’assistance") }}</dt>
-                    <dd>
-                      <CopyableReference plain :reference="selectedMerchant.supportReference"
-                        :label="t('Copy shop support reference', 'Copier la référence de la boutique pour l’assistance')" />
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>{{ w("Owner") }}</dt>
-                    <dd>
-                      <CopyableReference plain :reference="referenceText(selectedMerchant, 'ownerUserId', '')"
-                        :label="t('Copy owner account reference', 'Copier la référence du compte du propriétaire')">
-                        <template #empty>{{ referenceText(selectedMerchant, 'ownerUserId') }}</template>
-                      </CopyableReference>
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>{{ w("Wallet") }}</dt>
-                    <dd>
-                      {{ merchantWalletLabel(selectedMerchant.walletProvider) }}
-                    </dd>
-                  </div>
-                </dl>
-                <button v-if="selectedMerchant.ownerUserId" class="text-button" type="button"
-                  @click="openUserAccount(selectedMerchant.ownerUserId)">
-                  {{ t("View owner account", "Voir le compte du propriétaire") }}<AdminIcon name="chevron_right" :size="14" />
-                </button>
-                <section v-if="currentUser?.active && hasAdminRole(currentUser.roles, 'ADMIN')"
-                  class="merchant-support-actions" aria-labelledby="merchant-support-title">
-                  <h4 id="merchant-support-title">{{ t("Shop support", "Assistance boutique") }}</h4>
-                  <button class="text-button" type="button"
-                    @click="showWorkspaceLayer({ kind: 'merchant-support-offer', shop: {
-                      id: selectedMerchant.id, name: selectedMerchant.name,
-                      reference: selectedMerchant.supportReference || referenceText(selectedMerchant, 'id', ''),
-                    } })">
-                    {{ t("Create an offer", "Créer une offre") }}<AdminIcon name="chevron_right" :size="14" />
-                  </button>
-                </section>
-              </aside>
+              <MerchantShopDetails v-if="selectedMerchant"
+                :merchant="selectedMerchant" :request="apiRequest"
+                :refresh-key="controlRefreshKey" :can-manage-team="canManagePartnerPersonnel"
+                :can-assist="Boolean(currentUser?.active && hasAdminRole(currentUser.roles, 'ADMIN'))"
+                @open-listings="openMerchantListings(selectedMerchant)"
+                @open-store="openService('merchants', 'merchant-store-settings', { merchantId: selectedMerchant.id })"
+                @open-team="openService('users', 'merchant-memberships', { merchantId: selectedMerchant.id })"
+                @open-owner="openUserAccount"
+                @assist="mode => selectedMerchant && openMerchantSupportOffer(selectedMerchant, mode)" />
             </div>
           </article>
 
@@ -4028,13 +3969,14 @@ function onWorkspaceLocation() {
           />
           <AdminCatalogWorkspace
             v-if="currentUser && active.id === 'catalog'"
-            :key="`${currentUser.id}:catalog`"
+            :key="`${currentUser.id}:catalog:${catalogShop?.id ?? ''}`"
             :request="apiRequest"
             :request-library-photo="readProductLibraryPhoto"
             :request-library-template="readProductLibraryCsvTemplate"
             :roles="currentUser.roles"
             :refresh-key="controlRefreshKey"
             :active="!workspaceLayer"
+            :initial-shop="catalogShop"
             @open-product="openCatalogRiderRecord"
           />
           <RiderRoster
@@ -4098,25 +4040,32 @@ function onWorkspaceLocation() {
               @changed="onControlChanged"
             />
             <template v-else-if="workspaceLayer.kind === 'merchant-support-offer' && currentUser">
-              <p class="subtle">
-                {{ t("Shop", "Boutique") }} · <strong>{{ workspaceLayer.shop.name }}</strong>
-                <template v-if="workspaceLayer.shop.reference"> · {{ workspaceLayer.shop.reference }}</template>
-              </p>
-              <OperationsControlPanel
-                ref="serviceControls"
-                :key="workspaceLayerKey"
-                category="catalog"
-                :request="apiRequest"
-                :actor-id="currentUser.id"
-                :roles="currentUser.roles"
-                :control-ids="['merchant-support-offer']"
-                initial-control="merchant-support-offer"
-                initial-action="create"
-                :record-values="{ merchantId: workspaceLayer.shop.id }"
-                action-only
-                tool-layer
+              <MerchantSupportLibraryOffer v-if="workspaceLayer.mode === 'library'"
+                ref="merchantLibraryOffer" :key="workspaceLayerKey" :shop="workspaceLayer.shop"
+                :api-base-url="apiBaseUrl" :request="apiRequest"
                 @changed="onControlChanged"
-              />
+                @open-listings="openMerchantListings(workspaceLayer.shop)" />
+              <template v-else>
+                <p class="subtle">
+                  {{ t("Shop", "Boutique") }} · <strong>{{ workspaceLayer.shop.name }}</strong>
+                  <template v-if="workspaceLayer.shop.reference"> · {{ workspaceLayer.shop.reference }}</template>
+                </p>
+                <OperationsControlPanel
+                  ref="serviceControls"
+                  :key="workspaceLayerKey"
+                  category="catalog"
+                  :request="apiRequest"
+                  :actor-id="currentUser.id"
+                  :roles="currentUser.roles"
+                  :control-ids="['merchant-support-offer']"
+                  initial-control="merchant-support-offer"
+                  initial-action="create"
+                  :record-values="{ merchantId: workspaceLayer.shop.id }"
+                  action-only
+                  tool-layer
+                  @changed="onControlChanged"
+                />
+              </template>
             </template>
             <CatalogRiderRecord
               v-else-if="workspaceLayer.kind === 'catalog-rider-record' && currentUser"
@@ -4301,14 +4250,6 @@ function onWorkspaceLocation() {
 .merchant-heading-actions :deep(button) {
   min-height: 31px;
   font-size: 12px;
-}
-.merchant-support-actions {
-  margin-block-start: 14px;
-  padding-block-start: 12px;
-  border-top: 1px solid var(--border);
-}
-.merchant-support-actions h4 {
-  margin: 0 0 4px;
 }
 button[aria-disabled="true"] {
   opacity: 0.5;

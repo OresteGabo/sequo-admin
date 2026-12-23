@@ -11,10 +11,12 @@ const assetTypes = { '.js': 'text/javascript', '.css': 'text/css', '.svg': 'imag
 const shopPath = '/api/admin/web/merchants/search'
 const listingPath = '/api/admin/web/catalog/listings'
 const productPath = '/api/catalog/products'
+const libraryPath = '/api/admin/web/catalog/packaged-items'
 const token = 'fixture-catalog-operations'
 const requests = []
 const errors = []
 const createdOffers = []
+const assistedOffers = []
 const shops = [
   { id: 'fixture-shop-north', name: 'Marché du Nord', status: 'ACTIVE', commissionRateBps: 1500, publicReference: encodeReference('MERCHANT', '000041') },
   { id: 'fixture-shop-south', name: 'Cuisine du Sud', status: 'ACTIVE', commissionRateBps: 1500, publicReference: encodeReference('MERCHANT', '000042') },
@@ -26,6 +28,19 @@ const products = [
   fixtureProduct('fixture-archived-south', 'Ancienne recette', south, 2100, '000045', 'ARCHIVED'),
   fixtureProduct('fixture-sequo-product', 'Boîte Sequo', null, 1300, '000046'),
 ]
+const singlePack = fixturePack('fixture-single-water', 'Eau de source démo 500 mL', 'BOTTLE', 1)
+const cartonPack = fixturePack('fixture-carton-water', 'Carton démo 12 × 500 mL', 'CARTON', 12)
+const draftPack = { ...fixturePack('fixture-draft-water', 'Article de test non publié', 'BOTTLE', 1), status: 'DRAFT' }
+
+function fixturePack(id, name, packType, packCount) {
+  const imageId = 'fixture-approved-cover'
+  return {
+    id, name, nameFr: name, brand: 'Source Démo', variant: 'Plate · PET', status: 'PUBLISHED',
+    category: 'grocery', packType, packCount, netQuantity: 500, netUnit: 'ML',
+    imageUrl: `/api/catalog/packaged-items/${id}/images/${imageId}`,
+    revision: 1, requirements: [], images: [{ id: imageId, status: 'APPROVED', cover: true }],
+  }
+}
 
 function fixtureProduct(id, name, shop, priceCfa, sequence, status = 'ACTIVE') {
   return {
@@ -62,6 +77,12 @@ const server = http.createServer(async (req, res) => {
   const json = (body, status = 200) => res.writeHead(status, {
     'content-type': 'application/json', 'cache-control': 'no-store',
   }).end(JSON.stringify(body))
+  const packCover = [singlePack, cartonPack].find(pack => pathname === pack.imageUrl)
+  if (packCover) {
+    const coverFile = packCover === singlePack ? process.env.MERCHANT_FIXTURE_BOTTLE_IMAGE : process.env.MERCHANT_FIXTURE_CARTON_IMAGE
+    if (coverFile) return res.writeHead(200, { 'content-type': 'image/jpeg' }).end(fs.readFileSync(coverFile))
+    return res.writeHead(200, { 'content-type': 'image/png' }).end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAAAAgAB48oaiwAAAABJRU5ErkJggg==', 'base64'))
+  }
   if (pathname === '/api/admin-auth/development-access') return json({ enabled: false })
   if (req.headers.authorization !== `Bearer ${token}`) return json({ message: 'Fixture session missing' }, 401)
   if (pathname === '/api/auth/me') {
@@ -73,6 +94,36 @@ const server = http.createServer(async (req, res) => {
   if (pathname === '/api/admin/web/orders') return json([])
   if (pathname === shopPath) {
     return json(directoryPage(shops.filter(shop => matches(query.q, shop.name, shop.publicReference)), query))
+  }
+  const storeShop = shops.find(shop => pathname === `/api/admin/web/merchants/${shop.id}/store`)
+  if (storeShop) {
+    return json({
+      merchantId: storeShop.id, configured: true, timezone: 'Africa/Lome', open: true, acceptingOrders: true,
+      openingHours: [], temporaryExceptions: [], temporaryClosure: null, closureReason: null, openStatus: 'OPEN',
+      updatedAt: '2026-03-05T13:00:00Z', canAcceptOrders: true, history: [],
+    })
+  }
+  if (pathname === '/api/catalog/categories') return json([{ key: 'grocery', title: 'Grocery' }])
+  if (pathname === libraryPath) {
+    const packs = [singlePack, cartonPack, draftPack].filter(pack =>
+      (!query.status || pack.status === query.status) && matches(query.q, pack.name, pack.brand))
+    return json(directoryPage(packs, query))
+  }
+  const exactPack = [singlePack, cartonPack].find(pack => pathname === `${libraryPath}/${pack.id}`)
+  if (exactPack) return json(exactPack)
+  const assistedShop = shops.find(shop => pathname === `/api/admin/web/merchants/${shop.id}/catalog/offers`)
+  if (assistedShop && method === 'POST') {
+    let raw = ''
+    for await (const chunk of req) raw += chunk
+    const body = JSON.parse(raw)
+    if (!body.idempotencyKey || body.merchantId || body.productLibraryItemId !== cartonPack.id) return json({ message: 'Unexpected shop or pack' }, 400)
+    const offer = {
+      ...fixtureProduct('fixture-assisted-carton', cartonPack.name, assistedShop, body.basePriceCfa, '000048', 'INACTIVE'),
+      productLibraryItemId: cartonPack.id, outOfStock: body.outOfStock,
+    }
+    assistedOffers.push({ shopId: assistedShop.id, body })
+    products.push(offer)
+    return json(offer)
   }
   if (pathname === listingPath) {
     if (!query.q && !query.merchantId && query.unassigned !== 'true') {
@@ -268,13 +319,14 @@ async function verify() {
     const shopRow = await page.waitForFunction(name => [...document.querySelectorAll('.merchant-row.selectable-row')]
       .find(row => row.getClientRects().length && row.textContent.includes(name)), {}, south.name)
     await shopRow.asElement().click()
-    await page.waitForFunction(name => document.querySelector('.merchant-support-actions')?.parentElement?.querySelector('h3')?.textContent === name, {}, south.name)
+    await page.waitForFunction(name => document.querySelector('.merchant-shop-detail h3')?.textContent === name, {}, south.name)
     await waitForText(page, 'Assistance boutique')
+    await waitForText(page, 'Accepte les commandes')
     if (process.env.MERCHANT_SUPPORT_FIXTURE_SCREENSHOT) {
       await page.mouse.move(8, 8)
       await page.screenshot({ path: process.env.MERCHANT_SUPPORT_FIXTURE_SCREENSHOT })
     }
-    await button(page, 'Créer une offre').click()
+    await button(page, 'Créer une offre manuellement').click()
     await page.waitForSelector('.action-form', { visible: true })
     await page.waitForFunction(name => document.querySelector('.workspace-layer')?.innerText.includes(name), {}, south.name)
     assert.equal(await page.$('.action-form .reference-input'), null, 'The support form locks the selected shop')
@@ -283,7 +335,7 @@ async function verify() {
     await page.waitForSelector('.action-form', { hidden: true })
     assert.deepEqual(createdOffers, [], 'Opening and closing the support form does not create an offer')
 
-    await button(page, 'Créer une offre').click()
+    await button(page, 'Créer une offre manuellement').click()
     await page.locator('.action-form input[type="text"][required]').fill('Offre de test')
     await page.locator('.action-form input[type="number"]').fill('1400')
     await button(page, 'Examiner l’action').click()
@@ -297,8 +349,38 @@ async function verify() {
     assert.deepEqual(createdOffers, [{
       merchantId: south.id, name: 'Offre de test', kind: 'SellerSpecific', status: 'INACTIVE', basePriceCfa: 1400,
     }])
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('.workspace-layer', { hidden: true })
+    await Promise.all([
+      waitForApi(page, libraryPath, query => query.get('status') === 'PUBLISHED'),
+      button(page, 'Ajouter depuis le catalogue Sequo').click(),
+    ])
+    await waitForText(page, cartonPack.name)
+    assert.equal((await page.$eval('.workspace-layer', element => element.innerText)).includes(draftPack.name), false)
+    if (process.env.MERCHANT_LIBRARY_FIXTURE_SCREENSHOT) await page.screenshot({ path: process.env.MERCHANT_LIBRARY_FIXTURE_SCREENSHOT })
+    const cartonChoice = await page.waitForFunction(name => [...document.querySelectorAll('.support-pack-choice')]
+      .find(choice => choice.textContent.includes(name)), {}, cartonPack.name)
+    await cartonChoice.asElement().click()
+    await page.locator('.support-offer-form input').fill('2400')
+    await page.select('.support-offer-form select', 'out-of-stock')
+    await button(page, 'Vérifier l’offre').click()
+    await waitForText(page, 'Confirmer l’offre inactive')
+    assert.deepEqual(assistedOffers, [], 'Reviewing the exact pack does not create an offer')
+    if (process.env.MERCHANT_REVIEW_FIXTURE_SCREENSHOT) await page.screenshot({ path: process.env.MERCHANT_REVIEW_FIXTURE_SCREENSHOT })
+    await button(page, 'Créer l’offre inactive').click()
+    await waitForText(page, 'Offre inactive créée')
+    assert.equal(assistedOffers.length, 1)
+    const [{ shopId, body: { idempotencyKey, ...offerFields } }] = assistedOffers
+    assert.ok(idempotencyKey)
+    assert.equal(shopId, south.id)
+    assert.deepEqual(offerFields, { productLibraryItemId: cartonPack.id, basePriceCfa: 2400, outOfStock: true })
+    await Promise.all([
+      waitForApi(page, listingPath, query => query.get('merchantId') === south.id && query.get('includeArchived') === 'true'),
+      button(page, 'Voir les offres de la boutique').click(),
+    ])
+    await visibleRow(page, cartonPack.name)
     assert.deepEqual(errors, [])
-    console.log('PASS catalog browse and product library, exact product details, shop-scoped support creation, English and French')
+    console.log('PASS catalog browse and product library, merchant details, shop-scoped manual and exact-pack support creation, English and French')
   } finally {
     await browser?.close()
     server.closeAllConnections()

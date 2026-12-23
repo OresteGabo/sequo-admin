@@ -25,14 +25,14 @@ type Listing = Record<string, unknown> & {
 }
 type View = { kind: 'shops' | 'search' | 'unassigned' | 'library' } | { kind: 'shop'; shop: Shop }
 
-const props = defineProps<{ request: AdminControlRequest; refreshKey: number; active: boolean; requestLibraryPhoto: (path: string) => Promise<Blob>; requestLibraryTemplate: () => Promise<Blob>; roles: readonly string[] }>()
+const props = defineProps<{ request: AdminControlRequest; refreshKey: number; active: boolean; requestLibraryPhoto: (path: string) => Promise<Blob>; requestLibraryTemplate: () => Promise<Blob>; roles: readonly string[]; initialShop?: Shop }>()
 const emit = defineEmits<{ openProduct: [listing: Listing] }>()
-const view = ref<View>({ kind: 'shops' })
+const view = ref<View>(props.initialShop ? { kind: 'shop', shop: props.initialShop } : { kind: 'shops' })
 const formInput = ref<HTMLInputElement>()
 const draft = ref('')
 const filters = ref({ query: '', page: 0 })
 let shopFilters = filters.value
-const includeArchived = ref(false)
+const includeArchived = ref(Boolean(props.initialShop))
 const shops = ref<AdminDirectoryPage<Shop>>()
 const listings = ref<AdminDirectoryPage<Listing>>()
 const loading = ref(false)
