@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import AdminIcon from './AdminIcon.vue'
 import { catalogCategoryTitle } from './adminCatalog'
 import CopyableReference from './CopyableReference.vue'
@@ -17,19 +17,15 @@ import {
   type LibraryBrand, type LibraryCategory, type LibraryFamily, type LibraryPack, type PackFilters, type PackFormDraft,
 } from './adminPackagedItems'
 
-const ProductLibraryCsvImport = defineAsyncComponent(() => import('./ProductLibraryCsvImport.vue'))
-
 const props = defineProps<{
   request: AdminControlRequest
   requestPhoto: (path: string) => Promise<Blob>
-  requestTemplate: () => Promise<Blob>
   roles: readonly string[]
   refreshKey: number
   active: boolean
 }>()
-const tab = ref<'items' | 'brands' | 'requests' | 'offer-links' | 'csv-import'>('items')
+const tab = ref<'items' | 'brands' | 'requests' | 'offer-links'>('items')
 const offerReviewVisited = ref(false)
-const csvImportVisited = ref(false)
 const canEdit = computed(() => hasAdminRole(props.roles, 'ADMIN'))
 const canPublish = computed(() => hasAdminRole(props.roles, 'STAFF_MANAGER'))
 const queryInput = ref<HTMLInputElement>()
@@ -81,7 +77,6 @@ function selectTab(next: typeof tab.value) {
   opening.value = ''
   openGeneration++
   if (next === 'offer-links') offerReviewVisited.value = true
-  if (next === 'csv-import') csvImportVisited.value = true
   tab.value = next
 }
 
@@ -188,8 +183,6 @@ function prepareDraft(seed?: Partial<PackFormDraft>) {
         <button type="button" class="secondary" :aria-current="tab === 'requests' ? 'page' : undefined" @click="selectTab('requests')">{{ t('Missing item requests', 'Demandes d’articles manquants') }}</button>
         <button v-if="canEdit" type="button" class="secondary" :aria-current="tab === 'offer-links' ? 'page' : undefined"
           @click="selectTab('offer-links')">{{ t('Review offer links', 'Vérifier les liens d’offres') }}</button>
-        <button v-if="canEdit" type="button" class="secondary" :aria-current="tab === 'csv-import' ? 'page' : undefined"
-          @click="selectTab('csv-import')">{{ t('CSV import', 'Import CSV') }}</button>
       </nav>
       <template v-if="tab === 'items'">
         <div class="section-caption library-heading">
@@ -290,9 +283,6 @@ function prepareDraft(seed?: Partial<PackFormDraft>) {
         :brands="brands" :categories="categories" :families="families" :more-brands="moreBrands"
         @load-more-brands="loadMoreBrands" @changed="retry++" />
     </template>
-    <ProductLibraryCsvImport v-if="csvImportVisited && canEdit" v-show="!editor && tab === 'csv-import'"
-      :request="request" :request-template="requestTemplate" :can-apply="canPublish"
-      :categories="categories" :families="families" @changed="retry++" />
   </div>
 </template>
 

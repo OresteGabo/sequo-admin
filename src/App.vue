@@ -1536,18 +1536,6 @@ async function readProductLibraryPhoto(path: string): Promise<Blob> {
   }, 'image/jpeg')
 }
 
-async function readProductLibraryCsvTemplate(): Promise<Blob> {
-  const { packagedCsvTemplatePath, maximumPackCsvBytes } = await import('./adminProductLibraryCsv')
-  return apiRequest<Blob>(packagedCsvTemplatePath, true, 'GET', undefined, async response => {
-    if (!response.ok) return readAdminJson<Blob>(response)
-    const unavailable = () => new AdminDisplayError('The CSV template is unavailable.', 'Le modèle CSV est indisponible.')
-    if (response.headers.get('Content-Type')?.split(';')[0]?.trim().toLowerCase() !== 'text/csv') throw unavailable()
-    const file = await response.blob()
-    if (!file.size || file.size > maximumPackCsvBytes) throw unavailable()
-    return file
-  }, 'text/csv')
-}
-
 async function refreshSession(): Promise<boolean> {
   const version = sessionVersion;
   if (refreshInFlight) {
@@ -3979,7 +3967,6 @@ function onWorkspaceLocation() {
             :key="`${currentUser.id}:catalog:${catalogShop?.id ?? ''}`"
             :request="apiRequest"
             :request-library-photo="readProductLibraryPhoto"
-            :request-library-template="readProductLibraryCsvTemplate"
             :roles="currentUser.roles"
             :refresh-key="controlRefreshKey"
             :active="!workspaceLayer"

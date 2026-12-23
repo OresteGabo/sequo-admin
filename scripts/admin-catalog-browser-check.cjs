@@ -522,6 +522,8 @@ async function verify() {
 
     await button(page, 'Product Library').click()
     await waitForText(page, 'New packaged item')
+    const libraryTabs = await page.$$eval('.library-tabs button', buttons => buttons.map(button => button.textContent.trim()))
+    assert.deepEqual(libraryTabs, ['Packaged items', 'Brands', 'Missing item requests', 'Review offer links'])
     await visibleRow(page, singlePack.name)
     await page.locator('.library-filters input[type="search"]').fill('No such pack')
     await page.locator('.library-filters button[type="submit"]').click()

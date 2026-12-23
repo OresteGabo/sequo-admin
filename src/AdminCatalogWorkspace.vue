@@ -33,7 +33,6 @@ const props = defineProps<{
   refreshKey: number
   active: boolean
   requestLibraryPhoto: (path: string) => Promise<Blob>
-  requestLibraryTemplate: () => Promise<Blob>
   roles: readonly string[]
   initialShop?: CatalogShop
   canAddShop?: boolean
@@ -264,7 +263,7 @@ watch([view, filters, includeArchived, retry, () => props.refreshKey, () => prop
         @click="openView({ kind: 'library' })">{{ t('Product Library', 'Bibliothèque de produits') }}</button>
     </nav>
 
-    <ProductLibraryWorkspace v-if="libraryVisited" v-show="library" :request="request" :request-photo="requestLibraryPhoto" :request-template="requestLibraryTemplate"
+    <ProductLibraryWorkspace v-if="libraryVisited" v-show="library" :request="request" :request-photo="requestLibraryPhoto"
       :roles="roles" :active="active && library" :refresh-key="refreshKey" />
     <template v-if="!library">
       <div class="catalog-heading">
