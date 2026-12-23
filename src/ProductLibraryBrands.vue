@@ -67,13 +67,15 @@ async function write(operation: NonNullable<typeof pending.value>) {
 
 function saveBrand() {
   const current = editing.value
-  if (!props.canEdit || !current || !name.value.trim() || !reason.value.trim() || busy.value || pending.value) return
+  if (!props.canEdit || !current || !name.value.trim() || busy.value || pending.value) return
   const created = current === 'new'
+  if (!created && !reason.value.trim()) return
   try {
     void write({
       path: created ? packagedBrandsPath : `${packagedBrandsPath}/${encodeURIComponent(current.id)}`,
       method: created ? 'POST' : 'PATCH',
-      body: libraryBrandWrite(name.value, aliases.value, reason.value, crypto.randomUUID(), created ? undefined : current.revision),
+      body: libraryBrandWrite(name.value, aliases.value, crypto.randomUUID(),
+        created ? undefined : { reason: reason.value, revision: current.revision }),
     })
   } catch (error) {
     failure.value = libraryError(error, t('Check the brand details.', 'Vérifiez les données de la marque.'))
@@ -92,9 +94,11 @@ function saveBrand() {
       <h4>{{ editing === 'new' ? t('New brand', 'Nouvelle marque') : editing.name }}</h4>
       <label>{{ t('Brand name', 'Nom de la marque') }}<input v-model="name" maxlength="120" required :disabled="Boolean(pending)" /></label>
       <label>{{ t('Aliases, one per line', 'Alias, un par ligne') }}<textarea v-model="aliases" maxlength="2000" rows="3" :disabled="Boolean(pending)" /></label>
-      <label>{{ t('Reason for change', 'Motif de la modification') }}<input v-model="reason" maxlength="500" required :disabled="Boolean(pending)" /></label>
+      <label v-if="editing !== 'new'">{{ t('Reason for change', 'Motif de la modification') }}
+        <input v-model="reason" maxlength="500" required :disabled="Boolean(pending)" />
+      </label>
       <div class="brand-actions">
-        <button type="submit" class="primary" :disabled="busy || Boolean(pending)">{{ t('Save brand', 'Enregistrer la marque') }}</button>
+        <button type="submit" class="primary" :disabled="busy || Boolean(pending) || !name.trim() || (editing !== 'new' && !reason.trim())">{{ t('Save brand', 'Enregistrer la marque') }}</button>
         <button v-if="pending && !busy" type="button" class="secondary" @click="write(pending)">{{ t('Retry same request', 'Relancer la même demande') }}</button>
         <button type="button" class="text-button" :disabled="busy || Boolean(pending)" @click="editing = null">{{ t('Cancel', 'Annuler') }}</button>
       </div>

@@ -61,7 +61,6 @@ const brandPicker = ref<HTMLSelectElement>()
 const brandNameInput = ref<HTMLInputElement>()
 const brandName = ref('')
 const brandAliases = ref('')
-const brandReason = ref('')
 const brandFailure = ref('')
 const pendingBrand = ref<ReturnType<typeof libraryBrandWrite> | null>(null)
 const addingFamily = ref(false)
@@ -318,7 +317,6 @@ function clearBrandForm() {
   addingBrand.value = false
   brandName.value = ''
   brandAliases.value = ''
-  brandReason.value = ''
   brandFailure.value = ''
 }
 
@@ -341,9 +339,9 @@ function cancelBrandCreation() {
 
 function submitBrand() {
   if (!props.canEdit || !editingExactPack.value || draft.value.unbranded || locked.value ||
-      !brandName.value.trim() || !brandReason.value.trim()) return
+      !brandName.value.trim()) return
   try {
-    void createBrand(libraryBrandWrite(brandName.value, brandAliases.value, brandReason.value, crypto.randomUUID()))
+    void createBrand(libraryBrandWrite(brandName.value, brandAliases.value, crypto.randomUUID()))
   } catch (error) {
     brandFailure.value = libraryError(error, t('Check the brand details.', 'Vérifiez les données de la marque.'))
   }
@@ -502,12 +500,9 @@ function changePublication(action: 'publish' | 'retire') {
               <label>{{ t('Brand aliases (optional, one per line)', 'Alias de la marque (facultatifs, un par ligne)') }}
                 <textarea v-model="brandAliases" maxlength="2000" rows="2" />
               </label>
-              <label>{{ t('Reason for creating the brand', 'Motif de la création') }}
-                <input v-model="brandReason" maxlength="500" required />
-              </label>
               <p v-if="brandFailure" class="error-text" role="alert">{{ brandFailure }}</p>
               <div class="pack-brand-actions">
-                <button type="submit" class="primary" :disabled="!brandName.trim() || !brandReason.trim()">
+                <button type="submit" class="primary" :disabled="!brandName.trim()">
                   {{ t('Create and select', 'Créer et sélectionner') }}
                 </button>
                 <button type="button" class="text-button" @click="cancelBrandCreation">

@@ -73,7 +73,7 @@ async function run() {
     await brandPicker.selectOption({ label: 'Créer une marque' })
     const brand = 'Fixture source ' + labelSuffix
     await label('Nom de la marque').fill(brand)
-    await label('Motif de la création').fill(reason)
+    assert.equal(await label('Motif de la création').count(), 0)
     const createdBrand = await post('/api/admin/web/catalog/packaged-brands', () => button('Créer et sélectionner').click())
     await brandPicker.locator('option:checked').filter({ hasText: brand }).waitFor({ state: 'attached' })
     assert.equal(await brandPicker.inputValue(), createdBrand.id)

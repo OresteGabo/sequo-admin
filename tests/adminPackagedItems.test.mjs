@@ -2,9 +2,21 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setAdminLanguage } from '../src/adminLocale.ts'
 import {
-  displayPackSummary, libraryError, libraryPage, packDraft, packSearch, packWrite, publishRequirement,
+  displayPackSummary, libraryBrandWrite, libraryError, libraryPage, packDraft, packSearch, packWrite, publishRequirement,
 } from '../src/adminPackagedItems.ts'
 import { AdminRequestError } from '../src/adminErrors.ts'
+
+test('brand creation omits the audit reason while edits send the reason and revision', () => {
+  const name = ' Inyange '
+  const aliases = ' Inyange Water\nInyange Water '
+  assert.deepEqual(libraryBrandWrite(name, aliases, 'create-brand'), {
+    name: 'Inyange', aliases: ['Inyange Water'], idempotencyKey: 'create-brand',
+  })
+  assert.deepEqual(libraryBrandWrite(name, aliases, 'edit-brand', { reason: ' Correct a spelling ', revision: 3 }), {
+    name: 'Inyange', aliases: ['Inyange Water'], idempotencyKey: 'edit-brand',
+    reason: 'Correct a spelling', expectedRevision: 3,
+  })
+})
 
 test('pack writes preserve a leading-zero barcode and omit shop commercial fields', () => {
   const draft = { ...packDraft(), nameFr: 'Eau plate', packCount: '12', packType: 'BOTTLE',

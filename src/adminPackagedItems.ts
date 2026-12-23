@@ -143,10 +143,10 @@ export function packWrite(draft: PackFormDraft, reason: string, key: string, rev
   }
 }
 
-export function libraryBrandWrite(name: string, aliases: string, reason: string, key: string, revision?: number) {
+export function libraryBrandWrite(name: string, aliases: string, key: string, edit?: { reason: string; revision: number }) {
   return {
-    name: name.trim(), aliases: libraryAliases(aliases), reason: reason.trim(), idempotencyKey: key,
-    ...(revision === undefined ? {} : { expectedRevision: revision }),
+    name: name.trim(), aliases: libraryAliases(aliases), idempotencyKey: key,
+    ...(edit ? { reason: edit.reason.trim(), expectedRevision: edit.revision } : {}),
   }
 }
 
