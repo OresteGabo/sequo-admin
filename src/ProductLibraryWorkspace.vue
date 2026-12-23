@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import AdminIcon from './AdminIcon.vue'
 import { catalogCategoryTitle } from './adminCatalog'
 import CopyableReference from './CopyableReference.vue'
+import ProductLibraryCategoryGuide from './ProductLibraryCategoryGuide.vue'
 import ProductLibraryEditor from './ProductLibraryEditor.vue'
 import ProductLibraryBrands from './ProductLibraryBrands.vue'
 import ProductLibraryRequests from './ProductLibraryRequests.vue'
@@ -40,6 +41,7 @@ const loading = ref(false)
 const readError = ref('')
 const retry = ref(0)
 const categories = ref<LibraryCategory[]>([])
+const categoryGuide = ref<InstanceType<typeof ProductLibraryCategoryGuide>>()
 const families = ref<LibraryFamily[]>([])
 const brands = ref<LibraryBrand[]>([])
 const directoryError = ref('')
@@ -175,15 +177,22 @@ function prepareDraft(seed?: Partial<PackFormDraft>) {
       :can-edit="canEdit" :can-publish="canPublish" @load-more-brands="loadMoreBrands"
       @family-created="family => families = [...families.filter(value => value.id !== family.id), family]"
       @brand-created="brand => brands = [brand, ...brands.filter(value => value.id !== brand.id)]"
+      @category-guide="categoryGuide?.open($event)"
       @close="closeEditor" @saved="retry++" />
     <template v-else>
-      <nav class="library-tabs" :aria-label="t('Product Library views', 'Vues de la bibliothèque de produits')">
-        <button type="button" class="secondary" :aria-current="tab === 'items' ? 'page' : undefined" @click="selectTab('items')">{{ t('Packaged items', 'Articles emballés') }}</button>
-        <button type="button" class="secondary" :aria-current="tab === 'brands' ? 'page' : undefined" @click="selectTab('brands')">{{ t('Brands', 'Marques') }}</button>
-        <button type="button" class="secondary" :aria-current="tab === 'requests' ? 'page' : undefined" @click="selectTab('requests')">{{ t('Missing item requests', 'Demandes d’articles manquants') }}</button>
-        <button v-if="canEdit" type="button" class="secondary" :aria-current="tab === 'offer-links' ? 'page' : undefined"
-          @click="selectTab('offer-links')">{{ t('Review offer links', 'Vérifier les liens d’offres') }}</button>
-      </nav>
+      <div class="library-navigation">
+        <nav class="library-tabs" :aria-label="t('Product Library views', 'Vues de la bibliothèque de produits')">
+          <button type="button" class="secondary" :aria-current="tab === 'items' ? 'page' : undefined" @click="selectTab('items')">{{ t('Packaged items', 'Articles emballés') }}</button>
+          <button type="button" class="secondary" :aria-current="tab === 'brands' ? 'page' : undefined" @click="selectTab('brands')">{{ t('Brands', 'Marques') }}</button>
+          <button type="button" class="secondary" :aria-current="tab === 'requests' ? 'page' : undefined" @click="selectTab('requests')">{{ t('Missing item requests', 'Demandes d’articles manquants') }}</button>
+          <button v-if="canEdit" type="button" class="secondary" :aria-current="tab === 'offer-links' ? 'page' : undefined"
+            @click="selectTab('offer-links')">{{ t('Review offer links', 'Vérifier les liens d’offres') }}</button>
+        </nav>
+        <button type="button" class="text-button library-category-guide" aria-haspopup="dialog"
+          @click="categoryGuide?.open($event.currentTarget as HTMLButtonElement)">
+          <AdminIcon name="help" :size="16" /> {{ t('Category guide', 'Guide des catégories') }}
+        </button>
+      </div>
       <template v-if="tab === 'items'">
         <div class="section-caption library-heading">
           <div>
@@ -283,11 +292,14 @@ function prepareDraft(seed?: Partial<PackFormDraft>) {
         :brands="brands" :categories="categories" :families="families" :more-brands="moreBrands"
         @load-more-brands="loadMoreBrands" @changed="retry++" />
     </template>
+    <ProductLibraryCategoryGuide ref="categoryGuide" :categories="categories" />
   </div>
 </template>
 
 <style scoped>
 .product-library-workspace { display: grid; gap: .95rem; min-width: 0; }
+.library-navigation { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .3rem .6rem; }
+.library-category-guide { flex: none; }
 .library-tabs, .library-pages { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
 .library-tabs .secondary { min-height: 2rem; padding: .3rem .75rem; border-radius: 999px; border-color: var(--line); }
 .library-tabs .secondary[aria-current] { border-color: var(--line-strong); background: var(--dispatch-attention); color: var(--green-ink); }

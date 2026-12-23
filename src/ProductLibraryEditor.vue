@@ -27,6 +27,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   close: []; saved: [item: LibraryPack]; loadMoreBrands: []
   familyCreated: [family: LibraryFamily]; brandCreated: [brand: LibraryBrand]
+  categoryGuide: [trigger: HTMLButtonElement]
 }>()
 const item = ref(props.item)
 const draft = ref({ ...packDraft(props.item ?? undefined), ...props.seed })
@@ -100,6 +101,7 @@ type Work = {
 }
 const pending = ref<Work | null>(null)
 const locked = computed(() => saving.value || pending.value !== null || pendingFamily.value !== null || pendingBrand.value !== null)
+const classificationReadOnly = computed(() => locked.value || !props.canEdit || !editingExactPack.value)
 const approvedImages = computed(() => item.value?.images.filter(image => image.status === 'APPROVED') ?? [])
 const approvedCover = computed(() => approvedImages.value.find(image => image.cover))
 const publicationReady = computed(() => item.value?.status === 'DRAFT' && !item.value.requirements.length && !dirty.value)
@@ -552,32 +554,38 @@ function changePublication(action: 'publish' | 'retire') {
           <h4 ref="panelHeading" tabindex="-1">{{ t('Pack and classification', 'Conditionnement et classification') }}</h4>
           <p>{{ t('Describe the exact format the shop will sell.', 'Décrivez le format exact vendu par la boutique.') }}</p>
         </div>
-        <fieldset class="pack-fields pack-two-columns" :aria-label="t('Classification', 'Classification')" :disabled="locked || !canEdit">
-          <label class="pack-category-field">{{ t('Category', 'Catégorie') }}
-            <select v-model="selectedCategory" :aria-label="t('Category', 'Catégorie')" :disabled="!editingExactPack">
-              <option value="">{{ t('Choose a category', 'Choisir une catégorie') }}</option>
-              <option v-if="categoryMissing" :value="draft.category">{{ catalogCategoryOptionLabel(draft.category) }}</option>
-              <option v-for="category in categories" :key="category.key" :value="category.key">
-                {{ catalogCategoryOptionLabel(category.key, category.title) }}
-              </option>
-            </select>
-          </label>
+        <fieldset class="pack-fields pack-two-columns" :aria-label="t('Classification', 'Classification')">
+          <div class="pack-category-field">
+            <label>{{ t('Category', 'Catégorie') }}
+              <select v-model="selectedCategory" :aria-label="t('Category', 'Catégorie')" :disabled="classificationReadOnly">
+                <option value="">{{ t('Choose a category', 'Choisir une catégorie') }}</option>
+                <option v-if="categoryMissing" :value="draft.category">{{ catalogCategoryOptionLabel(draft.category) }}</option>
+                <option v-for="category in categories" :key="category.key" :value="category.key">
+                  {{ catalogCategoryOptionLabel(category.key, category.title) }}
+                </option>
+              </select>
+            </label>
+            <button type="button" class="text-button pack-category-help" aria-haspopup="dialog"
+              @click="emit('categoryGuide', $event.currentTarget as HTMLButtonElement)">
+              {{ t('Need help choosing a category?', 'Besoin d’aide pour choisir une catégorie ?') }}
+            </button>
+          </div>
           <label>{{ t('Subcategory', 'Sous-catégorie') }}
-            <input v-model="draft.subcategory" maxlength="100" :disabled="!editingExactPack" :placeholder="t('e.g. Beverages', 'Ex. Boissons')" />
+            <input v-model="draft.subcategory" maxlength="100" :disabled="classificationReadOnly" :placeholder="t('e.g. Beverages', 'Ex. Boissons')" />
           </label>
           <label>{{ t('Product family', 'Famille de produits') }}
-            <select v-model="draft.familyId" :aria-label="t('Product family', 'Famille de produits')" :disabled="!editingExactPack">
+            <select v-model="draft.familyId" :aria-label="t('Product family', 'Famille de produits')" :disabled="classificationReadOnly">
               <option value="">{{ t('Choose a product family', 'Choisir une famille de produits') }}</option>
               <option v-if="familyMissing" :value="draft.familyId">{{ draft.familyId }}</option>
               <option v-for="family in familyChoices" :key="family.id" :value="family.id">{{ family.name }}</option>
             </select>
           </label>
           <div v-if="canEdit && editingExactPack" class="pack-field pack-family-create">
-            <button type="button" class="text-button" :disabled="!draft.category" @click="addingFamily = !addingFamily">{{ t('Create family', 'Créer une famille') }}</button>
+            <button type="button" class="text-button" :disabled="locked || !draft.category" @click="addingFamily = !addingFamily">{{ t('Create family', 'Créer une famille') }}</button>
             <label v-if="addingFamily">{{ t('Family name', 'Nom de la famille') }}
-              <input v-model="newFamilyName" maxlength="180" :placeholder="t('e.g. Water', 'Ex. Eau')" />
+              <input v-model="newFamilyName" maxlength="180" :disabled="locked" :placeholder="t('e.g. Water', 'Ex. Eau')" />
             </label>
-            <button v-if="addingFamily" type="button" class="secondary" :disabled="!newFamilyName.trim() || !reason.trim()" @click="addFamily()">{{ t('Add under selected category', 'Ajouter à la catégorie choisie') }}</button>
+            <button v-if="addingFamily" type="button" class="secondary" :disabled="locked || !newFamilyName.trim() || !reason.trim()" @click="addFamily()">{{ t('Add under selected category', 'Ajouter à la catégorie choisie') }}</button>
           </div>
         </fieldset>
 
@@ -907,7 +915,16 @@ function changePublication(action: 'publish' | 'retire') {
 .pack-two-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .pack-three-columns, .pack-review-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .pack-fields label, .pack-save label, .pack-confirm label { display: grid; gap: .25rem; min-width: 0; }
+.pack-category-field { display: grid; min-width: 0; gap: .1rem; }
 .pack-category-field select { min-width: 0; width: 100%; text-overflow: ellipsis; }
+.pack-category-field .pack-category-help {
+  justify-self: start;
+  min-height: 28px;
+  padding-inline: 0;
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: .15em;
+}
 .pack-fields textarea { resize: vertical; }
 .pack-field { display: grid; align-content: start; gap: .3rem; min-width: 0; }
 .pack-family-create { align-self: end; justify-items: start; }

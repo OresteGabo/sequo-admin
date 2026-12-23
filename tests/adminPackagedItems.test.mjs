@@ -6,6 +6,7 @@ import {
   displayPackSummary, libraryBrandWrite, libraryError, libraryPage, packDraft, packSearch, packWrite, publishRequirement,
 } from '../src/adminPackagedItems.ts'
 import { AdminRequestError } from '../src/adminErrors.ts'
+import { categoryGuideMatches, productLibraryCategoryGuide } from '../src/productLibraryCategoryGuide.ts'
 
 test('brand creation omits the audit reason while edits send the reason and revision', () => {
   const name = ' Inyange '
@@ -84,5 +85,22 @@ test('packaged-item category choices localize examples and preserve unrecognized
     assert.equal(catalogCategoryOptionLabel('footwear', 'Shoes'), 'Chaussures (baskets, sandales)')
     for (const key of present) assert.match(catalogCategoryOptionLabel(key), /\([^()]+, [^()]+\)$/)
     assert.equal(catalogCategoryOptionLabel('later', 'New category'), 'New category')
+  } finally { setAdminLanguage('en') }
+})
+
+test('the category guide starts with Grocery and Food and searches shared examples without accents', () => {
+  const active = [{ key: 'food', title: 'Food' }, { key: 'electronics', title: 'Electronics' },
+    { key: 'grocery', title: 'Grocery' }, { key: 'new-category', title: 'New category' }]
+  try {
+    setAdminLanguage('fr')
+    const guide = productLibraryCategoryGuide(active)
+    assert.deepEqual(guide.map(entry => entry.key), ['grocery', 'food', 'electronics', 'new-category'])
+    assert.equal(guide[0].examples, 'eau, riz, conserves')
+    assert.equal(catalogCategoryOptionLabel('grocery', 'Grocery'), `Épicerie (${guide[0].examples})`)
+    assert.equal(guide.at(-1).examples, '')
+    assert.equal(guide.at(-1).title, 'New category')
+    assert.equal(categoryGuideMatches('  epicerie   conserve ', guide[0].title, guide[0].examples), true)
+    assert.equal(categoryGuideMatches('telephone cables', guide[2].examples), true)
+    assert.equal(categoryGuideMatches('jeans', guide[2].title, guide[2].examples), false)
   } finally { setAdminLanguage('en') }
 })

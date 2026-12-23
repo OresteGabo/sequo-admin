@@ -91,8 +91,15 @@ const categoryOptionCopy: Record<string, {
   bakery: { title: ['Bakery', 'Boulangerie'], examples: ['baguettes, croissants', 'baguettes, croissants'] },
 }
 
-export function catalogCategoryOptionLabel(key: string, title?: string) {
+export function catalogCategoryDisplay(key: string, title?: string) {
   const copy = Object.hasOwn(categoryOptionCopy, key) ? categoryOptionCopy[key] : undefined
-  const label = copy?.title ? t(...copy.title) : catalogCategoryTitle(key, title)
-  return copy ? `${label} (${t(...copy.examples)})` : label
+  return {
+    title: copy?.title ? t(...copy.title) : catalogCategoryTitle(key, title),
+    examples: copy ? t(...copy.examples) : '',
+  }
+}
+
+export function catalogCategoryOptionLabel(key: string, title?: string) {
+  const display = catalogCategoryDisplay(key, title)
+  return display.examples ? `${display.title} (${display.examples})` : display.title
 }
