@@ -185,8 +185,11 @@ export function displayPackSummary(form: Pick<PackFormDraft, 'packCount' | 'netQ
   const net = Number(form.netQuantity.replace(',', '.'))
   const localized = (n: number) => new Intl.NumberFormat(adminLanguage.value, { maximumFractionDigits: 6 }).format(n)
   const packForm = form.packType ? forms[form.packType] : null
-  const formLabel = packForm ? count === 1 ? t(packForm[0], packForm[1]) : t(packForm[2], packForm[3]) : ''
   const amount = net > 0 && form.netUnit ? `${localized(net)} ${unitLabel[form.netUnit]}` : ''
+  if (count > 1 && amount && (form.packType === 'CARTON' || form.packType === 'BOX' || form.packType === 'PACK')) {
+    return `${localized(count)} × ${amount} · ${packFormLabel(form.packType)}`
+  }
+  const formLabel = packForm ? count === 1 ? t(packForm[0], packForm[1]) : t(packForm[2], packForm[3]) : ''
   return [count > 0 && amount ? `${localized(count)} × ${amount}` : amount || (count > 0 ? localized(count) : ''), formLabel].filter(Boolean).join(' ')
 }
 

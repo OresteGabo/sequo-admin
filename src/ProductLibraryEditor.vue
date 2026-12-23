@@ -312,8 +312,12 @@ function changePublication(action: 'publish' | 'retire') {
 
     <fieldset v-if="section === 'identity'" class="pack-fields" :disabled="locked || !canEdit">
       <legend>{{ t('Product identity', 'Identité du produit') }}</legend>
-      <label>{{ t('Product title', 'Nom du produit') }}<input v-model="draft.name" maxlength="180" autocomplete="off" /></label>
-      <label>{{ t('French title (optional)', 'Nom en français (facultatif)') }}<input v-model="draft.nameFr" maxlength="180" autocomplete="off" /></label>
+      <label>{{ t('Product title', 'Nom du produit') }}
+        <input v-model="draft.name" maxlength="180" autocomplete="off" :placeholder="t('e.g. Spring water', 'Ex. Eau de source')" />
+      </label>
+      <label>{{ t('French title (optional)', 'Nom en français (facultatif)') }}
+        <input v-model="draft.nameFr" maxlength="180" autocomplete="off" :placeholder="t('e.g. Eau de source', 'Ex. Eau de source')" />
+      </label>
       <label>{{ t('Brand', 'Marque') }}
         <select v-model="draft.brandId" :aria-label="t('Brand', 'Marque')" :disabled="draft.unbranded || !editingExactPack">
           <option value="">{{ t('Choose a brand', 'Choisir une marque') }}</option>
@@ -323,11 +327,30 @@ function changePublication(action: 'publish' | 'retire') {
       </label>
       <button v-if="moreBrands" type="button" class="text-button" @click="emit('loadMoreBrands')">{{ t('More brands', 'Plus de marques') }}</button>
       <label class="pack-check"><input v-model="draft.unbranded" type="checkbox" :disabled="!editingExactPack" />{{ t('Unbranded item', 'Article sans marque') }}</label>
-      <label>{{ t('Variant or formulation', 'Variante ou formulation') }}<input v-model="draft.variant" maxlength="100" :disabled="!editingExactPack" /></label>
-      <label>{{ t('Barcode (optional)', 'Code-barres (facultatif)') }}<input v-model="draft.barcode" inputmode="numeric" maxlength="14" autocomplete="off" :disabled="!editingExactPack && Boolean(item?.barcode)" /></label>
-      <label>{{ t('Description (optional)', 'Description (facultative)') }}<textarea v-model="draft.description" maxlength="2000" rows="3" /></label>
-      <label>{{ t('French description (optional)', 'Description en français (facultative)') }}<textarea v-model="draft.descriptionFr" maxlength="2000" rows="3" /></label>
-      <label class="pack-wide">{{ t('Search aliases, one per line', 'Alias de recherche, un par ligne') }}<textarea v-model="draft.aliases" maxlength="2000" rows="2" /></label>
+      <label>{{ t('Variant or formulation', 'Variante ou formulation') }}
+        <input v-model="draft.variant" maxlength="100" :disabled="!editingExactPack"
+          :placeholder="t('e.g. Still · Glass bottle', 'Ex. Plate · Bouteille en verre')" />
+      </label>
+      <div class="pack-field">
+        <label>{{ t('Barcode (optional)', 'Code-barres (facultatif)') }}
+          <input v-model="draft.barcode" inputmode="numeric" maxlength="14" autocomplete="off"
+            :disabled="!editingExactPack && Boolean(item?.barcode)" aria-describedby="pack-barcode-hint"
+            :placeholder="t('Digits printed on the pack', 'Chiffres imprimés sur l’emballage')" />
+        </label>
+        <small id="pack-barcode-hint" class="subtle">{{ t('Use the code on the selling pack and keep leading zeros.', 'Recopiez le code de l’emballage vendu, y compris les zéros au début.') }}</small>
+      </div>
+      <label>{{ t('Description (optional)', 'Description (facultative)') }}
+        <textarea v-model="draft.description" maxlength="2000" rows="3"
+          :placeholder="t('e.g. Still spring water in a 500 mL bottle.', 'Ex. Eau de source plate en bouteille de 500 mL.')" />
+      </label>
+      <label>{{ t('French description (optional)', 'Description en français (facultative)') }}
+        <textarea v-model="draft.descriptionFr" maxlength="2000" rows="3"
+          :placeholder="t('e.g. Eau de source plate en bouteille de 500 mL.', 'Ex. Eau de source plate en bouteille de 500 mL.')" />
+      </label>
+      <label class="pack-wide">{{ t('Search aliases, one per line', 'Alias de recherche, un par ligne') }}
+        <textarea v-model="draft.aliases" maxlength="2000" rows="2"
+          :placeholder="t('e.g. bottled spring water', 'Ex. eau de source en bouteille')" />
+      </label>
     </fieldset>
 
     <fieldset v-if="section === 'pack'" class="pack-fields" :disabled="locked || !canEdit">
@@ -339,7 +362,9 @@ function changePublication(action: 'publish' | 'retire') {
           <option v-for="category in categories" :key="category.key" :value="category.key">{{ category.title }}</option>
         </select>
       </label>
-      <label>{{ t('Subcategory', 'Sous-catégorie') }}<input v-model="draft.subcategory" maxlength="100" :disabled="!editingExactPack" /></label>
+      <label>{{ t('Subcategory', 'Sous-catégorie') }}
+        <input v-model="draft.subcategory" maxlength="100" :disabled="!editingExactPack" :placeholder="t('e.g. beverages', 'Ex. beverages')" />
+      </label>
       <label>{{ t('Product family', 'Famille de produits') }}
         <select v-model="draft.familyId" :aria-label="t('Product family', 'Famille de produits')" :disabled="!editingExactPack">
           <option value="">{{ t('Choose a product family', 'Choisir une famille de produits') }}</option>
@@ -349,7 +374,9 @@ function changePublication(action: 'publish' | 'retire') {
       </label>
       <div v-if="canEdit && editingExactPack" class="pack-family-create">
         <button type="button" class="text-button" :disabled="!draft.category" @click="addingFamily = !addingFamily">{{ t('Create family', 'Créer une famille') }}</button>
-        <label v-if="addingFamily">{{ t('Family name', 'Nom de la famille') }}<input v-model="newFamilyName" maxlength="180" /></label>
+        <label v-if="addingFamily">{{ t('Family name', 'Nom de la famille') }}
+          <input v-model="newFamilyName" maxlength="180" :placeholder="t('e.g. Water', 'Ex. Eau')" />
+        </label>
         <button v-if="addingFamily" type="button" class="secondary" :disabled="!newFamilyName.trim() || !reason.trim()" @click="addFamily()">{{ t('Add under selected category', 'Ajouter à la catégorie choisie') }}</button>
       </div>
       <label>{{ t('Packaging form', 'Type d’emballage') }}
@@ -358,15 +385,27 @@ function changePublication(action: 'publish' | 'retire') {
           <option v-for="form in packForms" :key="form" :value="form">{{ packFormLabel(form) }}</option>
         </select>
       </label>
-      <label>{{ t('Net amount per item', 'Quantité nette par article') }}<input v-model="draft.netQuantity" inputmode="decimal" maxlength="20" :disabled="!editingExactPack" /></label>
+      <label>{{ t('Net amount per item', 'Quantité nette par article') }}
+        <input v-model="draft.netQuantity" inputmode="decimal" maxlength="20" :disabled="!editingExactPack"
+          :placeholder="t('e.g. 500 or 18.9', 'Ex. 500 ou 18,9')" />
+      </label>
       <label>{{ t('Unit of measure', 'Unité de mesure') }}
         <select v-model="draft.netUnit" :aria-label="t('Unit of measure', 'Unité de mesure')" :disabled="!editingExactPack">
           <option value="">{{ t('Choose a unit', 'Choisir une unité') }}</option>
           <option v-for="unit in packUnits" :key="unit" :value="unit">{{ unitLabel[unit] }}</option>
         </select>
       </label>
-      <label>{{ t('Items in one selling pack', 'Nombre d’articles dans le lot vendu') }}<input v-model="draft.packCount" inputmode="numeric" maxlength="8" :disabled="!editingExactPack" /></label>
-      <label>{{ t('Gross delivery weight (g, optional)', 'Poids brut pour la livraison (g, facultatif)') }}<input v-model="draft.grossWeightGrams" inputmode="numeric" maxlength="10" /></label>
+      <label>{{ t('Items in one selling pack', 'Nombre d’articles dans le lot vendu') }}
+        <input v-model="draft.packCount" inputmode="numeric" maxlength="8" :disabled="!editingExactPack"
+          :placeholder="t('e.g. 1 for a bottle, 12 for a carton', 'Ex. 1 par bouteille, 12 par carton')" />
+      </label>
+      <div class="pack-field">
+        <label>{{ t('Gross delivery weight (g, optional)', 'Poids brut pour la livraison (g, facultatif)') }}
+          <input v-model="draft.grossWeightGrams" inputmode="numeric" maxlength="10" aria-describedby="pack-weight-hint"
+            :placeholder="t('e.g. 545', 'Ex. 545')" />
+        </label>
+        <small id="pack-weight-hint" class="subtle">{{ t('Weigh the whole selling pack, including its packaging.', 'Pesez le lot vendu au complet, emballage compris.') }}</small>
+      </div>
     </fieldset>
 
     <div v-if="section === 'identity' || section === 'pack'" class="pack-comparison">
@@ -419,7 +458,10 @@ function changePublication(action: 'publish' | 'retire') {
           <label v-if="canEdit">{{ t('JPEG file (up to 8 MiB)', 'Fichier JPEG (8 Mio maximum)') }}
             <input :key="fileInputKey" type="file" accept="image/jpeg,.jpg,.jpeg" @change="choosePhoto" />
           </label>
-          <label>{{ t('Image source or review reason', 'Source de l’image ou motif de validation') }}<textarea v-model="mediaSource" maxlength="300" rows="2" /></label>
+          <label>{{ t('Image source or review reason', 'Source de l’image ou motif de validation') }}
+            <textarea v-model="mediaSource" maxlength="300" rows="2"
+              :placeholder="t('e.g. Photo of the exact pack taken by our team', 'Ex. Photo de l’emballage exact prise par notre équipe')" />
+          </label>
           <label v-if="canPublish" class="pack-check pack-wide"><input v-model="exactPhoto" type="checkbox" />{{ t('I reviewed the selected photo and confirmed it matches this exact pack.', 'J’ai vérifié que la photo sélectionnée correspond exactement à cet emballage.') }}</label>
           <button v-if="canEdit" type="button" class="secondary" :disabled="!file || !mediaSource.trim()" @click="uploadPhoto">{{ t('Upload for review', 'Importer pour validation') }}</button>
         </fieldset>
@@ -446,7 +488,8 @@ function changePublication(action: 'publish' | 'retire') {
           <template v-else>
             <p>{{ t('Retire this pack from new selection? Existing offers and orders keep their history.', 'Retirer cet article de la sélection ? Les offres et commandes existantes conservent leur historique.') }}</p>
             <label>{{ t('Published replacement reference (optional)', 'Référence de l’article de remplacement publié (facultative)') }}
-              <input v-model="replacementId" maxlength="128" :disabled="locked" />
+              <input v-model="replacementId" maxlength="128" :disabled="locked"
+                :placeholder="t('Paste the published item reference', 'Collez la référence de l’article publié')" />
             </label>
           </template>
           <div class="pack-actions">
@@ -460,7 +503,10 @@ function changePublication(action: 'publish' | 'retire') {
     </section>
 
     <form v-if="section !== 'photos' && (canEdit || canPublish)" class="pack-save" @submit.prevent="saveDraft">
-      <label>{{ t('Reason for change', 'Motif de la modification') }}<input v-model="reason" maxlength="1000" :disabled="locked" /></label>
+      <label>{{ t('Reason for change', 'Motif de la modification') }}
+        <input v-model="reason" maxlength="1000" :disabled="locked"
+          :placeholder="t('e.g. Pack size checked on the label', 'Ex. Quantité vérifiée sur l’emballage')" />
+      </label>
       <button v-if="canEdit" type="submit" class="primary" :disabled="locked || conflicting || (!dirty && Boolean(item))">
         {{ saving ? t('Saving…', 'Enregistrement…') : !item || item.status === 'DRAFT' ? t('Save draft', 'Enregistrer le brouillon') : t('Save changes', 'Enregistrer les modifications') }}
       </button>
@@ -479,6 +525,7 @@ function changePublication(action: 'publish' | 'retire') {
 .pack-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .75rem; padding: .8rem 1rem 1rem; border: 1px solid var(--line); border-radius: .55rem; margin: 0; }
 .pack-fields legend { font-weight: 700; padding-inline: .35rem; }
 .pack-fields label, .pack-save label { display: grid; gap: .3rem; min-width: 0; }
+.pack-field { display: grid; align-content: start; gap: .3rem; min-width: 0; }
 .pack-fields label.pack-check { display: flex; align-items: center; gap: .5rem; }
 .pack-check input { flex: 0 0 auto; width: 1rem; min-height: 0; }
 .pack-wide { grid-column: 1 / -1; }
