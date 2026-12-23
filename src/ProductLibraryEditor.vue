@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, provide, ref, useId, watch } from 'vue'
 import AdminIcon from './AdminIcon.vue'
 import CopyableReference from './CopyableReference.vue'
+import ProductLibraryField from './ProductLibraryField.vue'
 import { catalogCategoryOptionLabel, catalogCategoryTitle } from './adminCatalog'
 import type { AdminControlRequest } from './adminControls'
 import { AdminDisplayError, AdminRequestError, isTemporaryAdminFailure } from './adminErrors'
 import { formatAdminDateTime, t } from './adminLocale'
+import { packFieldHelpOpener, type PackHelpTopic } from './productLibraryFieldHelp'
 import {
   displayPackSummary, libraryBrandWrite, libraryError, libraryPack, libraryPage, packagedBrandsPath, packagedItemsPath, packBrand, packDraft, packFormLabel,
   packForms, packPath, packSearch, packStateLabel, packTitle, packUnits, packWrite, publishRequirement, unitLabel,
@@ -28,7 +30,9 @@ const emit = defineEmits<{
   close: []; saved: [item: LibraryPack]; loadMoreBrands: []
   familyCreated: [family: LibraryFamily]; brandCreated: [brand: LibraryBrand]
   categoryGuide: [trigger: HTMLButtonElement]
+  fieldHelp: [trigger: HTMLButtonElement, topic: PackHelpTopic]
 }>()
+provide(packFieldHelpOpener, (topic, trigger) => emit('fieldHelp', trigger, topic))
 const item = ref(props.item)
 const draft = ref({ ...packDraft(props.item ?? undefined), ...props.seed })
 type Section = 'identity' | 'pack' | 'photos' | 'publishing'
@@ -106,7 +110,8 @@ type Work = {
 }
 const pending = ref<Work | null>(null)
 const locked = computed(() => saving.value || pending.value !== null || pendingFamily.value !== null || pendingBrand.value !== null)
-const classificationReadOnly = computed(() => locked.value || !props.canEdit || !editingExactPack.value)
+const detailsReadOnly = computed(() => locked.value || !props.canEdit)
+const classificationReadOnly = computed(() => detailsReadOnly.value || !editingExactPack.value)
 const approvedImages = computed(() => item.value?.images.filter(image => image.status === 'APPROVED') ?? [])
 const approvedCover = computed(() => approvedImages.value.find(image => image.cover))
 const publicationReady = computed(() => item.value?.status === 'DRAFT' && !item.value.requirements.length && !dirty.value)
@@ -491,75 +496,86 @@ function changePublication(action: 'publish' | 'retire') {
           <h4 ref="panelHeading" tabindex="-1">{{ t('Product identity', 'Identité du produit') }}</h4>
           <p>{{ t('Use the name, brand and barcode printed on the pack.', 'Reprenez le nom, la marque et le code-barres indiqués sur l’emballage.') }}</p>
         </div>
-        <fieldset class="pack-fields pack-identity-grid" :aria-label="t('Product identity', 'Identité du produit')" :disabled="locked || !canEdit">
-          <label>{{ t('Product title', 'Nom du produit') }}
-            <input v-model="draft.name" maxlength="180" autocomplete="off" :placeholder="t('e.g. Spring water', 'Ex. Eau de source')" />
-          </label>
-          <label>{{ t('French title (optional)', 'Nom en français (facultatif)') }}
-            <input v-model="draft.nameFr" maxlength="180" autocomplete="off" :placeholder="t('e.g. Eau de source', 'Ex. Eau de source')" />
-          </label>
+        <fieldset class="pack-fields pack-identity-grid" :aria-label="t('Product identity', 'Identité du produit')">
+          <ProductLibraryField v-slot="{ id }" field="title"
+            :label="t('Product title', 'Nom du produit')" :disabled="detailsReadOnly">
+            <input :id="id" v-model="draft.name" maxlength="180" autocomplete="off" :placeholder="t('e.g. Spring water', 'Ex. Eau de source')" />
+          </ProductLibraryField>
+          <ProductLibraryField v-slot="{ id }" field="frenchTitle"
+            :label="t('French title (optional)', 'Nom en français (facultatif)')" :disabled="detailsReadOnly">
+            <input :id="id" v-model="draft.nameFr" maxlength="180" autocomplete="off" :placeholder="t('e.g. Eau de source', 'Ex. Eau de source')" />
+          </ProductLibraryField>
           <div class="pack-brand-field">
-            <label>{{ t('Brand', 'Marque') }}
-              <select ref="brandPicker" :value="draft.brandId" :aria-label="t('Brand', 'Marque')"
-                :disabled="draft.unbranded || !editingExactPack" @change="chooseBrand">
+            <ProductLibraryField v-slot="{ id }" field="brand"
+              :label="t('Brand', 'Marque')" :disabled="classificationReadOnly || draft.unbranded">
+              <select :id="id" ref="brandPicker" :value="draft.brandId" :aria-label="t('Brand', 'Marque')"
+                @change="chooseBrand">
                 <option v-if="canEdit && editingExactPack" value="+new">{{ t('Create a brand', 'Créer une marque') }}</option>
                 <option value="">{{ t('Choose a brand', 'Choisir une marque') }}</option>
                 <option v-if="brandMissing" :value="draft.brandId">{{ brandTitle || draft.brandId }}</option>
                 <option v-for="brand in brands" :key="brand.id" :value="brand.id">{{ brand.name }}</option>
               </select>
-            </label>
+            </ProductLibraryField>
             <div class="pack-brand-actions">
               <label class="pack-check">
-                <input v-model="draft.unbranded" type="checkbox" :disabled="!editingExactPack" @change="clearBrandForm" />
+                <input v-model="draft.unbranded" type="checkbox" :disabled="classificationReadOnly" @change="clearBrandForm" />
                 {{ t('Unbranded item', 'Article sans marque') }}
               </label>
-              <button v-if="moreBrands && editingExactPack && !draft.unbranded" type="button" class="text-button" @click="emit('loadMoreBrands')">
+              <button v-if="moreBrands && editingExactPack && !draft.unbranded" type="button" class="text-button"
+                :disabled="detailsReadOnly" @click="emit('loadMoreBrands')">
                 {{ t('More brands', 'Plus de marques') }}
               </button>
             </div>
             <form v-if="addingBrand && !draft.unbranded" class="pack-brand-create" @submit.prevent="submitBrand">
               <h4>{{ t('New brand', 'Nouvelle marque') }}</h4>
-              <label>{{ t('Brand name', 'Nom de la marque') }}
-                <input ref="brandNameInput" v-model="brandName" maxlength="120" autocomplete="off" required />
-              </label>
-              <label>{{ t('Brand aliases (optional, one per line)', 'Alias de la marque (facultatifs, un par ligne)') }}
-                <textarea v-model="brandAliases" maxlength="2000" rows="2" />
-              </label>
+              <ProductLibraryField v-slot="{ id }" field="brandName"
+                :label="t('Brand name', 'Nom de la marque')" :disabled="classificationReadOnly">
+                <input :id="id" ref="brandNameInput" v-model="brandName" maxlength="120" autocomplete="off" required />
+              </ProductLibraryField>
+              <ProductLibraryField v-slot="{ id }" field="brandAliases"
+                :label="t('Brand aliases (optional, one per line)', 'Alias de la marque (facultatifs, un par ligne)')" :disabled="classificationReadOnly">
+                <textarea :id="id" v-model="brandAliases" maxlength="2000" rows="2" />
+              </ProductLibraryField>
               <p v-if="brandFailure" class="error-text" role="alert">{{ brandFailure }}</p>
               <div class="pack-brand-actions">
-                <button type="submit" class="primary" :disabled="!brandName.trim()">
+                <button type="submit" class="primary" :disabled="classificationReadOnly || !brandName.trim()">
                   {{ t('Create and select', 'Créer et sélectionner') }}
                 </button>
-                <button type="button" class="text-button" @click="cancelBrandCreation">
+                <button type="button" class="text-button" :disabled="classificationReadOnly" @click="cancelBrandCreation">
                   {{ t('Cancel brand creation', 'Annuler la création') }}
                 </button>
               </div>
             </form>
           </div>
-          <label>{{ t('Variant or formulation', 'Variante ou formulation') }}
-            <input v-model="draft.variant" maxlength="100" :disabled="!editingExactPack"
+          <ProductLibraryField v-slot="{ id }" field="variant"
+            :label="t('Variant or formulation', 'Variante ou formulation')" :disabled="classificationReadOnly">
+            <input :id="id" v-model="draft.variant" maxlength="100"
               :placeholder="t('e.g. Still · Glass bottle', 'Ex. Plate · Bouteille en verre')" />
-          </label>
+          </ProductLibraryField>
           <div class="pack-field">
-            <label>{{ t('Barcode (optional)', 'Code-barres (facultatif)') }}
-              <input v-model="draft.barcode" inputmode="numeric" maxlength="14" autocomplete="off"
-                :disabled="!editingExactPack && Boolean(item?.barcode)" :aria-describedby="barcodeHintId"
+            <ProductLibraryField v-slot="{ id }" field="barcode"
+              :label="t('Barcode (optional)', 'Code-barres (facultatif)')" :disabled="detailsReadOnly || (!editingExactPack && Boolean(item?.barcode))">
+              <input :id="id" v-model="draft.barcode" inputmode="numeric" maxlength="14" autocomplete="off"
+                :aria-describedby="barcodeHintId"
                 :placeholder="t('Digits printed on the pack', 'Chiffres imprimés sur l’emballage')" />
-            </label>
+            </ProductLibraryField>
             <small :id="barcodeHintId" class="subtle">{{ t('Use the code on the selling pack and keep leading zeros.', 'Recopiez le code de l’emballage vendu, y compris les zéros au début.') }}</small>
           </div>
-          <label>{{ t('Search aliases, one per line', 'Alias de recherche, un par ligne') }}
-            <textarea v-model="draft.aliases" maxlength="2000" rows="2"
+          <ProductLibraryField v-slot="{ id }" field="aliases"
+            :label="t('Search aliases, one per line', 'Alias de recherche, un par ligne')" :disabled="detailsReadOnly">
+            <textarea :id="id" v-model="draft.aliases" maxlength="2000" rows="2"
               :placeholder="t('e.g. bottled spring water', 'Ex. eau de source en bouteille')" />
-          </label>
-          <label class="pack-half">{{ t('Description (optional)', 'Description (facultative)') }}
-            <textarea v-model="draft.description" maxlength="2000" rows="3"
+          </ProductLibraryField>
+          <ProductLibraryField class="pack-half" v-slot="{ id }" field="description"
+            :label="t('Description (optional)', 'Description (facultative)')" :disabled="detailsReadOnly">
+            <textarea :id="id" v-model="draft.description" maxlength="2000" rows="3"
               :placeholder="t('e.g. Still spring water in a 500 mL bottle.', 'Ex. Eau de source plate en bouteille de 500 mL.')" />
-          </label>
-          <label class="pack-half">{{ t('French description (optional)', 'Description en français (facultative)') }}
-            <textarea v-model="draft.descriptionFr" maxlength="2000" rows="3"
+          </ProductLibraryField>
+          <ProductLibraryField class="pack-half" v-slot="{ id }" field="frenchDescription"
+            :label="t('French description (optional)', 'Description en français (facultative)')" :disabled="detailsReadOnly">
+            <textarea :id="id" v-model="draft.descriptionFr" maxlength="2000" rows="3"
               :placeholder="t('e.g. Eau de source plate en bouteille de 500 mL.', 'Ex. Eau de source plate en bouteille de 500 mL.')" />
-          </label>
+          </ProductLibraryField>
         </fieldset>
       </template>
 
@@ -570,40 +586,45 @@ function changePublication(action: 'publish' | 'retire') {
         </div>
         <fieldset class="pack-fields pack-two-columns" :aria-label="t('Classification', 'Classification')">
           <div class="pack-category-field">
-            <label>{{ t('Category', 'Catégorie') }}
-              <select v-model="selectedCategory" :aria-label="t('Category', 'Catégorie')" :disabled="classificationReadOnly">
+            <ProductLibraryField v-slot="{ id }" field="category"
+              :label="t('Category', 'Catégorie')" :disabled="classificationReadOnly">
+              <select :id="id" v-model="selectedCategory" :aria-label="t('Category', 'Catégorie')">
                 <option value="">{{ t('Choose a category', 'Choisir une catégorie') }}</option>
                 <option v-if="categoryMissing" :value="draft.category">{{ catalogCategoryOptionLabel(draft.category) }}</option>
                 <option v-for="category in categories" :key="category.key" :value="category.key">
                   {{ catalogCategoryOptionLabel(category.key, category.title) }}
                 </option>
               </select>
-            </label>
+            </ProductLibraryField>
             <button type="button" class="text-button pack-category-help" aria-haspopup="dialog"
               @click="emit('categoryGuide', $event.currentTarget as HTMLButtonElement)">
               {{ t('Need help choosing a category?', 'Besoin d’aide pour choisir une catégorie ?') }}
             </button>
           </div>
-          <label>{{ t('Subcategory', 'Sous-catégorie') }}
-            <input v-model="draft.subcategory" maxlength="100" :disabled="classificationReadOnly" :placeholder="t('e.g. Beverages', 'Ex. Boissons')" />
-          </label>
-          <label>{{ t('Product family', 'Famille de produits') }}
-            <select v-model="draft.familyId" :aria-label="t('Product family', 'Famille de produits')" :disabled="classificationReadOnly">
+          <ProductLibraryField v-slot="{ id }" field="subcategory"
+            :label="t('Subcategory', 'Sous-catégorie')" :disabled="classificationReadOnly">
+            <input :id="id" v-model="draft.subcategory" maxlength="100" :placeholder="t('e.g. Beverages', 'Ex. Boissons')" />
+          </ProductLibraryField>
+          <ProductLibraryField v-slot="{ id }" field="family"
+            :label="t('Product family', 'Famille de produits')" :disabled="classificationReadOnly">
+            <select :id="id" v-model="draft.familyId" :aria-label="t('Product family', 'Famille de produits')">
               <option value="">{{ t('Choose a product family', 'Choisir une famille de produits') }}</option>
               <option v-if="familyMissing" :value="draft.familyId">{{ draft.familyId }}</option>
               <option v-for="family in familyChoices" :key="family.id" :value="family.id">{{ family.name }}</option>
             </select>
-          </label>
+          </ProductLibraryField>
           <div v-if="canEdit && editingExactPack" class="pack-field pack-family-create">
             <button type="button" class="text-button" :disabled="locked || !draft.category" @click="addingFamily = !addingFamily">{{ t('Create family', 'Créer une famille') }}</button>
-            <label v-if="addingFamily">{{ t('Family name', 'Nom de la famille') }}
-              <input v-model="newFamilyName" maxlength="180" :disabled="locked" :placeholder="t('e.g. Water', 'Ex. Eau')" />
-            </label>
+            <ProductLibraryField v-if="addingFamily" v-slot="{ id }" field="familyName"
+              :label="t('Family name', 'Nom de la famille')" :disabled="locked">
+              <input :id="id" v-model="newFamilyName" maxlength="180" :placeholder="t('e.g. Water', 'Ex. Eau')" />
+            </ProductLibraryField>
             <div v-if="addingFamily" class="pack-field">
-              <label>{{ t('Reason for creating the family', 'Motif de création de la famille') }}
-                <input v-model="familyReason" maxlength="500" :disabled="locked"
+              <ProductLibraryField v-slot="{ id }" field="familyReason"
+                :label="t('Reason for creating the family', 'Motif de création de la famille')" :disabled="locked">
+                <input :id="id" v-model="familyReason" maxlength="500"
                   aria-required="true" :aria-describedby="familyExampleId" />
-              </label>
+              </ProductLibraryField>
               <small :id="familyExampleId" class="subtle">
                 {{ t('Example · This category has no family for this type of product.',
                   'Exemple · Cette catégorie ne contient pas encore de famille pour ce type de produit.') }}
@@ -617,38 +638,42 @@ function changePublication(action: 'publish' | 'retire') {
         </fieldset>
 
         <h5 class="pack-group-title">{{ t('Format and net content', 'Format et contenance') }}</h5>
-        <fieldset class="pack-fields pack-three-columns" :aria-label="t('Format and net content', 'Format et contenance')" :disabled="locked || !canEdit">
-          <label>{{ t('Packaging form', 'Type d’emballage') }}
-            <select v-model="draft.packType" :aria-label="t('Packaging form', 'Type d’emballage')" :disabled="!editingExactPack">
+        <fieldset class="pack-fields pack-three-columns" :aria-label="t('Format and net content', 'Format et contenance')">
+          <ProductLibraryField v-slot="{ id }" field="packaging"
+            :label="t('Packaging form', 'Type d’emballage')" :disabled="classificationReadOnly">
+            <select :id="id" v-model="draft.packType" :aria-label="t('Packaging form', 'Type d’emballage')">
               <option value="">{{ t('Choose an option', 'Choisir une option') }}</option>
               <option v-for="form in packForms" :key="form" :value="form">{{ packFormLabel(form) }}</option>
             </select>
-          </label>
+          </ProductLibraryField>
           <div class="pack-net">
-            <label>{{ t('Net amount per item', 'Quantité nette par article') }}
-              <input v-model="draft.netQuantity" inputmode="decimal" maxlength="20" :disabled="!editingExactPack"
+            <ProductLibraryField v-slot="{ id }" field="netAmount"
+              :label="t('Net amount per item', 'Quantité nette par article')" :disabled="classificationReadOnly">
+              <input :id="id" v-model="draft.netQuantity" inputmode="decimal" maxlength="20"
                 :placeholder="t('e.g. 500 or 18.9', 'Ex. 500 ou 18,9')" />
-            </label>
-            <label><span class="sr-only">{{ t('Unit of measure', 'Unité de mesure') }}</span>
-              <select v-model="draft.netUnit" :aria-label="t('Unit of measure', 'Unité de mesure')" :disabled="!editingExactPack">
+            </ProductLibraryField>
+            <ProductLibraryField v-slot="{ id }" field="netUnit" :label="t('Unit', 'Unité')" :disabled="classificationReadOnly">
+              <select :id="id" v-model="draft.netUnit" :aria-label="t('Unit of measure', 'Unité de mesure')">
                 <option value="">{{ t('Unit', 'Unité') }}</option>
                 <option v-for="unit in packUnits" :key="unit" :value="unit">{{ unitLabel[unit] }}</option>
               </select>
-            </label>
+            </ProductLibraryField>
           </div>
-          <label>{{ t('Items in one selling pack', 'Nombre d’articles dans le lot vendu') }}
-            <input v-model="draft.packCount" inputmode="numeric" maxlength="8" :disabled="!editingExactPack"
+          <ProductLibraryField v-slot="{ id }" field="packCount"
+            :label="t('Items in one selling pack', 'Nombre d’articles dans le lot vendu')" :disabled="classificationReadOnly">
+            <input :id="id" v-model="draft.packCount" inputmode="numeric" maxlength="8"
               :placeholder="t('e.g. 1 for a bottle, 12 for a carton', 'Ex. 1 par bouteille, 12 par carton')" />
-          </label>
+          </ProductLibraryField>
         </fieldset>
 
         <h5 class="pack-group-title">{{ t('Delivery', 'Livraison') }}</h5>
-        <fieldset class="pack-fields pack-two-columns" :aria-label="t('Delivery', 'Livraison')" :disabled="locked || !canEdit">
+        <fieldset class="pack-fields pack-two-columns" :aria-label="t('Delivery', 'Livraison')">
           <div class="pack-field">
-            <label>{{ t('Gross delivery weight (g, optional)', 'Poids brut pour la livraison (g, facultatif)') }}
-              <input v-model="draft.grossWeightGrams" inputmode="numeric" maxlength="10" :aria-describedby="weightHintId"
+            <ProductLibraryField v-slot="{ id }" field="grossWeight"
+              :label="t('Gross delivery weight (g, optional)', 'Poids brut pour la livraison (g, facultatif)')" :disabled="detailsReadOnly">
+              <input :id="id" v-model="draft.grossWeightGrams" inputmode="numeric" maxlength="10" :aria-describedby="weightHintId"
                 :placeholder="t('e.g. 545', 'Ex. 545')" />
-            </label>
+            </ProductLibraryField>
             <small :id="weightHintId" class="subtle">{{ t('Weigh the whole selling pack, including its packaging.', 'Pesez le lot vendu au complet, emballage compris.') }}</small>
           </div>
           <div v-if="liveSummary" class="pack-field pack-format-preview">
@@ -710,23 +735,23 @@ function changePublication(action: 'publish' | 'retire') {
             </label>
           </div>
         </fieldset>
-        <fieldset v-if="item && (canEdit || canPublish)" class="pack-fields pack-two-columns pack-media-review"
-          :disabled="locked || conflicting">
-          <label>{{ t('Image source or review reason', 'Source de l’image ou motif de validation') }}
-            <textarea v-model="mediaSource" maxlength="300" rows="2"
+        <fieldset v-if="item && (canEdit || canPublish)" class="pack-fields pack-two-columns pack-media-review">
+          <ProductLibraryField v-slot="{ id }" field="photoSource"
+            :label="t('Image source or review reason', 'Source de l’image ou motif de validation')" :disabled="locked || conflicting">
+            <textarea :id="id" v-model="mediaSource" maxlength="300" rows="2"
               :placeholder="t('e.g. Photo of the exact pack taken by our team', 'Ex. Photo de l’emballage exact prise par notre équipe')" />
-          </label>
+          </ProductLibraryField>
           <div v-if="canEdit" class="pack-upload-action">
             <div v-if="file" class="pack-selected-photo">
               <p class="subtle" role="status">{{ file.content.name }}</p>
               <button type="button" class="text-button" @click="file = null">{{ t('Clear selection', 'Effacer la sélection') }}</button>
             </div>
-            <button type="button" class="secondary" :disabled="!file || !mediaSource.trim()" @click="uploadPhoto">
+            <button type="button" class="secondary" :disabled="locked || conflicting || !file || !mediaSource.trim()" @click="uploadPhoto">
               {{ t('Upload for review', 'Importer pour validation') }}
             </button>
           </div>
           <label v-if="canPublish && preview" class="pack-check pack-wide">
-            <input v-model="exactPhoto" type="checkbox" />
+            <input v-model="exactPhoto" type="checkbox" :disabled="locked || conflicting" />
             {{ t('I reviewed the selected photo and confirmed it matches this exact pack.', 'J’ai vérifié que la photo sélectionnée correspond exactement à cet emballage.') }}
           </label>
         </fieldset>
@@ -821,18 +846,18 @@ function changePublication(action: 'publish' | 'retire') {
           <p v-if="confirmationOpen === 'publish'">{{ t('Publish this exact pack so sellers can choose it when creating an offer?', 'Publier cet article pour que les vendeurs puissent le choisir en créant une offre ?') }}</p>
           <template v-else>
             <p>{{ t('Retire this pack from new selection? Existing offers and orders keep their history.', 'Retirer cet article de la sélection ? Les offres et commandes existantes conservent leur historique.') }}</p>
-            <label>{{ t('Published replacement reference (optional)', 'Référence de l’article de remplacement publié (facultative)') }}
-              <input v-model="replacementId" maxlength="128" :disabled="locked"
+            <ProductLibraryField v-slot="{ id }" field="replacement"
+              :label="t('Published replacement reference (optional)', 'Référence de l’article de remplacement publié (facultative)')" :disabled="locked">
+              <input :id="id" v-model="replacementId" maxlength="128"
                 :placeholder="t('Paste the published item reference', 'Collez la référence de l’article publié')" />
-            </label>
+            </ProductLibraryField>
           </template>
           <div class="pack-field pack-lifecycle-reason">
-            <label>
-              {{ confirmationOpen === 'publish' ? t('Reason for publication', 'Motif de publication')
-                : t('Reason for retirement', 'Motif du retrait') }}
-              <input v-model="lifecycleReason" maxlength="500" :disabled="locked"
-                aria-required="true" :aria-describedby="lifecycleExampleId" />
-            </label>
+            <ProductLibraryField v-slot="{ id }" :field="confirmationOpen === 'publish' ? 'publicationReason' : 'retirementReason'"
+              :label="confirmationOpen === 'publish' ? t('Reason for publication', 'Motif de publication')
+                : t('Reason for retirement', 'Motif du retrait')" :disabled="locked">
+              <input :id="id" v-model="lifecycleReason" maxlength="500" aria-required="true" :aria-describedby="lifecycleExampleId" />
+            </ProductLibraryField>
             <small :id="lifecycleExampleId" class="subtle">
               {{ confirmationOpen === 'publish'
                 ? t('Example · Checked the exact pack details and approved the cover photo.',
@@ -853,10 +878,11 @@ function changePublication(action: 'publish' | 'retire') {
       <form v-if="canEdit" :id="saveFormId" v-show="item && dirty"
         class="pack-save pack-card-divider" @submit.prevent="saveDraft">
         <div v-if="item && dirty" class="pack-field">
-          <label>{{ t('Reason for this correction', 'Motif de la correction') }}
-            <input ref="correctionInput" v-model="correctionReason" maxlength="500" :disabled="locked"
+          <ProductLibraryField v-slot="{ id }" field="correctionReason"
+            :label="t('Reason for this correction', 'Motif de la correction')" :disabled="locked">
+            <input :id="id" ref="correctionInput" v-model="correctionReason" maxlength="500"
               aria-required="true" :aria-describedby="correctionExampleId" />
-          </label>
+          </ProductLibraryField>
           <small :id="correctionExampleId" class="subtle">
             {{ item.status === 'DRAFT'
               ? t('Example · Corrected the bottle volume from 500 mL to 1 L after checking the label.',
@@ -1029,7 +1055,7 @@ function changePublication(action: 'publish' | 'retire') {
 .pack-publication-state p { margin: .3rem 0; }
 .pack-badge { display: inline-flex; padding: .15rem .45rem; border-radius: .3rem; color: var(--green-ink); background: var(--dispatch-attention); }
 .pack-retire { padding-inline: 0; }
-.pack-confirm > label, .pack-lifecycle-reason { margin-bottom: .5rem; }
+.pack-confirm > :deep(.pack-labeled-field), .pack-lifecycle-reason { margin-bottom: .5rem; }
 .pack-footer {
   position: sticky;
   z-index: 1;

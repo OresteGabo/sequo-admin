@@ -178,6 +178,7 @@ function prepareDraft(seed?: Partial<PackFormDraft>) {
       @family-created="family => families = [...families.filter(value => value.id !== family.id), family]"
       @brand-created="brand => brands = [brand, ...brands.filter(value => value.id !== brand.id)]"
       @category-guide="categoryGuide?.open($event)"
+      @field-help="(trigger, topic) => categoryGuide?.open(trigger, topic)"
       @close="closeEditor" @saved="retry++" />
     <template v-else>
       <div class="library-navigation">
