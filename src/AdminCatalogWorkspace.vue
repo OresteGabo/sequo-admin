@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue'
+import AdminCatalogShopFilter from './AdminCatalogShopFilter.vue'
 import AdminIcon from './AdminIcon.vue'
 import CopyableReference from './CopyableReference.vue'
 import { catalogCategoryTitle, catalogShopPath, parseCatalogOverview, parseCatalogShopPage,
@@ -25,6 +26,7 @@ type Listing = Record<string, unknown> & {
   bargainingEnabled?: boolean
 }
 type View = { kind: 'shops' | 'search' | 'unassigned' | 'library' } | { kind: 'shop'; shop: CatalogShop }
+type CatalogFilters = CatalogShopFilters & { shopId?: string }
 
 const props = defineProps<{
   request: AdminControlRequest
@@ -37,12 +39,14 @@ const props = defineProps<{
   canAddShop?: boolean
 }>()
 const emit = defineEmits<{ openProduct: [listing: Listing]; addShop: [] }>()
-const emptyFilters = (): CatalogShopFilters => ({ query: '', status: '', category: '', page: 0 })
+const emptyFilters = (): CatalogFilters => ({ query: '', status: '', category: '', page: 0 })
 const view = ref<View>(props.initialShop ? { kind: 'shop', shop: props.initialShop } : { kind: 'shops' })
 const formInput = ref<HTMLInputElement>()
+const shopFilter = ref<InstanceType<typeof AdminCatalogShopFilter>>()
 const draft = ref('')
 const status = ref<CatalogShopStatus>('')
 const category = ref('')
+const searchShop = ref<CatalogShop>()
 const filters = ref(emptyFilters())
 let shopFilters = filters.value
 const includeArchived = ref(Boolean(props.initialShop))
@@ -58,15 +62,27 @@ const shop = computed(() => view.value.kind === 'shop' ? view.value.shop : undef
 const browsing = computed(() => view.value.kind === 'shops')
 const library = computed(() => view.value.kind === 'library')
 const libraryVisited = ref(false)
-const needsSearch = computed(() => view.value.kind === 'search' && !filters.value.query)
+const finding = computed(() => view.value.kind === 'search')
+const unassigned = computed(() => view.value.kind === 'unassigned')
+const needsSearch = computed(() => finding.value && !filters.value.query && !filters.value.shopId)
+const hasFilters = computed(() => Boolean(filters.value.query || filters.value.shopId ||
+  filters.value.status || filters.value.category || includeArchived.value))
 const result = computed(() => browsing.value ? shops.value : listings.value)
 const heading = computed(() => shop.value?.name ?? (browsing.value ? t('Browse by shop', 'Parcourir par boutique')
   : view.value.kind === 'unassigned' ? t('Listings without a shop', 'Produits sans boutique') : t('Find a product', 'Trouver un produit')))
+const subtitle = computed(() => {
+  if (finding.value) return t('Search listings across shops or narrow the results to one shop.',
+    'Recherchez dans les catalogues des boutiques ou limitez les résultats à une seule boutique.')
+  if (unassigned.value) return t('Review existing listings that have no shop.', 'Consultez les produits existants sans boutique associée.')
+  return undefined
+})
 const searchLabel = computed(() => browsing.value
   ? t('Shop name or reference', 'Nom ou référence de la boutique')
-  : t('Product name or reference', 'Nom ou référence du produit'))
+  : finding.value ? t('Product name, reference, barcode or description', 'Nom, référence, code-barres ou description du produit')
+  : t('Product name, reference or description', 'Nom, référence ou description du produit'))
 const placeholder = computed(() => browsing.value ? t('Search shops by name or reference…', 'Rechercher une boutique par nom ou référence…')
-  : t('Search by product name or reference…', 'Rechercher un produit par nom ou référence…'))
+  : t(finding.value ? 'Name, reference, barcode or description…' : 'Name, reference or description…',
+    finding.value ? 'Nom, référence, code-barres ou description…' : 'Nom, référence ou description…'))
 const matchingShopTotal = computed(() => browsing.value ? shops.value?.total : undefined)
 const availability = computed(() => overview.value?.activeListingCount
   ? new Intl.NumberFormat(adminLanguage.value, { style: 'percent', maximumFractionDigits: 1 })
@@ -91,21 +107,24 @@ function openView(next: View) {
   draft.value = filters.value.query
   status.value = filters.value.status
   category.value = filters.value.category
+  searchShop.value = undefined
   includeArchived.value = false
   void nextTick(() => formInput.value?.focus())
 }
 
 function submitSearch() {
   const query = draft.value.trim()
-  if (view.value.kind === 'search' && !query) return
-  filters.value = { query, status: status.value, category: category.value, page: 0 }
+  filters.value = { query, status: status.value, category: category.value, page: 0, shopId: searchShop.value?.id }
 }
 
 function resetSearch() {
   draft.value = ''
   status.value = ''
   category.value = ''
+  searchShop.value = undefined
+  includeArchived.value = false
   submitSearch()
+  void nextTick(() => formInput.value?.focus())
 }
 function toggleArchived(event: Event) {
   includeArchived.value = (event.target as HTMLInputElement).checked
@@ -178,12 +197,12 @@ watch([view, filters, includeArchived, retry, () => props.refreshKey, () => prop
       return
     }
 
-    const shopId = shop.value?.id
-    const unassigned = view.value.kind === 'unassigned'
+    const shopId = shop.value?.id ?? requestedFilters.shopId
+    const shopless = requestedView.kind === 'unassigned'
     const limit = 50
     const params = new URLSearchParams({ page: String(page), limit: String(limit), includeArchived: String(includeArchived.value) })
     if (shopId) params.set('merchantId', shopId)
-    if (unassigned) {
+    if (shopless) {
       params.set('unassigned', 'true')
       params.set('includeInactive', 'true')
     }
@@ -191,7 +210,7 @@ watch([view, filters, includeArchived, retry, () => props.refreshKey, () => prop
     const response = await props.request<unknown>(`/api/admin/web/catalog/listings?${params}`)
     if (!current()) return
     const received = parseAdminDirectoryPage<Listing>(response, page, limit)
-    if (received.items.some(item => (shopId && item.merchantId !== shopId) || (unassigned && item.merchantId != null))) {
+    if (received.items.some(item => (shopId && item.merchantId !== shopId) || (shopless && item.merchantId != null))) {
       throw new Error('Invalid catalog scope')
     }
     listings.value = received
@@ -207,18 +226,18 @@ watch([view, filters, includeArchived, retry, () => props.refreshKey, () => prop
 
 <template>
   <section class="catalog-workspace" :aria-label="t('Catalog', 'Catalogue')">
-    <dl v-if="browsing && overview" class="catalog-overview" :aria-label="t('Catalog overview', 'Vue d’ensemble du catalogue')">
+    <dl v-if="!library && !shop && overview" class="catalog-overview" :aria-label="t('Catalog overview', 'Vue d’ensemble du catalogue')">
       <div>
         <dt>{{ t('Shops', 'Boutiques') }}</dt>
         <dd class="catalog-metric-value">{{ formatCount(overview.shopCount) }}</dd>
         <dd class="catalog-metric-note">{{ t('Active', 'Actives') }} {{ formatCount(overview.activeShopCount) }} · {{ t('Other statuses', 'Autres états') }} {{ formatCount(overview.shopCount - overview.activeShopCount) }}</dd>
       </div>
-      <div>
+      <div :class="{ 'catalog-metric-current': finding }">
         <dt>{{ t('Products', 'Produits') }}</dt>
         <dd class="catalog-metric-value">{{ formatCount(overview.listingCount) }}</dd>
         <dd class="catalog-metric-note">{{ t('Excludes archived offers', 'Hors offres archivées') }}</dd>
       </div>
-      <div>
+      <div :class="{ 'catalog-metric-current': unassigned }">
         <dt>{{ t('Without a shop', 'Sans boutique') }}</dt>
         <dd class="catalog-metric-value">{{ formatCount(overview.unassignedListingCount) }}</dd>
         <dd class="catalog-metric-note">{{ t('Excludes archived offers', 'Hors offres archivées') }}</dd>
@@ -235,9 +254,9 @@ watch([view, filters, includeArchived, retry, () => props.refreshKey, () => prop
         @click="openView({ kind: 'shops' })">
         {{ t('Shops', 'Boutiques') }}<span v-if="overview" aria-hidden="true">({{ formatCount(overview.shopCount) }})</span>
       </button>
-      <button type="button" class="text-button" :aria-current="view.kind === 'search' ? 'page' : undefined"
+      <button type="button" class="text-button" :aria-current="finding ? 'page' : undefined"
         @click="openView({ kind: 'search' })">{{ t('Find a product', 'Trouver un produit') }}</button>
-      <button type="button" class="text-button" :aria-current="view.kind === 'unassigned' ? 'page' : undefined"
+      <button type="button" class="text-button" :aria-current="unassigned ? 'page' : undefined"
         @click="openView({ kind: 'unassigned' })">
         {{ t('Listings without a shop', 'Produits sans boutique') }}<span v-if="overview" aria-hidden="true">({{ formatCount(overview.unassignedListingCount) }})</span>
       </button>
@@ -252,12 +271,13 @@ watch([view, filters, includeArchived, retry, () => props.refreshKey, () => prop
         <h2>{{ heading }}</h2>
         <CopyableReference v-if="shop && shopReference(shop)" :reference="shopReference(shop)"
           :label="t('Copy merchant reference', 'Copier la référence du commerçant')" plain />
+        <p v-if="subtitle" class="subtle">{{ subtitle }}</p>
       </div>
-      <form class="catalog-search" @submit.prevent="submitSearch">
+      <form class="catalog-search" :class="{ 'catalog-listing-search': finding || unassigned }" @submit.prevent="submitSearch">
         <label class="search-field">
           <AdminIcon name="search" :size="17" />
           <input ref="formInput" v-model="draft" type="search" maxlength="160"
-            :aria-label="searchLabel" :placeholder="placeholder" :required="view.kind === 'search'" />
+            :aria-label="searchLabel" :placeholder="placeholder" />
         </label>
         <template v-if="browsing && detailedShops">
           <select v-model="status" :aria-label="t('Shop status', 'État de la boutique')" @change="submitSearch">
@@ -270,9 +290,14 @@ watch([view, filters, includeArchived, retry, () => props.refreshKey, () => prop
             <option v-for="entry in categories" :key="entry.key" :value="entry.key">{{ categoryName(entry.key) }}</option>
           </select>
         </template>
+        <button v-if="finding" type="button" class="secondary catalog-shop-filter"
+          aria-haspopup="dialog" @click="shopFilter?.open()">
+          <span>{{ searchShop?.name ?? t('All shops', 'Toutes les boutiques') }}</span>
+          <AdminIcon name="expand_more" :size="16" />
+        </button>
         <label v-if="!browsing" class="catalog-archived">
           <input type="checkbox" :checked="includeArchived" @change="toggleArchived" />
-          {{ view.kind === 'unassigned' && (overview || detailedShops) ? t('Include archived products', 'Inclure les produits archivés')
+          {{ unassigned && (overview || detailedShops) ? t('Include archived products', 'Inclure les produits archivés')
             : t('Include inactive and archived', 'Inclure les produits inactifs et archivés') }}
         </label>
         <div class="catalog-search-actions">
@@ -282,18 +307,44 @@ watch([view, filters, includeArchived, retry, () => props.refreshKey, () => prop
           <button type="submit" class="secondary">{{ t('Search', 'Rechercher') }}</button>
         </div>
       </form>
+      <AdminCatalogShopFilter v-if="finding" ref="shopFilter" :request="request" :selected="searchShop"
+        @select="searchShop = $event" />
 
       <p v-if="failure && !result" class="error-text" role="alert">
         {{ failure() }} <button type="button" class="text-button" @click="retry++">{{ t('Retry', 'Réessayer') }}</button>
       </p>
-      <p v-if="needsSearch" class="subtle">
-        {{ t('Search across shops by product name or reference.', 'Recherchez dans toutes les boutiques par nom ou référence de produit.') }}
-      </p>
-      <p v-else-if="loading && !result" class="subtle" role="status">{{ t('Loading results…', 'Chargement des résultats…') }}</p>
+      <p v-if="loading && !result" class="subtle" role="status">{{ t('Loading results…', 'Chargement des résultats…') }}</p>
+      <div v-else-if="(finding || unassigned) && (needsSearch || (result && !result.items.length))" class="catalog-empty">
+        <span class="catalog-empty-icon"><AdminIcon :name="unassigned ? 'inventory_2' : 'search'" :size="28" /></span>
+        <div class="catalog-empty-copy" role="status">
+          <template v-if="needsSearch">
+            <h3>{{ t('Search for a product', 'Recherchez un produit') }}</h3>
+            <p>{{ t('Enter a name, reference, verified barcode or description, or choose a shop.',
+              'Saisissez un nom, une référence, un code-barres vérifié ou une description, ou choisissez une boutique.') }}</p>
+          </template>
+          <template v-else-if="result && result.page > 0">
+            <h3>{{ t('No products on this page', 'Aucun produit sur cette page') }}</h3>
+            <p>{{ t('Go back to the previous page to continue.', 'Revenez à la page précédente pour continuer.') }}</p>
+          </template>
+          <template v-else-if="unassigned && !hasFilters">
+            <h3>{{ t('No products without a shop', 'Aucun produit sans boutique') }}</h3>
+            <p>{{ t('All non-archived listings are associated with a shop.',
+              'Tous les produits non archivés sont associés à une boutique.') }}</p>
+          </template>
+          <template v-else>
+            <h3>{{ t('No matching products', 'Aucun produit correspondant') }}</h3>
+            <p>{{ t('Try a different search or clear the filters.', 'Essayez une autre recherche ou réinitialisez les filtres.') }}</p>
+          </template>
+        </div>
+        <button v-if="!needsSearch && hasFilters" class="secondary" type="button" @click="resetSearch">
+          {{ t('Clear filters', 'Réinitialiser les filtres') }}
+        </button>
+      </div>
       <p v-else-if="result && !result.items.length" class="subtle" role="status">
         {{ browsing ? t('No shops found.', 'Aucune boutique trouvée.') : t('No matching listings.', 'Aucun produit correspondant.') }}
-        <button v-if="browsing && (filters.query || filters.status || filters.category)"
-          class="text-button" type="button" @click="resetSearch">{{ t('Clear filters', 'Réinitialiser les filtres') }}</button>
+        <button v-if="hasFilters" class="text-button" type="button" @click="resetSearch">
+          {{ t('Clear filters', 'Réinitialiser les filtres') }}
+        </button>
       </p>
 
       <div v-if="result?.items.length || (result && result.page > 0)" class="catalog-table-frame">
@@ -399,6 +450,7 @@ watch([view, filters, includeArchived, retry, () => props.refreshKey, () => prop
   border: 1px solid var(--line);
   border-radius: 5px;
 }
+.catalog-overview > .catalog-metric-current { border-color: var(--green); }
 .catalog-overview dt { color: var(--ink-soft); font-weight: 650; }
 .catalog-metric-value {
   order: -1;
@@ -435,6 +487,7 @@ watch([view, filters, includeArchived, retry, () => props.refreshKey, () => prop
 .catalog-views .text-button:focus-visible { outline-offset: -2px; }
 .catalog-heading { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem .85rem; min-width: 0; }
 .catalog-heading h2 { margin: 0; font-size: 1rem; font-weight: 670; overflow-wrap: anywhere; }
+.catalog-heading p { flex-basis: 100%; margin: -.25rem 0 0; }
 .catalog-search, .catalog-search-actions, .catalog-pages {
   display: flex;
   flex-wrap: wrap;
@@ -442,11 +495,39 @@ watch([view, filters, includeArchived, retry, () => props.refreshKey, () => prop
   gap: .5rem;
 }
 .catalog-search > .search-field { flex: 1 1 16rem; min-width: 12rem; max-width: 26rem; }
+.catalog-listing-search > .search-field { max-width: none; }
 .catalog-search > select { width: auto; max-width: 100%; }
+.catalog-shop-filter { display: inline-flex; align-items: center; gap: .4rem; max-width: min(100%, 16rem); }
+.catalog-shop-filter span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.catalog-shop-filter svg { flex: none; }
 .catalog-search-actions { margin-inline-start: auto; }
 .catalog-archived { display: inline-flex; gap: .5rem; align-items: center; margin-inline-start: .35rem; }
-.catalog-archived input { flex: none; width: 1rem; height: 1rem; min-height: 0; }
+.catalog-archived input { flex: none; width: 1rem; height: 1rem; min-height: 0; accent-color: var(--green); }
 .catalog-workspace > .subtle { margin: 0; }
+.catalog-empty {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: .75rem;
+  min-height: 14rem;
+  padding: 1.65rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--surface);
+  text-align: center;
+}
+.catalog-empty-icon {
+  display: grid;
+  width: 3.75rem;
+  height: 3.75rem;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--green-ink);
+  background: var(--dispatch-attention);
+}
+.catalog-empty-copy { max-width: 33rem; }
+.catalog-empty-copy h3 { margin: 0; font-size: 1rem; }
+.catalog-empty-copy p { margin: .35rem 0 0; color: var(--muted); }
 .catalog-table-frame { min-width: 0; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); }
 .catalog-table-frame .resource-table-wrap { border: 0; border-radius: 4px; }
 .catalog-shops { min-width: 40rem; }

@@ -18,22 +18,39 @@ const requests = []
 const errors = []
 const createdOffers = []
 const assistedOffers = []
+let showUnassignedFixtures = true
 const shops = [
   { id: 'fixture-shop-north', name: 'Marché du Nord', status: 'ACTIVE', commissionRateBps: 1500, publicReference: encodeReference('MERCHANT', '000041') },
   { id: 'fixture-shop-south', name: 'Cuisine du Sud', status: 'ACTIVE', commissionRateBps: 1500, publicReference: encodeReference('MERCHANT', '000042') },
   { id: 'fixture-shop-closed', name: 'Boutique en pause', status: 'INACTIVE', commissionRateBps: 1500, publicReference: encodeReference('MERCHANT', '000049') },
+  ...Array.from({ length: 18 }, (_, position) => ({
+    id: `fixture-shop-${position + 1}`, name: `Épicerie démo ${position + 1}`, status: 'ACTIVE', commissionRateBps: 1500,
+  })),
 ]
 const [north, south, closed] = shops
+const singlePack = {
+  ...fixturePack('fixture-single-water', 'Eau de source démo 500 mL', 'BOTTLE', 1),
+  barcode: '012345678905', descriptionFr: 'Mise en bouteille à la source du plateau.',
+}
+const cartonPack = fixturePack('fixture-carton-water', 'Carton démo 12 × 500 mL', 'CARTON', 12)
+const draftPack = { ...fixturePack('fixture-draft-water', 'Article de test non publié', 'BOTTLE', 1), status: 'DRAFT' }
+const unassignedActive = {
+  ...fixtureProduct('fixture-sequo-product', 'Boîte Sequo', null, 1300, '000046'),
+  detail: 'Cartonnage renforcé pour le transport.',
+}
 const products = [
   fixtureProduct('fixture-rice-north', 'Riz au poulet', north, 1800, '000043'),
   { ...fixtureProduct('fixture-rice-south', 'Riz au poulet', south, 2300, '000044'), category: 'grocery', outOfStock: true },
   fixtureProduct('fixture-archived-south', 'Ancienne recette', south, 2100, '000045', 'ARCHIVED'),
-  fixtureProduct('fixture-sequo-product', 'Boîte Sequo', null, 1300, '000046'),
+  unassignedActive,
   fixtureProduct('fixture-unassigned-inactive', 'Produit à rattacher', null, 800, '000050', 'INACTIVE'),
+  fixtureProduct('fixture-unassigned-archived', 'Produit archivé sans boutique', null, 800, '000051', 'ARCHIVED'),
+  {
+    ...fixtureProduct('fixture-north-water', singlePack.name, north, 950, '000052'),
+    productLibraryItemId: singlePack.id, category: 'grocery',
+  },
 ]
-const singlePack = fixturePack('fixture-single-water', 'Eau de source démo 500 mL', 'BOTTLE', 1)
-const cartonPack = fixturePack('fixture-carton-water', 'Carton démo 12 × 500 mL', 'CARTON', 12)
-const draftPack = { ...fixturePack('fixture-draft-water', 'Article de test non publié', 'BOTTLE', 1), status: 'DRAFT' }
+const catalogueListings = () => showUnassignedFixtures ? products : products.filter(product => product.merchantId)
 
 function fixturePack(id, name, packType, packCount) {
   const imageId = 'fixture-approved-cover'
@@ -96,12 +113,13 @@ const server = http.createServer(async (req, res) => {
   if (pathname === '/api/admin/monitoring/operations') return json({})
   if (pathname === '/api/admin/web/orders') return json([])
   if (pathname === '/api/admin/web/catalog/overview') {
-    const active = products.filter(product => product.status === 'ACTIVE')
+    const listings = catalogueListings()
+    const active = listings.filter(product => product.status === 'ACTIVE')
     return json({
       shopCount: shops.length,
       activeShopCount: shops.filter(shop => shop.status === 'ACTIVE').length,
-      listingCount: products.filter(product => product.status !== 'ARCHIVED').length,
-      unassignedListingCount: products.filter(product => product.status !== 'ARCHIVED' && !product.merchantId).length,
+      listingCount: listings.filter(product => product.status !== 'ARCHIVED').length,
+      unassignedListingCount: listings.filter(product => product.status !== 'ARCHIVED' && !product.merchantId).length,
       activeListingCount: active.length,
       availableListingCount: active.filter(product => !product.outOfStock).length,
     })
@@ -127,6 +145,7 @@ const server = http.createServer(async (req, res) => {
     })
   }
   if (pathname === '/api/catalog/categories') return json([{ key: 'grocery', title: 'Grocery' }, { key: 'food', title: 'Food' }])
+  if (pathname === '/api/catalog/product-references/essentials') return json([])
   if (pathname === '/api/admin/web/catalog/packaged-brands') return json(directoryPage([], query))
   if (pathname === libraryPath) {
     const packs = [singlePack, cartonPack, draftPack].filter(pack =>
@@ -154,11 +173,18 @@ const server = http.createServer(async (req, res) => {
       errors.push('Catalog requested a global listing without a shop or search term')
       return json({ message: 'Fixture requires a shop or product search' }, 400)
     }
-    const scoped = products.filter(product =>
+    if (query.unassigned === 'true' && query.merchantId) {
+      errors.push('Unassigned offers cannot have a shop filter')
+      return json({ message: 'Fixture requires an unassigned or shop scope' }, 400)
+    }
+    const barcode = /^(?:\d{8}|\d{12,14})$/.test(query.q ?? '') ? query.q.padStart(14, '0') : null
+    const scoped = catalogueListings().filter(product =>
       (query.includeArchived === 'true' || product.status === 'ACTIVE' || (query.includeInactive === 'true' && product.status === 'INACTIVE')) &&
       (!query.merchantId || product.merchantId === query.merchantId) &&
-      (query.unassigned !== 'true' || product.merchantId === null) &&
-      matches(query.q, product.name, product.publicReference))
+      (query.unassigned !== 'true' || product.merchantId === null) && (barcode
+        ? product.productLibraryItemId === singlePack.id && barcode === singlePack.barcode.padStart(14, '0')
+        : matches(query.q, product.name, product.publicReference, product.id,
+          product.productLibraryItemId === singlePack.id ? singlePack.descriptionFr : product.detail)))
     return json(directoryPage(scoped, query))
   }
   if (pathname === productPath && method === 'GET') {
@@ -223,6 +249,162 @@ async function matchingRows(page, text) {
     .map(row => row.innerText), text)
 }
 
+async function catalogSearch(page, query, predicate) {
+  await page.locator('.catalog-search input[type="search"]').fill(query)
+  await Promise.all([
+    waitForApi(page, listingPath, params => params.get('q') === query && (predicate?.(params) ?? true)),
+    page.locator('.catalog-search button[type="submit"]').click(),
+  ])
+}
+
+async function catalogueCapture(page, name) {
+  const directory = process.env.CATALOG_TABS_FIXTURE_SCREENSHOT_DIR
+  if (!directory) return
+  await page.mouse.move(8, 8)
+  await page.evaluate(async () => {
+    const transitions = document.querySelectorAll('.catalog-views button')
+    await Promise.allSettled([...transitions].flatMap(element => element.getAnimations().map(animation => animation.finished)))
+  })
+  await page.screenshot({ path: path.join(directory, `${name}.png`) })
+}
+
+async function assertFitsViewport(page, selector) {
+  await page.waitForFunction(value => {
+    const element = document.querySelector(value)
+    const bounds = element?.getBoundingClientRect()
+    return bounds && bounds.width > 0 && bounds.left >= 0 && bounds.right <= innerWidth &&
+      (element.scrollWidth <= element.clientWidth + 1 || ['auto', 'scroll'].includes(getComputedStyle(element).overflowX))
+  }, {}, selector)
+}
+
+async function verifyFrenchCatalogTabs(page) {
+  const noListing = 'Produit inexistant ZJX'
+  const rice = 'Riz au poulet'
+  const listingReads = () => requests.filter(item => item.method === 'GET' && item.pathname === listingPath).length
+  const noAssociationActions = async () => {
+    const unexpected = await page.$$eval('button', buttons => buttons.find(button => button.getClientRects().length &&
+      /associer un produit|rattacher à une boutique|importer des produits/i.test(button.textContent))?.textContent)
+    assert.equal(unexpected, undefined, 'Unassigned listings use real management actions only')
+  }
+  const overviewValue = () => page.$eval('.catalog-overview .catalog-metric-current .catalog-metric-value', node => node.textContent)
+
+  const initialListingReads = listingReads()
+  await button(page, 'Trouver un produit').click()
+  await waitForText(page, 'Recherchez un produit')
+  assert.equal(await overviewValue(), '5')
+  assert.equal(listingReads(), initialListingReads, 'Find a product waits for a product query')
+  await catalogueCapture(page, 'catalog-find-product-fr')
+  await page.setViewport({ width: 768, height: 900 })
+  await assertFitsViewport(page, '.catalog-listing-search')
+  await assertFitsViewport(page, '.catalog-views')
+  await button(page, 'Toutes les boutiques').click()
+  await assertFitsViewport(page, '.catalog-shop-dialog[open]')
+  await assertFitsViewport(page, '.catalog-shop-search')
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('.catalog-shop-dialog[open]', { hidden: true })
+  await page.setViewport({ width: 1440, height: 900 })
+  await catalogSearch(page, noListing, filters => !filters.has('merchantId'))
+  await waitForText(page, 'Aucun produit correspondant')
+  await button(page, 'Réinitialiser les filtres').click()
+  await waitForText(page, 'Recherchez un produit')
+  assert.equal(listingReads(), initialListingReads + 1, 'Clearing a search does not fetch the global listing')
+
+  await Promise.all([
+    waitForApi(page, catalogShopPath, filters => filters.get('page') === '0' && !filters.has('q')),
+    button(page, 'Toutes les boutiques').click(),
+  ])
+  await waitForText(page, 'Filtrer par boutique')
+  await Promise.all([
+    waitForApi(page, catalogShopPath, filters => filters.get('page') === '1'),
+    page.locator('.catalog-shop-dialog ::-p-aria(Suivant[role="button"])').click(),
+  ])
+  await waitForText(page, shops.at(-1).name)
+  const pickerField = page.locator('.catalog-shop-dialog ::-p-aria(Nom ou référence de la boutique[role="searchbox"])')
+  await pickerField.fill(north.publicReference)
+  await Promise.all([
+    waitForApi(page, catalogShopPath, filters => filters.get('page') === '0' && filters.get('q') === north.publicReference),
+    page.locator('.catalog-shop-search button[type="submit"]').click(),
+  ])
+  const shopChoice = await page.waitForFunction(name => [...document.querySelectorAll('.catalog-shop-choices button')]
+    .find(button => button.getClientRects().length && button.querySelector('strong')?.textContent === name), {}, north.name)
+  await catalogueCapture(page, 'catalog-shop-filter-fr')
+  await shopChoice.asElement().click()
+  await page.waitForSelector('.catalog-shop-dialog[open]', { hidden: true })
+  assert.equal(listingReads(), initialListingReads + 1, 'Selecting a shop does not search without a product query')
+  await catalogSearch(page, rice, filters => filters.get('merchantId') === north.id)
+  await visibleRow(page, north.name)
+  assert.equal((await matchingRows(page, rice)).length, 1, 'Shop scope excludes the matching offer from another shop')
+  assert.deepEqual(await matchingRows(page, south.name), [])
+  await catalogueCapture(page, 'catalog-find-product-scoped-fr')
+
+  await catalogSearch(page, singlePack.barcode, filters => filters.get('merchantId') === north.id)
+  await visibleRow(page, singlePack.name)
+  assert.deepEqual(await matchingRows(page, rice), [])
+  await catalogSearch(page, 'source du plateau', filters => filters.get('merchantId') === north.id)
+  await visibleRow(page, singlePack.name)
+
+  const unassignedScope = filters => filters.get('unassigned') === 'true' && !filters.has('merchantId')
+  await Promise.all([
+    waitForApi(page, listingPath, unassignedScope),
+    button(page, 'Produits sans boutique').click(),
+  ])
+  await visibleRow(page, unassignedActive.name)
+  assert.equal(await overviewValue(), '2')
+  await noAssociationActions()
+  await catalogueCapture(page, 'catalog-unassigned-fr')
+  const archive = page.locator('::-p-aria(Inclure les produits archivés[role="checkbox"])')
+  assert.deepEqual(await matchingRows(page, 'Produit archivé sans boutique'), [])
+  await Promise.all([
+    waitForApi(page, listingPath, filters => unassignedScope(filters) && filters.get('includeArchived') === 'true'),
+    archive.click(),
+  ])
+  await visibleRow(page, 'Produit archivé sans boutique')
+  await catalogSearch(page, 'cartonnage renforcé', unassignedScope)
+  await visibleRow(page, unassignedActive.name)
+  assert.deepEqual(await matchingRows(page, 'Produit archivé sans boutique'), [])
+  await catalogSearch(page, noListing, unassignedScope)
+  await waitForText(page, 'Aucun produit correspondant')
+  await noAssociationActions()
+  await catalogueCapture(page, 'catalog-unassigned-filtered-empty-fr')
+  await page.setViewport({ width: 768, height: 900 })
+  await assertFitsViewport(page, '.catalog-listing-search')
+  await assertFitsViewport(page, '.catalog-empty')
+  await Promise.all([
+    waitForApi(page, listingPath, filters => unassignedScope(filters) && !filters.has('q') && filters.get('includeArchived') === 'false'),
+    button(page, 'Réinitialiser les filtres').click(),
+  ])
+  await visibleRow(page, unassignedActive.name)
+  await page.setViewport({ width: 1440, height: 900 })
+  assert.deepEqual(await matchingRows(page, 'Produit archivé sans boutique'), [])
+  assert.equal(await page.$eval('.catalog-search input[type="search"]', element => element.value), '')
+  await Promise.all([
+    waitForApi(page, productPath, filters => filters.get('productId') === unassignedActive.id && !filters.has('merchantId')),
+    clickRow(page, unassignedActive.name, 'Gérer'),
+  ])
+  await page.waitForSelector('.workspace-layer', { visible: true })
+  await noAssociationActions()
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('.workspace-layer', { hidden: true })
+  await visibleRow(page, unassignedActive.name)
+
+  showUnassignedFixtures = false
+  try {
+    await page.goto(new URL('/?fixture-view=without-shops#catalog', page.url()).href)
+    await waitForText(page, 'Parcourir par boutique')
+    await Promise.all([
+      waitForApi(page, listingPath, filters => unassignedScope(filters) && !filters.has('q')),
+      button(page, 'Produits sans boutique').click(),
+    ])
+    await waitForText(page, 'Aucun produit sans boutique')
+    assert.equal(await overviewValue(), '0')
+    assert.equal(await page.$('::-p-aria(Réinitialiser les filtres[role="button"])'), null)
+    await noAssociationActions()
+    await catalogueCapture(page, 'catalog-unassigned-empty-fr')
+  } finally {
+    showUnassignedFixtures = true
+  }
+}
+
 async function verify() {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   const origin = `http://127.0.0.1:${server.address().port}`
@@ -240,15 +422,15 @@ async function verify() {
     await page.setRequestInterception(true)
     page.on('request', request => void (new URL(request.url()).origin === origin ? request.continue() : request.abort()))
     await page.evaluateOnNewDocument(value => {
-      localStorage.setItem('sequo_admin_language', 'en')
+      if (!localStorage.getItem('sequo_admin_language')) localStorage.setItem('sequo_admin_language', 'en')
       sessionStorage.setItem('sequo_admin_access_token', value)
     }, token)
 
     await page.goto(`${origin}/#catalog`)
     await waitForText(page, 'Browse by shop')
     await visibleRow(page, north.name)
-    await waitForText(page, '66.7%')
-    assert.deepEqual(await page.$$eval('.catalog-metric-value', counts => counts.map(value => value.textContent)), ['3', '4', '2', '66.7%'])
+    await waitForText(page, '75%')
+    assert.deepEqual(await page.$$eval('.catalog-metric-value', counts => counts.map(value => value.textContent)), ['21', '5', '2', '75%'])
     await expectNoCatalogCreate(page)
     assert.equal(requests.some(item => item.pathname === listingPath || item.pathname === productPath), false, 'Opening Catalog loads shop choices only')
 
@@ -292,11 +474,7 @@ async function verify() {
     await expectNoCatalogCreate(page)
 
     await button(page, 'Find a product').click()
-    await field(page, 'Product name or reference').fill('Riz au poulet')
-    await Promise.all([
-      waitForApi(page, listingPath, query => query.get('q') === 'Riz au poulet' && !query.has('merchantId')),
-      button(page, 'Search').click(),
-    ])
+    await catalogSearch(page, 'Riz au poulet', query => !query.has('merchantId'))
     await visibleRow(page, north.name)
     await visibleRow(page, south.name)
     await expectNoCatalogCreate(page)
@@ -328,11 +506,7 @@ async function verify() {
       await visibleRow(page, product.merchantName)
     }
 
-    await field(page, 'Product name or reference').fill(products[0].publicReference)
-    await Promise.all([
-      waitForApi(page, listingPath, query => query.get('q') === products[0].publicReference),
-      button(page, 'Search').click(),
-    ])
+    await catalogSearch(page, products[0].publicReference)
     await page.waitForFunction(value => [...document.querySelectorAll('tbody tr')]
       .filter(row => row.getClientRects().length && row.innerText.includes(value)).length === 1, {}, 'Riz au poulet')
     await visibleRow(page, north.name)
@@ -360,6 +534,7 @@ async function verify() {
     await waitForText(page, 'Catalogue')
     await waitForText(page, 'Trouver un produit')
     assert.equal(await page.$eval('html', element => element.lang), 'fr')
+    await verifyFrenchCatalogTabs(page)
     assert.deepEqual(requests.filter(item => item.method !== 'GET' && item.pathname !== '/api/references/resolve'), [], 'Browsing Catalog never writes data')
 
     await page.locator('a[href="/merchants"]').click()
