@@ -24,22 +24,25 @@ test('pack writes preserve a leading-zero barcode and omit shop commercial field
   const draft = { ...packDraft(), nameFr: 'Eau plate', packCount: '12', packType: 'BOTTLE',
     netUnit: 'L', netQuantity: '0,5', barcode: '012345678905', unbranded: true,
     grossWeightGrams: '6300', aliases: 'Eau\nEau\nWater' }
-  const payload = packWrite(draft, 'Verified pack', 'fixture-write', 3)
+  const payload = packWrite(draft, 'fixture-write', { reason: ' Verified pack ', revision: 3 })
   assert.equal(payload.name, 'Eau plate')
   assert.equal(payload.barcode, '012345678905')
   assert.equal(payload.netQuantity, 0.5)
   assert.equal(payload.grossWeightGrams, 6300)
   assert.equal(payload.packCount, 12)
   assert.equal(payload.expectedRevision, 3)
+  assert.equal(payload.reason, 'Verified pack')
   assert.deepEqual(payload.aliases, ['Eau', 'Water'])
   for (const key of ['priceCfa', 'stock', 'merchantId']) assert.equal(Object.hasOwn(payload, key), false)
 })
 
 test('incomplete drafts are accepted locally while malformed barcode and quantity are rejected', () => {
   const draft = { ...packDraft(), name: 'Soda' }
-  assert.equal(packWrite(draft, 'Start draft', 'fixture-write').netQuantity, null)
-  assert.throws(() => packWrite({ ...draft, barcode: '012345678901' }, 'Check barcode', 'fixture-write'), /valid.*GTIN/)
-  assert.throws(() => packWrite({ ...draft, netQuantity: '1.0000001' }, 'Check net amount', 'fixture-write'), /six decimal places/)
+  const create = packWrite(draft, 'fixture-write')
+  assert.equal(create.netQuantity, null)
+  assert.equal(Object.hasOwn(create, 'reason'), false)
+  assert.throws(() => packWrite({ ...draft, barcode: '012345678901' }, 'fixture-write'), /valid.*GTIN/)
+  assert.throws(() => packWrite({ ...draft, netQuantity: '1.0000001' }, 'fixture-write'), /six decimal places/)
 })
 
 test('pack search uses independent filters and decodes the API page envelope', () => {

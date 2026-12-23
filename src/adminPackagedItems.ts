@@ -118,7 +118,7 @@ function quantity(value: string, whole: boolean) {
   return number
 }
 
-export function packWrite(draft: PackFormDraft, reason: string, key: string, revision?: number) {
+export function packWrite(draft: PackFormDraft, key: string, edit?: { reason: string; revision: number }) {
   const nullable = (v: string) => v.trim() || null
   const name = nullable(draft.name) ?? nullable(draft.nameFr)
   if (!name) throw new AdminDisplayError('Enter a product title.', 'Saisissez un nom de produit.')
@@ -139,7 +139,7 @@ export function packWrite(draft: PackFormDraft, reason: string, key: string, rev
     netQuantity, netUnit: draft.netUnit || null, packCount, barcode,
     description: nullable(draft.description), descriptionFr: nullable(draft.descriptionFr),
     aliases: libraryAliases(draft.aliases), grossWeightGrams,
-    idempotencyKey: key, reason: reason.trim(), ...(revision === undefined ? {} : { expectedRevision: revision }),
+    idempotencyKey: key, ...(edit ? { reason: edit.reason.trim(), expectedRevision: edit.revision } : {}),
   }
 }
 

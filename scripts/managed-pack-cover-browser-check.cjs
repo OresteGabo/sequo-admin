@@ -80,7 +80,7 @@ async function run() {
     assert.equal(await label('Nom du produit').inputValue(), title)
 
     const next = () => page.getByRole('button', { name: /^Suivant/ }).click()
-    await label('Motif de la modification').fill(reason)
+    assert.equal(await label('Motif de la correction').count(), 0)
     await next()
     await label('Catégorie').selectOption('grocery')
     await label('Famille de produits').selectOption('ref-water')
@@ -140,8 +140,9 @@ async function run() {
     assert.equal(approved.images[0].status, 'APPROVED')
 
     await next()
-    await label('Motif de publication').fill(reason)
     await button('Publier dans la bibliothèque').click()
+    assert.equal(await button('Confirmer la publication').isEnabled(), false)
+    await label('Motif de publication').fill(reason)
     const published = await post(`${packs}/${pack.id}/publish`, () => button('Confirmer la publication').click())
     assert.equal(published.status, 'PUBLISHED')
     assert(published.imageUrl.startsWith(`/api/catalog/packaged-items/${pack.id}/images/`))

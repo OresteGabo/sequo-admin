@@ -46,11 +46,15 @@ const previousStep = computed(() => sections.value[stepIndex.value - 1])
 const nextStep = computed(() => sections.value[stepIndex.value + 1])
 const panelHeading = ref<HTMLElement>()
 const confirmationHeading = ref<HTMLElement>()
-const reasonInput = ref<HTMLInputElement>()
+const correctionInput = ref<HTMLInputElement>()
 const saveFormId = useId()
 const barcodeHintId = useId()
 const weightHintId = useId()
-const reason = ref('')
+const correctionExampleId = useId()
+const lifecycleExampleId = useId()
+const familyExampleId = useId()
+const correctionReason = ref('')
+const lifecycleReason = ref('')
 const file = ref<{ content: File; purpose: PhotoPurpose } | null>(null)
 const mediaSource = ref('')
 const exactPhoto = ref(false)
@@ -66,6 +70,7 @@ const brandFailure = ref('')
 const pendingBrand = ref<ReturnType<typeof libraryBrandWrite> | null>(null)
 const addingFamily = ref(false)
 const newFamilyName = ref('')
+const familyReason = ref('')
 const pendingFamily = ref<{ name: string; category: string; aliases: string[]; idempotencyKey: string; reason: string } | null>(null)
 const editingExactPack = computed(() => !item.value || item.value.status === 'DRAFT')
 const brandMissing = computed(() => draft.value.brandId && !props.brands.some(brand => brand.id === draft.value.brandId))
@@ -127,14 +132,18 @@ watch(comparisonQuery, () => {
 
 function selectStep(next: Section) {
   if (locked.value || next === section.value) return
-  confirmationOpen.value = null
+  setPublicationConfirmation(null)
   section.value = next
   void nextTick(() => panelHeading.value?.focus())
 }
 
-function confirmPublication(action: 'publish' | 'retire') {
-  confirmationOpen.value = action
-  void nextTick(() => confirmationHeading.value?.focus())
+function setPublicationConfirmation(action: 'publish' | 'retire' | null) {
+  if (confirmationOpen.value !== action) {
+    confirmationOpen.value = action
+    lifecycleReason.value = ''
+    replacementId.value = ''
+  }
+  if (action) void nextTick(() => confirmationHeading.value?.focus())
 }
 
 function closeEditor() {
@@ -223,12 +232,13 @@ async function perform(operation: Work) {
     const next = libraryPack(response, operation.itemId)
     item.value = next
     if (!operation.keepDraft) draft.value = packDraft(next)
+    if (operation.kind === 'save') correctionReason.value = ''
     if (operation.kind === 'upload') file.value = null
     if (operation.kind === 'remove') clearPreview()
     pending.value = null
     previousVersion.value = null
     conflicting.value = false
-    confirmationOpen.value = null
+    setPublicationConfirmation(null)
     notice.value = operation.kind === 'publish' ? t('Article published in the Product Library.', 'Article publié dans la bibliothèque de produits.')
       : operation.kind === 'retire' ? t('Article retired from new selection.', 'Article retiré de la sélection pour les nouvelles offres.')
       : t('Changes saved.', 'Modifications enregistrées.')
@@ -252,7 +262,7 @@ async function reviewLatest() {
     previousVersion.value = received
     conflicting.value = false
     pending.value = null
-    confirmationOpen.value = null
+    setPublicationConfirmation(null)
     failure.value = ''
     notice.value = ''
     emit('saved', received)
@@ -264,16 +274,16 @@ async function reviewLatest() {
 }
 
 function saveDraft() {
-  if (!props.canEdit || locked.value || conflicting.value) return
-  if (!reason.value.trim()) {
-    failure.value = t('Enter a reason for the change.', 'Saisissez un motif pour la modification.')
-    reasonInput.value?.focus()
+  const current = item.value
+  if (!props.canEdit || locked.value || conflicting.value || (current && !dirty.value)) return
+  if (current && !correctionReason.value.trim()) {
+    failure.value = t('Enter a reason for this correction.', 'Saisissez un motif pour cette correction.')
+    correctionInput.value?.focus()
     return
   }
-  const current = item.value
-  const key = crypto.randomUUID()
   try {
-    const body = packWrite(draft.value, reason.value, key, current?.revision)
+    const body = packWrite(draft.value, crypto.randomUUID(),
+      current ? { reason: correctionReason.value, revision: current.revision } : undefined)
     void perform({ path: current ? packPath(current.id) : packagedItemsPath,
       method: current ? 'PATCH' : 'POST', body, keepDraft: false, kind: 'save', itemId: current?.id })
   } catch (error) {
@@ -388,8 +398,11 @@ async function createBrand(body: NonNullable<typeof pendingBrand.value>) {
 }
 
 async function addFamily(replay = false) {
-  if (!props.canEdit || saving.value || (!replay && (!newFamilyName.value.trim() || !draft.value.category || !reason.value.trim()))) return
-  const body = replay ? pendingFamily.value : { name: newFamilyName.value.trim(), category: draft.value.category, aliases: [], idempotencyKey: crypto.randomUUID(), reason: reason.value.trim() }
+  if (!props.canEdit || saving.value || (!replay && (!newFamilyName.value.trim() || !draft.value.category || !familyReason.value.trim()))) return
+  const body = replay ? pendingFamily.value : {
+    name: newFamilyName.value.trim(), category: draft.value.category, aliases: [],
+    idempotencyKey: crypto.randomUUID(), reason: familyReason.value.trim(),
+  }
   if (!body) return
   pendingFamily.value = body
   saving.value = true
@@ -402,6 +415,7 @@ async function addFamily(replay = false) {
     pendingFamily.value = null
     addingFamily.value = false
     newFamilyName.value = ''
+    familyReason.value = ''
     notice.value = t('Family created and selected.', 'Famille créée et sélectionnée.')
   } catch (error) {
     failure.value = libraryError(error, t('This family could not be saved.', 'Impossible d’enregistrer cette famille.'))
@@ -413,11 +427,11 @@ async function addFamily(replay = false) {
 
 function changePublication(action: 'publish' | 'retire') {
   const current = item.value
-  if (!current || !props.canPublish || locked.value || conflicting.value || dirty.value || !reason.value.trim()) return
+  if (!current || !props.canPublish || locked.value || conflicting.value || dirty.value || !lifecycleReason.value.trim()) return
   if (action === 'publish' && (current.status !== 'DRAFT' || current.requirements.length)) return
   if (action === 'retire' && current.status === 'RETIRED') return
   void perform({ path: packPath(current.id, `/${action}`), method: 'POST',
-    body: { expectedRevision: current.revision, idempotencyKey: crypto.randomUUID(), reason: reason.value.trim(),
+    body: { expectedRevision: current.revision, idempotencyKey: crypto.randomUUID(), reason: lifecycleReason.value.trim(),
       ...(action === 'retire' && replacementId.value.trim() ? { replacementItemId: replacementId.value.trim() } : {}) },
     keepDraft: true, kind: action, itemId: current.id })
 }
@@ -585,7 +599,20 @@ function changePublication(action: 'publish' | 'retire') {
             <label v-if="addingFamily">{{ t('Family name', 'Nom de la famille') }}
               <input v-model="newFamilyName" maxlength="180" :disabled="locked" :placeholder="t('e.g. Water', 'Ex. Eau')" />
             </label>
-            <button v-if="addingFamily" type="button" class="secondary" :disabled="locked || !newFamilyName.trim() || !reason.trim()" @click="addFamily()">{{ t('Add under selected category', 'Ajouter à la catégorie choisie') }}</button>
+            <div v-if="addingFamily" class="pack-field">
+              <label>{{ t('Reason for creating the family', 'Motif de création de la famille') }}
+                <input v-model="familyReason" maxlength="500" :disabled="locked"
+                  aria-required="true" :aria-describedby="familyExampleId" />
+              </label>
+              <small :id="familyExampleId" class="subtle">
+                {{ t('Example · This category has no family for this type of product.',
+                  'Exemple · Cette catégorie ne contient pas encore de famille pour ce type de produit.') }}
+              </small>
+            </div>
+            <button v-if="addingFamily" type="button" class="secondary"
+              :disabled="locked || !newFamilyName.trim() || !familyReason.trim()" @click="addFamily()">
+              {{ t('Add under selected category', 'Ajouter à la catégorie choisie') }}
+            </button>
           </div>
         </fieldset>
 
@@ -783,38 +810,61 @@ function changePublication(action: 'publish' | 'retire') {
             <p v-if="item.replacementItemId">{{ t('Published replacement', 'Article de remplacement publié') }} · <CopyableReference :reference="item.replacementItemId" :label="t('Copy replacement reference', 'Copier la référence de remplacement')" plain /></p>
             <p v-if="!canPublish && item.status !== 'RETIRED'">{{ t('A staff manager or owner can change publication.', 'Un responsable du personnel ou un propriétaire peut modifier la publication.') }}</p>
             <button v-if="canPublish && item.status !== 'RETIRED'" type="button" class="text-button pack-retire"
-              :disabled="dirty || locked || conflicting" @click="confirmPublication('retire')">
+              :disabled="dirty || locked || conflicting" @click="setPublicationConfirmation('retire')">
               {{ t('Review retirement', 'Vérifier le retrait') }}
             </button>
           </template>
         </div>
-          <div v-if="confirmationOpen" class="pack-notice pack-confirm">
-            <h5 ref="confirmationHeading" tabindex="-1">{{ confirmationOpen === 'publish' ? t('Confirm publication', 'Confirmer la publication')
-              : t('Confirm retirement', 'Confirmer le retrait') }}</h5>
-            <p v-if="confirmationOpen === 'publish'">{{ t('Publish this exact pack so sellers can choose it when creating an offer?', 'Publier cet article pour que les vendeurs puissent le choisir en créant une offre ?') }}</p>
-            <template v-else>
-              <p>{{ t('Retire this pack from new selection? Existing offers and orders keep their history.', 'Retirer cet article de la sélection ? Les offres et commandes existantes conservent leur historique.') }}</p>
-              <label>{{ t('Published replacement reference (optional)', 'Référence de l’article de remplacement publié (facultative)') }}
-                <input v-model="replacementId" maxlength="128" :disabled="locked"
-                  :placeholder="t('Paste the published item reference', 'Collez la référence de l’article publié')" />
-              </label>
-            </template>
-            <div class="pack-actions">
-              <button type="button" class="primary" :disabled="locked || !reason.trim()" @click="changePublication(confirmationOpen)">
-                {{ confirmationOpen === 'publish' ? t('Confirm publication', 'Confirmer la publication') : t('Confirm retirement', 'Confirmer le retrait') }}
-              </button>
-              <button type="button" class="secondary" :disabled="locked" @click="confirmationOpen = null">{{ t('Cancel', 'Annuler') }}</button>
-            </div>
+        <div v-if="confirmationOpen" class="pack-notice pack-confirm">
+          <h5 ref="confirmationHeading" tabindex="-1">{{ confirmationOpen === 'publish' ? t('Confirm publication', 'Confirmer la publication')
+            : t('Confirm retirement', 'Confirmer le retrait') }}</h5>
+          <p v-if="confirmationOpen === 'publish'">{{ t('Publish this exact pack so sellers can choose it when creating an offer?', 'Publier cet article pour que les vendeurs puissent le choisir en créant une offre ?') }}</p>
+          <template v-else>
+            <p>{{ t('Retire this pack from new selection? Existing offers and orders keep their history.', 'Retirer cet article de la sélection ? Les offres et commandes existantes conservent leur historique.') }}</p>
+            <label>{{ t('Published replacement reference (optional)', 'Référence de l’article de remplacement publié (facultative)') }}
+              <input v-model="replacementId" maxlength="128" :disabled="locked"
+                :placeholder="t('Paste the published item reference', 'Collez la référence de l’article publié')" />
+            </label>
+          </template>
+          <div class="pack-field pack-lifecycle-reason">
+            <label>
+              {{ confirmationOpen === 'publish' ? t('Reason for publication', 'Motif de publication')
+                : t('Reason for retirement', 'Motif du retrait') }}
+              <input v-model="lifecycleReason" maxlength="500" :disabled="locked"
+                aria-required="true" :aria-describedby="lifecycleExampleId" />
+            </label>
+            <small :id="lifecycleExampleId" class="subtle">
+              {{ confirmationOpen === 'publish'
+                ? t('Example · Checked the exact pack details and approved the cover photo.',
+                  'Exemple · Caractéristiques vérifiées sur l’emballage et photo de couverture approuvée.')
+                : t('Example · The manufacturer discontinued this pack size.', 'Exemple · Le fabricant a arrêté ce format.') }}
+            </small>
           </div>
+          <div class="pack-actions">
+            <button type="button" class="primary" :disabled="locked || conflicting || dirty || !lifecycleReason.trim()"
+              @click="changePublication(confirmationOpen)">
+              {{ confirmationOpen === 'publish' ? t('Confirm publication', 'Confirmer la publication') : t('Confirm retirement', 'Confirmer le retrait') }}
+            </button>
+            <button type="button" class="secondary" :disabled="locked" @click="setPublicationConfirmation(null)">{{ t('Cancel', 'Annuler') }}</button>
+          </div>
+        </div>
       </section>
 
-      <form v-if="(canEdit || canPublish) && (section !== 'photos' || !item || dirty)"
-        :id="saveFormId" class="pack-save pack-card-divider" @submit.prevent="saveDraft">
-        <label>{{ section === 'publishing' && item?.status === 'DRAFT' && !dirty
-          ? t('Reason for publication', 'Motif de publication') : t('Reason for change', 'Motif de la modification') }}
-          <input ref="reasonInput" v-model="reason" maxlength="500" :disabled="locked"
-            :placeholder="t('e.g. Pack size checked on the label', 'Ex. Quantité vérifiée sur l’emballage')" />
-        </label>
+      <form v-if="canEdit" :id="saveFormId" v-show="item && dirty"
+        class="pack-save pack-card-divider" @submit.prevent="saveDraft">
+        <div v-if="item && dirty" class="pack-field">
+          <label>{{ t('Reason for this correction', 'Motif de la correction') }}
+            <input ref="correctionInput" v-model="correctionReason" maxlength="500" :disabled="locked"
+              aria-required="true" :aria-describedby="correctionExampleId" />
+          </label>
+          <small :id="correctionExampleId" class="subtle">
+            {{ item.status === 'DRAFT'
+              ? t('Example · Corrected the bottle volume from 500 mL to 1 L after checking the label.',
+                'Exemple · Contenance corrigée de 500 mL à 1 L après vérification de l’étiquette.')
+              : t('Example · Corrected a typo in the French description after checking the label.',
+                'Exemple · Faute corrigée dans la description française après vérification de l’étiquette.') }}
+          </small>
+        </div>
       </form>
     </div>
 
@@ -833,7 +883,7 @@ function changePublication(action: 'publish' | 'retire') {
           {{ t('Next', 'Suivant') }} · {{ nextStep.label }} <AdminIcon name="arrow_forward" :size="15" />
         </button>
         <button v-else-if="canPublish && (!item || item.status === 'DRAFT')" type="button" class="primary"
-          :disabled="!publicationReady || locked || conflicting" @click="confirmPublication('publish')">
+          :disabled="!publicationReady || locked || conflicting" @click="setPublicationConfirmation('publish')">
           {{ t('Publish in the library', 'Publier dans la bibliothèque') }} <AdminIcon name="check" :size="15" />
         </button>
       </div>
@@ -979,7 +1029,7 @@ function changePublication(action: 'publish' | 'retire') {
 .pack-publication-state p { margin: .3rem 0; }
 .pack-badge { display: inline-flex; padding: .15rem .45rem; border-radius: .3rem; color: var(--green-ink); background: var(--dispatch-attention); }
 .pack-retire { padding-inline: 0; }
-.pack-confirm label { margin-bottom: .5rem; }
+.pack-confirm > label, .pack-lifecycle-reason { margin-bottom: .5rem; }
 .pack-footer {
   position: sticky;
   z-index: 1;
