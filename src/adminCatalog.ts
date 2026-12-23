@@ -74,3 +74,25 @@ export function catalogCategoryTitle(key: string, title?: string) {
   const labels = Object.hasOwn(categoryTitles, key) ? categoryTitles[key] : undefined
   return labels ? t(title || labels[0], labels[1]) : title || key
 }
+
+const categoryOptionCopy: Record<string, {
+  examples: readonly [string, string]
+  title?: readonly [string, string]
+}> = {
+  food: { examples: ['grilled chicken, wraps', 'poulet braisé, wraps'] },
+  grocery: { examples: ['water, rice, canned food', 'eau, riz, conserves'] },
+  fashion: { examples: ['T-shirts, jeans', 't-shirts, jeans'] },
+  footwear: { title: ['Shoes', 'Chaussures'], examples: ['sneakers, sandals', 'baskets, sandales'] },
+  accessories: { title: ['Accessories', 'Accessoires'], examples: ['bags, jewelry', 'sacs, bijoux'] },
+  electronics: { examples: ['phones, cables', 'téléphones, câbles'] },
+  pharmacy: { examples: ['masks, cotton wool', 'masques, coton'] },
+  home: { examples: ['detergent, bleach', 'lessive, javel'] },
+  beauty: { title: ['Beauty', 'Beauté'], examples: ['shampoo, toothpaste', 'shampooing, dentifrice'] },
+  bakery: { title: ['Bakery', 'Boulangerie'], examples: ['baguettes, croissants', 'baguettes, croissants'] },
+}
+
+export function catalogCategoryOptionLabel(key: string, title?: string) {
+  const copy = Object.hasOwn(categoryOptionCopy, key) ? categoryOptionCopy[key] : undefined
+  const label = copy?.title ? t(...copy.title) : catalogCategoryTitle(key, title)
+  return copy ? `${label} (${t(...copy.examples)})` : label
+}

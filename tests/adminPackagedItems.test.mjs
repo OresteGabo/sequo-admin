@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setAdminLanguage } from '../src/adminLocale.ts'
+import { catalogCategoryOptionLabel } from '../src/adminCatalog.ts'
 import {
   displayPackSummary, libraryBrandWrite, libraryError, libraryPage, packDraft, packSearch, packWrite, publishRequirement,
 } from '../src/adminPackagedItems.ts'
@@ -67,5 +68,21 @@ test('outer packaging describes the single selling pack in both languages', () =
     setAdminLanguage('en')
     assert.equal(displayPackSummary({ ...pack, packType: 'BOX' }), '12 × 500 mL · Box')
     assert.equal(displayPackSummary({ ...pack, packType: 'PACK' }), '12 × 500 mL · Pack')
+  } finally { setAdminLanguage('en') }
+})
+
+test('packaged-item category choices localize examples and preserve unrecognized category titles', () => {
+  const present = ['food', 'grocery', 'fashion', 'footwear', 'accessories', 'electronics', 'pharmacy', 'home', 'beauty', 'bakery']
+  try {
+    setAdminLanguage('en')
+    assert.equal(catalogCategoryOptionLabel('grocery', 'Grocery'), 'Grocery (water, rice, canned food)')
+    assert.equal(catalogCategoryOptionLabel('accessories', 'Accessoires'), 'Accessories (bags, jewelry)')
+    for (const key of present) assert.match(catalogCategoryOptionLabel(key), /\([^()]+, [^()]+\)$/)
+
+    setAdminLanguage('fr')
+    assert.equal(catalogCategoryOptionLabel('grocery', 'Grocery'), 'Épicerie (eau, riz, conserves)')
+    assert.equal(catalogCategoryOptionLabel('footwear', 'Shoes'), 'Chaussures (baskets, sandales)')
+    for (const key of present) assert.match(catalogCategoryOptionLabel(key), /\([^()]+, [^()]+\)$/)
+    assert.equal(catalogCategoryOptionLabel('later', 'New category'), 'New category')
   } finally { setAdminLanguage('en') }
 })

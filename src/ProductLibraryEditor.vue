@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 import AdminIcon from './AdminIcon.vue'
 import CopyableReference from './CopyableReference.vue'
-import { catalogCategoryTitle } from './adminCatalog'
+import { catalogCategoryOptionLabel, catalogCategoryTitle } from './adminCatalog'
 import type { AdminControlRequest } from './adminControls'
 import { AdminDisplayError, AdminRequestError, isTemporaryAdminFailure } from './adminErrors'
 import { formatAdminDateTime, t } from './adminLocale'
@@ -71,6 +71,15 @@ const brandMissing = computed(() => draft.value.brandId && !props.brands.some(br
 const familyChoices = computed(() => props.families.filter(family => !draft.value.category || family.category === draft.value.category || family.id === draft.value.familyId))
 const familyMissing = computed(() => draft.value.familyId && !props.families.some(family => family.id === draft.value.familyId))
 const categoryMissing = computed(() => draft.value.category && !props.categories.some(category => category.key === draft.value.category))
+const selectedCategory = computed({
+  get: () => draft.value.category,
+  set: (category: string) => {
+    if (category === draft.value.category) return
+    draft.value.category = category
+    draft.value.familyId = ''
+    draft.value.subcategory = ''
+  },
+})
 const dirty = computed(() => JSON.stringify(draft.value) !== JSON.stringify(packDraft(item.value ?? undefined)))
 const liveSummary = computed(() => displayPackSummary(draft.value))
 const saving = ref(false)
@@ -544,11 +553,13 @@ function changePublication(action: 'publish' | 'retire') {
           <p>{{ t('Describe the exact format the shop will sell.', 'Décrivez le format exact vendu par la boutique.') }}</p>
         </div>
         <fieldset class="pack-fields pack-two-columns" :aria-label="t('Classification', 'Classification')" :disabled="locked || !canEdit">
-          <label>{{ t('Category', 'Catégorie') }}
-            <select v-model="draft.category" :aria-label="t('Category', 'Catégorie')" :disabled="!editingExactPack" @change="draft.familyId = ''; draft.subcategory = ''">
+          <label class="pack-category-field">{{ t('Category', 'Catégorie') }}
+            <select v-model="selectedCategory" :aria-label="t('Category', 'Catégorie')" :disabled="!editingExactPack">
               <option value="">{{ t('Choose a category', 'Choisir une catégorie') }}</option>
-              <option v-if="categoryMissing" :value="draft.category">{{ draft.category }}</option>
-              <option v-for="category in categories" :key="category.key" :value="category.key">{{ catalogCategoryTitle(category.key, category.title) }}</option>
+              <option v-if="categoryMissing" :value="draft.category">{{ catalogCategoryOptionLabel(draft.category) }}</option>
+              <option v-for="category in categories" :key="category.key" :value="category.key">
+                {{ catalogCategoryOptionLabel(category.key, category.title) }}
+              </option>
             </select>
           </label>
           <label>{{ t('Subcategory', 'Sous-catégorie') }}
@@ -896,6 +907,7 @@ function changePublication(action: 'publish' | 'retire') {
 .pack-two-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .pack-three-columns, .pack-review-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .pack-fields label, .pack-save label, .pack-confirm label { display: grid; gap: .25rem; min-width: 0; }
+.pack-category-field select { min-width: 0; width: 100%; text-overflow: ellipsis; }
 .pack-fields textarea { resize: vertical; }
 .pack-field { display: grid; align-content: start; gap: .3rem; min-width: 0; }
 .pack-family-create { align-self: end; justify-items: start; }
@@ -962,11 +974,13 @@ function changePublication(action: 'publish' | 'retire') {
 }
 .pack-footer-actions { justify-content: end; }
 @media (max-width: 850px) {
+  .pack-category-field { grid-column: 1 / -1; }
   .pack-identity-grid > * { grid-column: span 3; }
   .pack-three-columns, .pack-review-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 550px) {
   .pack-card { padding-inline: .75rem; }
+  .pack-category-field select { padding-inline: .25rem; }
   .pack-editor-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pack-editor-tabs .text-button:nth-child(3) { border-inline-start: 0; }
   .pack-editor-tabs .text-button:nth-child(n + 3) { border-top: 1px solid var(--line); }
