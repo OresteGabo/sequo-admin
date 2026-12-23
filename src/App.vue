@@ -2780,6 +2780,13 @@ function openPartnerOnboarding() {
   queuePartnerApplicationRefresh(partnerKinds);
 }
 
+async function openShopOnboardingFromCatalog() {
+  if (!partnerReviewerId.value) return;
+  selectSection("merchants");
+  await nextTick();
+  if (activeSection.value === "merchants") openPartnerOnboarding();
+}
+
 function onPartnerOnboardingChanged(operation: PartnerOperation) {
   if (operation.action === "REJECT") queuePartnerApplicationRefresh([operation.kind]);
   else refreshWorkspace();
@@ -3977,6 +3984,8 @@ function onWorkspaceLocation() {
             :refresh-key="controlRefreshKey"
             :active="!workspaceLayer"
             :initial-shop="catalogShop"
+            :can-add-shop="Boolean(partnerReviewerId)"
+            @add-shop="openShopOnboardingFromCatalog"
             @open-product="openCatalogRiderRecord"
           />
           <RiderRoster

@@ -9,6 +9,7 @@ const dist = fs.realpathSync(process.env.ADMIN_FIXTURE_DIST || path.join(process
 const { encodeReference } = require(path.resolve(process.cwd(), 'src/humanReference.ts'))
 const assetTypes = { '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png' }
 const shopPath = '/api/admin/web/merchants/search'
+const catalogShopPath = '/api/admin/web/catalog/shops'
 const listingPath = '/api/admin/web/catalog/listings'
 const productPath = '/api/catalog/products'
 const libraryPath = '/api/admin/web/catalog/packaged-items'
@@ -20,13 +21,15 @@ const assistedOffers = []
 const shops = [
   { id: 'fixture-shop-north', name: 'Marché du Nord', status: 'ACTIVE', commissionRateBps: 1500, publicReference: encodeReference('MERCHANT', '000041') },
   { id: 'fixture-shop-south', name: 'Cuisine du Sud', status: 'ACTIVE', commissionRateBps: 1500, publicReference: encodeReference('MERCHANT', '000042') },
+  { id: 'fixture-shop-closed', name: 'Boutique en pause', status: 'INACTIVE', commissionRateBps: 1500, publicReference: encodeReference('MERCHANT', '000049') },
 ]
-const [north, south] = shops
+const [north, south, closed] = shops
 const products = [
   fixtureProduct('fixture-rice-north', 'Riz au poulet', north, 1800, '000043'),
-  fixtureProduct('fixture-rice-south', 'Riz au poulet', south, 2300, '000044'),
+  { ...fixtureProduct('fixture-rice-south', 'Riz au poulet', south, 2300, '000044'), category: 'grocery', outOfStock: true },
   fixtureProduct('fixture-archived-south', 'Ancienne recette', south, 2100, '000045', 'ARCHIVED'),
   fixtureProduct('fixture-sequo-product', 'Boîte Sequo', null, 1300, '000046'),
+  fixtureProduct('fixture-unassigned-inactive', 'Produit à rattacher', null, 800, '000050', 'INACTIVE'),
 ]
 const singlePack = fixturePack('fixture-single-water', 'Eau de source démo 500 mL', 'BOTTLE', 1)
 const cartonPack = fixturePack('fixture-carton-water', 'Carton démo 12 × 500 mL', 'CARTON', 12)
@@ -92,6 +95,26 @@ const server = http.createServer(async (req, res) => {
   if (pathname === '/api/admin/web/overview') return json({ totals: { orders: 0, merchants: shops.length } })
   if (pathname === '/api/admin/monitoring/operations') return json({})
   if (pathname === '/api/admin/web/orders') return json([])
+  if (pathname === '/api/admin/web/catalog/overview') {
+    const active = products.filter(product => product.status === 'ACTIVE')
+    return json({
+      shopCount: shops.length,
+      activeShopCount: shops.filter(shop => shop.status === 'ACTIVE').length,
+      listingCount: products.filter(product => product.status !== 'ARCHIVED').length,
+      unassignedListingCount: products.filter(product => product.status !== 'ARCHIVED' && !product.merchantId).length,
+      activeListingCount: active.length,
+      availableListingCount: active.filter(product => !product.outOfStock).length,
+    })
+  }
+  if (pathname === catalogShopPath) {
+    const rows = shops.map(shop => {
+      const listings = products.filter(product => product.merchantId === shop.id && product.status !== 'ARCHIVED')
+      return { ...shop, listingCount: listings.length, categories: [...new Set(listings.map(product => product.category))] }
+    }).filter(shop => matches(query.q, shop.name, shop.publicReference) &&
+      (!query.status || (shop.status === 'ACTIVE' ? 'ACTIVE' : 'NOT_ACTIVE') === query.status) &&
+      (!query.category || shop.categories.includes(query.category)))
+    return json({ ...directoryPage(rows, query), total: rows.length })
+  }
   if (pathname === shopPath) {
     return json(directoryPage(shops.filter(shop => matches(query.q, shop.name, shop.publicReference)), query))
   }
@@ -103,7 +126,8 @@ const server = http.createServer(async (req, res) => {
       updatedAt: '2026-03-05T13:00:00Z', canAcceptOrders: true, history: [],
     })
   }
-  if (pathname === '/api/catalog/categories') return json([{ key: 'grocery', title: 'Grocery' }])
+  if (pathname === '/api/catalog/categories') return json([{ key: 'grocery', title: 'Grocery' }, { key: 'food', title: 'Food' }])
+  if (pathname === '/api/admin/web/catalog/packaged-brands') return json(directoryPage([], query))
   if (pathname === libraryPath) {
     const packs = [singlePack, cartonPack, draftPack].filter(pack =>
       (!query.status || pack.status === query.status) && matches(query.q, pack.name, pack.brand))
@@ -131,7 +155,7 @@ const server = http.createServer(async (req, res) => {
       return json({ message: 'Fixture requires a shop or product search' }, 400)
     }
     const scoped = products.filter(product =>
-      (query.includeArchived === 'true' || product.status === 'ACTIVE') &&
+      (query.includeArchived === 'true' || product.status === 'ACTIVE' || (query.includeInactive === 'true' && product.status === 'INACTIVE')) &&
       (!query.merchantId || product.merchantId === query.merchantId) &&
       (query.unassigned !== 'true' || product.merchantId === null) &&
       matches(query.q, product.name, product.publicReference))
@@ -223,12 +247,28 @@ async function verify() {
     await page.goto(`${origin}/#catalog`)
     await waitForText(page, 'Browse by shop')
     await visibleRow(page, north.name)
+    await waitForText(page, '66.7%')
+    assert.deepEqual(await page.$$eval('.catalog-metric-value', counts => counts.map(value => value.textContent)), ['3', '4', '2', '66.7%'])
     await expectNoCatalogCreate(page)
     assert.equal(requests.some(item => item.pathname === listingPath || item.pathname === productPath), false, 'Opening Catalog loads shop choices only')
 
+    await Promise.all([
+      waitForApi(page, catalogShopPath, query => query.get('status') === 'NOT_ACTIVE'),
+      page.select('select[aria-label="Shop status"]', 'NOT_ACTIVE'),
+    ])
+    await visibleRow(page, closed.name)
+    assert.deepEqual(await matchingRows(page, north.name), [])
+    await Promise.all([
+      waitForApi(page, catalogShopPath, query => query.get('category') === 'grocery'),
+      page.select('select[aria-label="Product category"]', 'grocery'),
+    ])
+    await waitForText(page, 'No shops found.')
+    await button(page, 'Clear filters').click()
+    await visibleRow(page, north.name)
+
     await field(page, 'Shop name or reference').fill(south.publicReference)
     await Promise.all([
-      waitForApi(page, shopPath, query => query.get('q') === south.publicReference),
+      waitForApi(page, catalogShopPath, query => query.get('q') === south.publicReference),
       button(page, 'Search').click(),
     ])
     await visibleRow(page, south.name)
@@ -298,15 +338,22 @@ async function verify() {
     await visibleRow(page, north.name)
     await button(page, 'Shops').click()
     await Promise.all([
-      waitForApi(page, listingPath, query => query.get('unassigned') === 'true' && !query.has('merchantId')),
+      waitForApi(page, listingPath, query => query.get('unassigned') === 'true' && query.get('includeInactive') === 'true' && !query.has('merchantId')),
       button(page, 'Listings without a shop').click(),
     ])
     await visibleRow(page, 'Boîte Sequo')
+    await visibleRow(page, 'Produit à rattacher')
     assert.deepEqual(await matchingRows(page, 'Riz au poulet'), [])
     await expectNoCatalogCreate(page)
 
     await button(page, 'Product Library').click()
     await waitForText(page, 'New packaged item')
+    await visibleRow(page, singlePack.name)
+    await page.locator('.library-filters input[type="search"]').fill('No such pack')
+    await page.locator('.library-filters button[type="submit"]').click()
+    await waitForText(page, 'No packaged items match these filters')
+    await button(page, 'Reset filters').click()
+    await visibleRow(page, singlePack.name)
     await expectNoCatalogCreate(page)
 
     await button(page, 'Français').click()

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import AdminIcon from './AdminIcon.vue'
+import { catalogCategoryTitle } from './adminCatalog'
 import CopyableReference from './CopyableReference.vue'
 import ProductLibraryEditor from './ProductLibraryEditor.vue'
 import ProductLibraryBrands from './ProductLibraryBrands.vue'
@@ -54,10 +55,26 @@ const opening = ref('')
 const openError = ref('')
 let openGeneration = 0
 const showingItems = computed(() => props.active && tab.value === 'items')
+const emptyState = computed(() => {
+  if (loading.value || readError.value || !list.value || list.value.items.length) return null
+  if (list.value.page > 0) return 'page'
+  const { query, category, status, brandId, missingCover } = filters.value
+  return query || category || status || brandId || missingCover ? 'filtered' : 'library'
+})
 
 function submitFilters() {
   filters.value = { query: query.value.trim(), category: filterCategory.value,
     status: filterStatus.value, brandId: filterBrandId.value, missingCover: missingCover.value, page: 0 }
+}
+
+function resetFilters() {
+  query.value = ''
+  filterCategory.value = ''
+  filterStatus.value = ''
+  filterBrandId.value = ''
+  missingCover.value = false
+  submitFilters()
+  void nextTick(() => queryInput.value?.focus())
 }
 
 function selectTab(next: typeof tab.value) {
@@ -177,7 +194,9 @@ function prepareDraft(seed?: Partial<PackFormDraft>) {
             <h3>{{ t('Packaged items', 'Articles emballés') }}</h3>
             <p>{{ t('Manage the exact packs sellers can select for their shop offers.', 'Gérez les articles précis que les commerçants peuvent sélectionner pour leurs offres.') }}</p>
           </div>
-          <button v-if="canEdit" type="button" class="primary" @click="prepareDraft()">+ {{ t('New packaged item', 'Nouvel article emballé') }}</button>
+          <button v-if="canEdit && emptyState !== 'library'" type="button" class="primary" @click="prepareDraft()">
+            <span aria-hidden="true">+</span> {{ t('New packaged item', 'Nouvel article emballé') }}
+          </button>
         </div>
         <form class="library-filters" @submit.prevent="submitFilters">
           <label class="search-field">
@@ -188,27 +207,50 @@ function prepareDraft(seed?: Partial<PackFormDraft>) {
           <label class="sr-only" for="product-library-category">{{ t('Category', 'Catégorie') }}</label>
           <select id="product-library-category" v-model="filterCategory">
             <option value="">{{ t('All categories', 'Toutes les catégories') }}</option>
-            <option v-for="category in categories" :key="category.key" :value="category.key">{{ category.title }}</option>
+            <option v-for="category in categories" :key="category.key" :value="category.key">{{ catalogCategoryTitle(category.key, category.title) }}</option>
           </select>
           <label class="sr-only" for="product-library-status">{{ t('Lifecycle', 'État de publication') }}</label>
           <select id="product-library-status" v-model="filterStatus">
             <option value="">{{ t('All states', 'Tous les états') }}</option>
             <option v-for="status in packStates" :key="status" :value="status">{{ packStateLabel(status) }}</option>
           </select>
-          <label class="sr-only" for="product-library-brand">{{ t('Brand', 'Marque') }}</label>
-          <select id="product-library-brand" v-model="filterBrandId">
-            <option value="">{{ t('All brands', 'Toutes les marques') }}</option>
-            <option v-for="brand in brands" :key="brand.id" :value="brand.id">{{ brand.name }}</option>
-          </select>
-          <button v-if="moreBrands" class="text-button" type="button" :disabled="brandLoading" @click="loadMoreBrands">{{ t('More brands', 'Plus de marques') }}</button>
-          <label class="library-missing"><input v-model="missingCover" type="checkbox" />{{ t('Missing approved cover', 'Sans couverture approuvée') }}</label>
-          <button type="submit" class="secondary">{{ t('Search', 'Rechercher') }}</button>
+          <div class="library-brand-filter">
+            <label class="sr-only" for="product-library-brand">{{ t('Brand', 'Marque') }}</label>
+            <select id="product-library-brand" v-model="filterBrandId">
+              <option value="">{{ t('All brands', 'Toutes les marques') }}</option>
+              <option v-for="brand in brands" :key="brand.id" :value="brand.id">{{ brand.name }}</option>
+            </select>
+            <button v-if="moreBrands" class="text-button" type="button" :disabled="brandLoading" @click="loadMoreBrands">{{ t('More brands', 'Plus de marques') }}</button>
+          </div>
+          <div class="library-filter-actions">
+            <label class="library-missing"><input v-model="missingCover" type="checkbox" />{{ t('Missing approved cover', 'Sans couverture approuvée') }}</label>
+            <button type="submit" class="secondary">{{ t('Search', 'Rechercher') }}</button>
+          </div>
         </form>
         <p v-if="directoryError" class="error-text" role="alert">{{ directoryError }} <button type="button" class="text-button" @click="loadDirectories">{{ t('Retry', 'Réessayer') }}</button></p>
         <p v-if="openError" class="error-text" role="alert">{{ openError }}</p>
         <p v-if="readError" class="error-text" role="alert">{{ readError }} <button type="button" class="text-button" @click="retry++">{{ t('Retry', 'Réessayer') }}</button></p>
-        <p v-if="loading && !list" role="status" class="subtle">{{ t('Loading packaged items…', 'Chargement des articles emballés…') }}</p>
-        <p v-else-if="list && !list.items.length" role="status" class="subtle">{{ t('No packaged items match these filters.', 'Aucun article emballé ne correspond à ces filtres.') }}</p>
+        <p v-if="loading && !list?.items.length" role="status" class="subtle">{{ t('Loading packaged items…', 'Chargement des articles emballés…') }}</p>
+        <div v-else-if="emptyState" class="library-empty">
+          <div class="library-empty-icon"><AdminIcon :name="emptyState === 'library' ? 'inventory_2' : 'search'" :size="29" /></div>
+          <div class="library-empty-copy" role="status">
+            <template v-if="emptyState === 'library'">
+              <h4>{{ t('No packaged items yet', 'Aucun article emballé pour le moment') }}</h4>
+              <p v-if="canEdit">{{ t('Add a pack with the exact brand, formulation and size sellers can offer.', 'Ajoutez un article avec la marque, la formulation et le conditionnement exacts que les commerçants peuvent proposer.') }}</p>
+            </template>
+            <template v-else-if="emptyState === 'filtered'">
+              <h4>{{ t('No packaged items match these filters', 'Aucun article emballé ne correspond à ces filtres') }}</h4>
+              <p>{{ t('Try a different search or reset the filters.', 'Modifiez votre recherche ou réinitialisez les filtres.') }}</p>
+            </template>
+            <h4 v-else>{{ t('No packaged items on this page', 'Aucun article emballé sur cette page') }}</h4>
+          </div>
+          <button v-if="emptyState === 'library' && canEdit" type="button" class="primary" @click="prepareDraft()">
+            <span aria-hidden="true">+</span> {{ t('New packaged item', 'Nouvel article emballé') }}
+          </button>
+          <button v-else-if="emptyState === 'filtered'" type="button" class="secondary" @click="resetFilters">
+            {{ t('Reset filters', 'Réinitialiser les filtres') }}
+          </button>
+        </div>
         <div v-if="list?.items.length" class="resource-table-wrap">
           <table class="resource-table library-table">
             <thead>
@@ -252,16 +294,38 @@ function prepareDraft(seed?: Partial<PackFormDraft>) {
 </template>
 
 <style scoped>
-.product-library-workspace { display: grid; gap: .85rem; }
-.library-tabs, .library-filters, .library-pages { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
-.library-tabs [aria-current] { border-color: var(--accent); background: var(--surface-dim); }
-.library-heading { margin: 0; gap: 1rem; }
-.library-heading h3 { margin: 0 0 .25rem; }
+.product-library-workspace { display: grid; gap: .95rem; min-width: 0; }
+.library-tabs, .library-pages { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
+.library-tabs .secondary { min-height: 2rem; padding: .3rem .75rem; border-radius: 999px; border-color: var(--line); }
+.library-tabs .secondary[aria-current] { border-color: var(--line-strong); background: var(--dispatch-attention); color: var(--green-ink); }
+.library-heading { margin: 0; align-items: center; gap: .6rem 1rem; }
+.library-heading h3 { margin: 0 0 .25rem; font-size: 1rem; }
 .library-heading p { margin: 0; }
-.library-filters .search-field { flex: 0 1 19rem; max-width: 100%; }
-.library-filters select { max-width: 13rem; }
+.library-filters { display: grid; grid-template-columns: minmax(12rem, 1.4fr) repeat(3, minmax(7rem, 1fr)) auto; align-items: start; gap: .55rem; }
+.library-filters :is(.search-field, select, .library-brand-filter) { min-width: 0; width: 100%; }
+.library-filters .search-field { max-width: none; }
+.library-filters :is(.search-field input, select, .library-filter-actions .secondary) { min-height: 2.2rem; }
+.library-brand-filter { display: grid; gap: .15rem; }
+.library-brand-filter .text-button { justify-self: start; padding-inline: 0; }
+.library-filter-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .65rem; min-height: 2.2rem; }
 .library-missing { display: inline-flex; gap: .4rem; align-items: center; }
 .library-missing input { flex: none; width: 1rem; min-height: 0; }
+.library-empty { display: grid; justify-items: center; align-content: center; gap: .7rem; min-height: 14rem; padding: 1.75rem 1rem;
+  border: 1px solid var(--line); border-radius: .45rem; background: var(--surface); text-align: center; }
+.library-empty-icon { display: grid; place-items: center; width: 3.75rem; height: 3.75rem; border-radius: 50%;
+  background: var(--dispatch-attention); color: var(--green-ink); }
+.library-empty-copy { max-width: 33rem; }
+.library-empty-copy h4 { margin: 0; font-size: 1rem; }
+.library-empty-copy p { margin: .35rem 0 0; color: var(--muted); }
 .library-table td:last-child { white-space: nowrap; }
 .library-pages { justify-content: flex-end; }
+@media (max-width: 1180px) {
+  .library-filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .library-filters .search-field { grid-column: 1 / -1; }
+  .library-filter-actions { grid-column: 1 / -1; justify-content: flex-end; }
+}
+@media (max-width: 580px) {
+  .library-filters { grid-template-columns: minmax(0, 1fr); }
+  .library-filter-actions { justify-content: space-between; }
+}
 </style>
