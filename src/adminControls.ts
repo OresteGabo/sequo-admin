@@ -124,7 +124,7 @@ function relayOperatorActions(sitePath = ''): AdminControlAction[] {
 }
 const custodyFields = [parcelId, { ...bodyText('eventId', 'Unique event ID'), maxLength: 128 }, keyField, bodyText('metadata', 'Operator note')]
 const productFields: readonly AdminControlField[] = [
-  { name: 'merchantId', label: 'Merchant reference', location: 'body', type: 'string', maxLength: 128 },
+  { name: 'merchantId', label: 'Merchant reference', location: 'body', type: 'string', required: true, maxLength: 128 },
   { name: 'name', label: 'Product name', location: 'body', type: 'string', required: true, maxLength: 180 },
   { name: 'kind', label: 'Product policy', location: 'body', type: 'enum', options: ['SellerSpecific', 'GenericSealedItem'], defaultValue: 'SellerSpecific' },
   { name: 'status', label: 'Initial state', location: 'body', type: 'enum', options: ['INACTIVE', 'ACTIVE'], defaultValue: 'INACTIVE', description: 'Publication remains subject to the server photo policy.' },
@@ -182,14 +182,21 @@ export const adminControlCatalog: readonly AdminControlDescriptor[] = [
       { name: 'includeArchived', label: 'Include inactive / archived', location: 'query', type: 'boolean', defaultValue: true }],
       columns: [{ key: 'name', label: 'Product' }, { key: 'merchantId', label: 'Merchant' }, { key: 'status', label: 'State' }, { key: 'priceCfa', label: 'Price', format: 'money' }, { key: 'bargainingEnabled', label: 'Negotiable', format: 'boolean' }] },
     actions: [
-      { id: 'create', label: 'Create product', supported: true, method: 'POST', path: '/api/catalog/products', fields: productFields,
-        confirmation: 'Create this product on the server? Review the returned state before publishing. A lost create response must be investigated before repeating.',
-        readback: { controlId: 'catalog-products', values: { productId: 'response.id' } } },
       { id: 'edit', label: 'Save product changes', supported: true, method: 'PATCH', path: '/api/catalog/products/{productId}', fields: productPatchFields,
         confirmation: 'Apply these product changes? Existing orders keep their recorded prices.', readback: { controlId: 'catalog-products' } },
       { id: 'archive', label: 'Archive product', supported: true, method: 'POST', path: '/api/catalog/products/{productId}/archive', fields: [idField('productId', 'Product ID')],
         confirmation: 'Archive this catalog product? Existing order history is retained.', readback: { controlId: 'catalog-products' } },
     ],
+  },
+  {
+    id: 'merchant-support-offer', group: 'catalog', label: 'Shop support', supported: true, allowedRoles: ['ADMIN'],
+    description: 'Help the selected shop create an offer.',
+    actions: [{
+      id: 'create', label: 'Create an offer', supported: true, method: 'POST', path: '/api/catalog/products', fields: productFields,
+      description: 'Use this form when a seller asks for help creating an offer. For a Product Library item, guide the seller through SequoVendor.',
+      confirmation: 'Create the offer for this shop? Check the catalog before retrying if you do not see a confirmation.',
+      readback: { controlId: 'catalog-products', values: { productId: 'response.id' } },
+    }],
   },
   { id: 'order-detail', group: 'orders', label: 'Order lines, destination and history', supported: true, description: 'Actual recorded product quantities, options, destination and actor events. Unavailable legacy snapshots stay explicitly unavailable.', read: { path: '/api/admin/web/orders/{orderId}', fields: [idField('orderId', 'Order ID')], shape: 'record', rowId: 'order.id', columns: cols('order.id', 'order.orderStatus', 'order.paymentStatus', 'snapshotState', 'lines', 'history') }, actions: [] },
   {

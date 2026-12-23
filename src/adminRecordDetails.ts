@@ -232,7 +232,7 @@ export const adminRecordDetails: Record<string, readonly RecordSection[]> = {
 }
 
 export const actionResultDetails: Record<string, readonly RecordSection[]> = {
-  'catalog-products:create': [{ ...adminRecordDetails['catalog-products']![0]!, title: ['Created listing', 'Produit créé'] }],
+  'merchant-support-offer:create': [{ ...adminRecordDetails['catalog-products']![0]!, title: ['Created offer', 'Offre créée'] }],
   'delivery-missions:dispatch-ready': [{
     title: ['Dispatch results', 'Résultat de la répartition'],
     fields: [

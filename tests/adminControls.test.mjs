@@ -47,14 +47,15 @@ test('Activity history requests the operational feed and offers human-facing col
 })
 
 test('all navigation domains expose supported controls or an explicit capability gap', () => {
+  const createOnlyRoles = { 'owner-create-personnel': ['SUPER_ADMIN'], 'merchant-support-offer': ['ADMIN'] }
   assert.deepEqual([...new Set(adminControlCatalog.map(control => control.group))].sort(), groups.sort())
   assert.equal(new Set(adminControlCatalog.map(control => control.id)).size, adminControlCatalog.length)
   for (const control of adminControlCatalog) {
     assert.ok(control.description)
     if (!control.supported) assert.ok(control.reason)
     else if (!control.read) {
-      assert.equal(control.id, 'owner-create-personnel')
-      assert.deepEqual(control.allowedRoles, ['SUPER_ADMIN'])
+      assert.ok(Object.hasOwn(createOnlyRoles, control.id))
+      assert.deepEqual(control.allowedRoles, createOnlyRoles[control.id])
       assert.ok(control.actions.some(action => action.method === 'POST' && action.supported))
     }
     for (const action of control.actions) {
@@ -67,8 +68,14 @@ test('all navigation domains expose supported controls or an explicit capability
   }
 })
 
-test('catalog create uses the admin route, safe initial state and only declared fields', () => {
-  assert.deepEqual(buildAdminControlRequest('catalog-products', 'create', {
+test('only the shop support control creates an offer and it requires a shop', () => {
+  const support = getAdminControl('merchant-support-offer')
+  assert.equal(permitsControlRole(support, ['ADMIN']), true)
+  assert.equal(permitsControlRole(support, ['SUPPORT_AGENT']), false)
+  assert.equal(permitsControlRole(support, ['MERCHANT_OWNER']), false)
+  assert.throws(() => buildAdminControlRequest('catalog-products', 'create', { name: 'Rice', merchantId: 'merchant-a' }), /not supported/)
+  assert.throws(() => buildAdminControlRequest('merchant-support-offer', 'create', { name: 'Rice' }), /Merchant reference: required/)
+  assert.deepEqual(buildAdminControlRequest('merchant-support-offer', 'create', {
     name: ' Rice ', merchantId: 'merchant-a', basePriceCfa: '1400', bargainingEnabled: 'false',
     idempotencyKey: 'create-1', cameraVerified: true, capturedAtLabel: 'made-up', actorUserId: 'foreign',
   }), {
@@ -136,8 +143,8 @@ test('optional patch fields never acquire create defaults or overwrite absent fi
 })
 
 test('number, enum, boolean, required and datetime fields fail closed before transport', () => {
-  for (const value of [-1, 1.5, 'Infinity', false]) assert.throws(() => buildAdminControlRequest('catalog-products', 'create', { name: 'Rice', basePriceCfa: value }), /range|number/)
-  assert.throws(() => buildAdminControlRequest('catalog-products', 'create', { name: 'Rice', kind: 'FOOD' }), /available option/)
+  for (const value of [-1, 1.5, 'Infinity', false]) assert.throws(() => buildAdminControlRequest('merchant-support-offer', 'create', { merchantId: 'shop-a', name: 'Rice', basePriceCfa: value }), /range|number/)
+  assert.throws(() => buildAdminControlRequest('merchant-support-offer', 'create', { merchantId: 'shop-a', name: 'Rice', kind: 'FOOD' }), /available option/)
   assert.throws(() => buildAdminControlRequest('catalog-products', 'edit', { productId: 'p', bargainingEnabled: 'yes' }), /Yes or No/)
   assert.throws(() => buildAdminControlRequest('merchant-orders', null), /Merchant reference: required/)
   assert.throws(() => buildAdminControlRequest('courier-availability', 'pause', { courierId: 'c', reason: 'Review', pausedUntil: 'not-a-time' }), /valid date/)
@@ -518,7 +525,7 @@ test('inbox translates recognized platform notices and preserves written message
 
 test('catalog creation reads back only the listing created for that shop', async () => {
   const calls = []
-  const result = await runAdminControlAction('catalog-products', 'create', { name: 'Rice', merchantId: 'shop-a' }, async (path, _retry, method) => {
+  const result = await runAdminControlAction('merchant-support-offer', 'create', { name: 'Rice', merchantId: 'shop-a' }, async (path, _retry, method) => {
     calls.push(path)
     return method === 'POST' ? { id: 'listing-a' } : [{ id: 'listing-a', merchantId: 'shop-a' }]
   })
@@ -530,12 +537,12 @@ test('catalog creation reads back only the listing created for that shop', async
 
   for (const response of [{ id: 'listing-a' }, {}]) {
     const reads = []
-    const confirmation = await runAdminControlAction('catalog-products', 'create', { name: 'Rice' }, async (path, _retry, method) => {
+    const confirmation = await runAdminControlAction('merchant-support-offer', 'create', { name: 'Rice', merchantId: 'shop-a' }, async (path, _retry, method) => {
       if (method === 'POST') return response
       reads.push(path)
       return [{ id: 'listing-b' }]
     })
-    assert.deepEqual(reads, 'id' in response ? ['/api/catalog/products?productId=listing-a&includeArchived=true'] : [])
+    assert.deepEqual(reads, 'id' in response ? ['/api/catalog/products?merchantId=shop-a&productId=listing-a&includeArchived=true'] : [])
     assert.equal(confirmation.acknowledged, true)
     assert.equal(confirmation.readback, null)
     assert.match(confirmation.readbackError, /Action received/)

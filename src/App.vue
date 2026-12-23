@@ -70,7 +70,7 @@ type Section = {
 type WorkspaceLayer =
   | { kind: "controls"; control?: string; values?: Record<string, unknown>; deliveryMission?: string }
   | { kind: "user-account"; userId: string; pane: "access" | "profile" }
-  | { kind: "catalog-create"; shop?: { id: string; name: string } }
+  | { kind: "merchant-support-offer"; shop: { id: string; name: string; reference: string } }
   | { kind: "catalog-rider-record"; category: "catalog" | "riders"; id: string; name: string; userId?: string; merchantName?: string; initialPane?: RiderRosterPane | "options" }
   | { kind: "merchant-payouts"; candidatesOnly: boolean }
   | { kind: "grouped-deliveries" | "reports" | "finance" | "commission-override" | "rider-directory" };
@@ -2246,7 +2246,7 @@ const workspaceLayerTitle = computed(() => {
   const layer = workspaceLayer.value;
   if (layer?.kind === "user-account") return t("User account details", "Détails du compte utilisateur");
   if (layer?.kind === "controls" && layer.control === "merchant-memberships") return t("Merchant team", "Équipe du commerçant");
-  if (layer?.kind === "catalog-create") return t("Create product", "Créer un produit");
+  if (layer?.kind === "merchant-support-offer") return t("Create an offer", "Créer une offre");
   if (layer?.kind === "catalog-rider-record")
     return layer.name || (layer.category === "catalog" ? t("Product details", "Détails du produit") : t("Rider details", "Détails du livreur"));
   if (layer?.kind === "rider-directory") return t("Rider directory", "Répertoire des livreurs");
@@ -3831,6 +3831,17 @@ function onWorkspaceLocation() {
                   @click="openUserAccount(selectedMerchant.ownerUserId)">
                   {{ t("View owner account", "Voir le compte du propriétaire") }}<AdminIcon name="chevron_right" :size="14" />
                 </button>
+                <section v-if="currentUser?.active && hasAdminRole(currentUser.roles, 'ADMIN')"
+                  class="merchant-support-actions" aria-labelledby="merchant-support-title">
+                  <h4 id="merchant-support-title">{{ t("Shop support", "Assistance boutique") }}</h4>
+                  <button class="text-button" type="button"
+                    @click="showWorkspaceLayer({ kind: 'merchant-support-offer', shop: {
+                      id: selectedMerchant.id, name: selectedMerchant.name,
+                      reference: selectedMerchant.supportReference || referenceText(selectedMerchant, 'id', ''),
+                    } })">
+                    {{ t("Create an offer", "Créer une offre") }}<AdminIcon name="chevron_right" :size="14" />
+                  </button>
+                </section>
               </aside>
             </div>
           </article>
@@ -4025,7 +4036,6 @@ function onWorkspaceLocation() {
             :refresh-key="controlRefreshKey"
             :active="!workspaceLayer"
             @open-product="openCatalogRiderRecord"
-            @create-product="shop => showWorkspaceLayer({ kind: 'catalog-create', shop })"
           />
           <RiderRoster
             v-if="currentUser && active.id === 'riders'"
@@ -4087,9 +4097,10 @@ function onWorkspaceLocation() {
               tool-layer
               @changed="onControlChanged"
             />
-            <template v-else-if="workspaceLayer.kind === 'catalog-create' && currentUser">
-              <p v-if="workspaceLayer.shop" class="subtle">
+            <template v-else-if="workspaceLayer.kind === 'merchant-support-offer' && currentUser">
+              <p class="subtle">
                 {{ t("Shop", "Boutique") }} · <strong>{{ workspaceLayer.shop.name }}</strong>
+                <template v-if="workspaceLayer.shop.reference"> · {{ workspaceLayer.shop.reference }}</template>
               </p>
               <OperationsControlPanel
                 ref="serviceControls"
@@ -4098,11 +4109,10 @@ function onWorkspaceLocation() {
                 :request="apiRequest"
                 :actor-id="currentUser.id"
                 :roles="currentUser.roles"
-                :control-ids="['catalog-products']"
-                :action-ids="['create']"
-                initial-control="catalog-products"
+                :control-ids="['merchant-support-offer']"
+                initial-control="merchant-support-offer"
                 initial-action="create"
-                :record-values="workspaceLayer.shop ? { merchantId: workspaceLayer.shop.id } : undefined"
+                :record-values="{ merchantId: workspaceLayer.shop.id }"
                 action-only
                 tool-layer
                 @changed="onControlChanged"
@@ -4291,6 +4301,14 @@ function onWorkspaceLocation() {
 .merchant-heading-actions :deep(button) {
   min-height: 31px;
   font-size: 12px;
+}
+.merchant-support-actions {
+  margin-block-start: 14px;
+  padding-block-start: 12px;
+  border-top: 1px solid var(--border);
+}
+.merchant-support-actions h4 {
+  margin: 0 0 4px;
 }
 button[aria-disabled="true"] {
   opacity: 0.5;

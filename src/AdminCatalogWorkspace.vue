@@ -26,7 +26,7 @@ type Listing = Record<string, unknown> & {
 type View = { kind: 'shops' | 'search' | 'unassigned' | 'library' } | { kind: 'shop'; shop: Shop }
 
 const props = defineProps<{ request: AdminControlRequest; refreshKey: number; active: boolean; requestLibraryPhoto: (path: string) => Promise<Blob>; requestLibraryTemplate: () => Promise<Blob>; roles: readonly string[] }>()
-const emit = defineEmits<{ openProduct: [listing: Listing]; createProduct: [shop?: Shop] }>()
+const emit = defineEmits<{ openProduct: [listing: Listing] }>()
 const view = ref<View>({ kind: 'shops' })
 const formInput = ref<HTMLInputElement>()
 const draft = ref('')
@@ -136,9 +136,6 @@ watch([view, filters, includeArchived, retry, () => props.refreshKey, () => prop
           <CopyableReference :reference="referenceText(shop, 'id', '')" :label="t('Copy merchant reference', 'Copier la référence du commerçant')" plain />
         </p>
       </div>
-      <button v-if="!library" type="button" class="primary" @click="emit('createProduct', shop)">
-        <span aria-hidden="true">+</span> {{ t('Create product', 'Créer un produit') }}
-      </button>
     </div>
 
     <nav class="catalog-views" :aria-label="t('Catalog views', 'Vues du catalogue')">

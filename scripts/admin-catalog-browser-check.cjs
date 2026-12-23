@@ -14,9 +14,10 @@ const productPath = '/api/catalog/products'
 const token = 'fixture-catalog-operations'
 const requests = []
 const errors = []
+const createdOffers = []
 const shops = [
-  { id: 'fixture-shop-north', name: 'Marché du Nord', status: 'ACTIVE', publicReference: encodeReference('MERCHANT', '000041') },
-  { id: 'fixture-shop-south', name: 'Cuisine du Sud', status: 'ACTIVE', publicReference: encodeReference('MERCHANT', '000042') },
+  { id: 'fixture-shop-north', name: 'Marché du Nord', status: 'ACTIVE', commissionRateBps: 1500, publicReference: encodeReference('MERCHANT', '000041') },
+  { id: 'fixture-shop-south', name: 'Cuisine du Sud', status: 'ACTIVE', commissionRateBps: 1500, publicReference: encodeReference('MERCHANT', '000042') },
 ]
 const [north, south] = shops
 const products = [
@@ -87,7 +88,18 @@ const server = http.createServer(async (req, res) => {
   }
   if (pathname === productPath && method === 'GET') {
     if (!query.productId) errors.push('The selected-product editor requested the entire catalog')
-    return json(products.filter(product => product.id === query.productId))
+    return json(products.filter(product => product.id === query.productId && (!query.merchantId || product.merchantId === query.merchantId)))
+  }
+  if (pathname === productPath && method === 'POST') {
+    let raw = ''
+    for await (const chunk of req) raw += chunk
+    const body = JSON.parse(raw)
+    const shop = shops.find(item => item.id === body.merchantId)
+    if (!shop) return json({ message: 'A shop is required' }, 400)
+    const offer = fixtureProduct('fixture-supported-offer', body.name, shop, body.basePriceCfa, '000047', body.status)
+    products.push(offer)
+    createdOffers.push(body)
+    return json(offer)
   }
   const media = pathname.match(/^\/api\/admin\/web\/catalog\/products\/([^/]+)\/media$/)
   if (media) {
@@ -109,6 +121,11 @@ const server = http.createServer(async (req, res) => {
 const button = (page, label) => page.locator(`::-p-aria(${label}[role="button"])`)
 const field = (page, label) => page.locator(`::-p-aria(${label}[role="searchbox"])`)
 const waitForText = (page, text) => page.waitForFunction(value => document.body.innerText.includes(value), {}, text)
+const expectNoCatalogCreate = async page => {
+  for (const label of ['Create product', 'Create an offer']) {
+    assert.equal(await page.$(`::-p-aria(${label}[role="button"])`), null, `Catalog must hide "${label}"`)
+  }
+}
 const waitForApi = (page, endpoint, predicate) => page.waitForResponse(response => {
   const url = new URL(response.url())
   return response.ok() && response.request().method() === 'GET' && url.pathname === endpoint && predicate(url.searchParams)
@@ -155,6 +172,7 @@ async function verify() {
     await page.goto(`${origin}/#catalog`)
     await waitForText(page, 'Browse by shop')
     await visibleRow(page, north.name)
+    await expectNoCatalogCreate(page)
     assert.equal(requests.some(item => item.pathname === listingPath || item.pathname === productPath), false, 'Opening Catalog loads shop choices only')
 
     await field(page, 'Shop name or reference').fill(south.publicReference)
@@ -180,14 +198,7 @@ async function verify() {
       archiveToggle.click(),
     ])
     await visibleRow(page, 'Ancienne recette')
-
-    await button(page, 'Create product').click()
-    await page.waitForSelector('.action-form', { visible: true })
-    await page.waitForFunction(name => document.querySelector('.workspace-layer')?.innerText.includes(name), {}, south.name)
-    assert.equal(await page.$('.action-form .reference-input'), null, 'Creating from a shop locks the merchant scope')
-    await page.keyboard.press('Escape')
-    await page.waitForSelector('.action-form', { hidden: true })
-    await visibleRow(page, 'Riz au poulet')
+    await expectNoCatalogCreate(page)
 
     await button(page, 'Find a product').click()
     await field(page, 'Product name or reference').fill('Riz au poulet')
@@ -197,6 +208,7 @@ async function verify() {
     ])
     await visibleRow(page, north.name)
     await visibleRow(page, south.name)
+    await expectNoCatalogCreate(page)
     const rows = await matchingRows(page, 'Riz au poulet')
     assert.equal(rows.length, 2, 'Same-name products remain separate listings')
     assert.ok(rows.some(row => row.includes(north.name) && /1[\s,]?800\s*CFA/.test(row) && row.includes('Active')))
@@ -240,14 +252,53 @@ async function verify() {
     ])
     await visibleRow(page, 'Boîte Sequo')
     assert.deepEqual(await matchingRows(page, 'Riz au poulet'), [])
+    await expectNoCatalogCreate(page)
+
+    await button(page, 'Product Library').click()
+    await waitForText(page, 'New packaged item')
+    await expectNoCatalogCreate(page)
 
     await button(page, 'Français').click()
     await waitForText(page, 'Catalogue')
     await waitForText(page, 'Trouver un produit')
     assert.equal(await page.$eval('html', element => element.lang), 'fr')
+    assert.deepEqual(requests.filter(item => item.method !== 'GET' && item.pathname !== '/api/references/resolve'), [], 'Browsing Catalog never writes data')
+
+    await page.locator('a[href="/merchants"]').click()
+    const shopRow = await page.waitForFunction(name => [...document.querySelectorAll('.merchant-row.selectable-row')]
+      .find(row => row.getClientRects().length && row.textContent.includes(name)), {}, south.name)
+    await shopRow.asElement().click()
+    await page.waitForFunction(name => document.querySelector('.merchant-support-actions')?.parentElement?.querySelector('h3')?.textContent === name, {}, south.name)
+    await waitForText(page, 'Assistance boutique')
+    if (process.env.MERCHANT_SUPPORT_FIXTURE_SCREENSHOT) {
+      await page.mouse.move(8, 8)
+      await page.screenshot({ path: process.env.MERCHANT_SUPPORT_FIXTURE_SCREENSHOT })
+    }
+    await button(page, 'Créer une offre').click()
+    await page.waitForSelector('.action-form', { visible: true })
+    await page.waitForFunction(name => document.querySelector('.workspace-layer')?.innerText.includes(name), {}, south.name)
+    assert.equal(await page.$('.action-form .reference-input'), null, 'The support form locks the selected shop')
+    if (process.env.MERCHANT_OFFER_FORM_FIXTURE_SCREENSHOT) await page.screenshot({ path: process.env.MERCHANT_OFFER_FORM_FIXTURE_SCREENSHOT })
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('.action-form', { hidden: true })
+    assert.deepEqual(createdOffers, [], 'Opening and closing the support form does not create an offer')
+
+    await button(page, 'Créer une offre').click()
+    await page.locator('.action-form input[type="text"][required]').fill('Offre de test')
+    await page.locator('.action-form input[type="number"]').fill('1400')
+    await button(page, 'Examiner l’action').click()
+    await page.waitForSelector('[role="dialog"]', { visible: true })
+    assert.deepEqual(createdOffers, [], 'Reviewing the support form does not create an offer')
+    await Promise.all([
+      waitForApi(page, productPath, query => query.get('merchantId') === south.id && query.get('productId') === 'fixture-supported-offer'),
+      button(page, 'Confirmer l’action').click(),
+    ])
+    await waitForText(page, 'Offre créée')
+    assert.deepEqual(createdOffers, [{
+      merchantId: south.id, name: 'Offre de test', kind: 'SellerSpecific', status: 'INACTIVE', basePriceCfa: 1400,
+    }])
     assert.deepEqual(errors, [])
-    assert.deepEqual(requests.filter(item => item.method !== 'GET' && item.pathname !== '/api/references/resolve'), [], 'Browsing and opening/cancelling create never write to the catalog')
-    console.log('PASS shop-first catalog, shop and product search, separate same-name listings, exact product details, archived and unassigned listings, shop-scoped create, English and French')
+    console.log('PASS catalog browse and product library, exact product details, shop-scoped support creation, English and French')
   } finally {
     await browser?.close()
     server.closeAllConnections()
