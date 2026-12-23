@@ -45,3 +45,15 @@ test('French summary and errors distinguish pack size, stale edits and cover rea
     assert.match(publishRequirement('APPROVED_COVER'), /photo de couverture/)
   } finally { setAdminLanguage('en') }
 })
+
+test('outer packaging describes the single selling pack in both languages', () => {
+  const pack = { packCount: '12', netQuantity: '500', netUnit: 'ML' }
+  setAdminLanguage('fr')
+  try {
+    assert.equal(displayPackSummary({ ...pack, packType: 'CARTON' }), '12 × 500 mL · Carton')
+    assert.equal(displayPackSummary({ ...pack, packType: 'BOX' }), '12 × 500 mL · Boîte')
+    setAdminLanguage('en')
+    assert.equal(displayPackSummary({ ...pack, packType: 'BOX' }), '12 × 500 mL · Box')
+    assert.equal(displayPackSummary({ ...pack, packType: 'PACK' }), '12 × 500 mL · Pack')
+  } finally { setAdminLanguage('en') }
+})
