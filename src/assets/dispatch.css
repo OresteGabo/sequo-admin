@@ -500,3 +500,5 @@
   }
   .negotiation-limit-input { max-width: 9.5rem }
 }
+
+.admin-shell .workspace-content:has(.pack-editor-active) > .page-heading { display: none; }

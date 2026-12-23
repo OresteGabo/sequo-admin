@@ -63,21 +63,25 @@ async function run() {
     const { user } = await session.json()
     assert(user.active && user.email.endsWith('.invalid') && user.roles.includes('SUPER_ADMIN'))
     await button('Bibliothèque de produits').click()
-    await button('Marques').click()
-    await page.getByRole('button', { name: /Ajouter une marque/ }).click()
+    await page.getByRole('button', { name: /Nouvel article emballé/ }).click()
+    const title = 'Fixture 500 mL bottle ' + labelSuffix
+    await label('Nom du produit').fill(title)
+    await label('Nom en français (facultatif)').fill('Bouteille de contrôle ' + labelSuffix)
+
+    const brandPicker = label('Marque')
+    assert.equal((await brandPicker.locator('option').first().textContent()).trim(), 'Créer une marque')
+    await brandPicker.selectOption({ label: 'Créer une marque' })
     const brand = 'Fixture source ' + labelSuffix
     await label('Nom de la marque').fill(brand)
-    await label('Motif de la modification').fill(reason)
-    await post('/api/admin/web/catalog/packaged-brands', () => button('Enregistrer la marque').click())
-    await page.getByRole('row', { name: new RegExp(brand, 'u') }).waitFor()
-    await button('Articles emballés').click()
+    await label('Motif de la création').fill(reason)
+    const createdBrand = await post('/api/admin/web/catalog/packaged-brands', () => button('Créer et sélectionner').click())
+    await brandPicker.locator('option:checked').filter({ hasText: brand }).waitFor({ state: 'attached' })
+    assert.equal(await brandPicker.inputValue(), createdBrand.id)
+    assert.equal(await label('Nom du produit').inputValue(), title)
 
-    await page.getByRole('button', { name: /Nouvel article emballé/ }).click()
-    await label('Nom du produit').fill('Fixture 500 mL bottle ' + labelSuffix)
-    await label('Nom en français (facultatif)').fill('Bouteille de contrôle ' + labelSuffix)
-    await label('Marque').selectOption({ label: brand })
+    const next = () => page.getByRole('button', { name: /^Suivant/ }).click()
     await label('Motif de la modification').fill(reason)
-    await button('Conditionnement et catégorie').click()
+    await next()
     await label('Catégorie').selectOption('grocery')
     await label('Famille de produits').selectOption('ref-water')
     await label('Sous-catégorie').fill('Boissons')
@@ -88,10 +92,11 @@ async function run() {
     await label('Poids brut pour la livraison (g, facultatif)').fill('545')
     const pack = await post(packs, () => button('Enregistrer le brouillon').click())
     assert.equal(pack.status, 'DRAFT')
+    assert.equal(pack.brandId, createdBrand.id)
     assert.equal(pack.netQuantity, 500)
     assert.equal(pack.grossWeightGrams, 545)
 
-    await button('Photos').click()
+    await next()
     const jpeg = await page.evaluate(() => {
       const canvas = document.createElement('canvas')
       canvas.width = canvas.height = 256
@@ -107,7 +112,7 @@ async function run() {
       return canvas.toDataURL('image/jpeg').split(',')[1]
     })
     await label('Source de l’image ou motif de validation').fill(reason)
-    await label('Fichier JPEG (8 Mio maximum)').setInputFiles({
+    await label('Photo principale (couverture)').setInputFiles({
       name: 'fixture-cover.jpg',
       mimeType: 'image/jpeg',
       buffer: Buffer.from(jpeg, 'base64'),
@@ -134,14 +139,15 @@ async function run() {
     assert.equal(approved.images[0].cover, true)
     assert.equal(approved.images[0].status, 'APPROVED')
 
-    await button('Publication').click()
-    await button('Vérifier la publication').click()
+    await next()
+    await label('Motif de publication').fill(reason)
+    await button('Publier dans la bibliothèque').click()
     const published = await post(`${packs}/${pack.id}/publish`, () => button('Confirmer la publication').click())
     assert.equal(published.status, 'PUBLISHED')
     assert(published.imageUrl.startsWith(`/api/catalog/packaged-items/${pack.id}/images/`))
     const publicImage = await page.request.get(api + published.imageUrl, { maxRedirects: 0 })
     assert.equal(publicImage.status(), 200)
-    console.log('Passed: guarded Admin browser drafted, previewed, approved and published a synthetic JPEG cover.')
+    console.log('Passed: guarded Admin browser created and selected a brand, saved a packaged item, and approved and published a synthetic JPEG cover.')
   } finally {
     await browser.close()
   }

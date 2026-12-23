@@ -143,6 +143,13 @@ export function packWrite(draft: PackFormDraft, reason: string, key: string, rev
   }
 }
 
+export function libraryBrandWrite(name: string, aliases: string, reason: string, key: string, revision?: number) {
+  return {
+    name: name.trim(), aliases: libraryAliases(aliases), reason: reason.trim(), idempotencyKey: key,
+    ...(revision === undefined ? {} : { expectedRevision: revision }),
+  }
+}
+
 export function validLibraryBarcode(code: string) {
   if (![8, 12, 13, 14].includes(code.length) || !/^\d+$/.test(code) || /^0+$/.test(code)) return false
   const total = [...code.slice(0, -1)].reverse().reduce((sum, digit, index) => sum + Number(digit) * (index % 2 === 0 ? 3 : 1), 0)
@@ -215,6 +222,10 @@ export function publishRequirement(code: string) {
 
 export function libraryError(cause: unknown, fallback: string) {
   if (cause instanceof AdminRequestError) {
+    if (cause.code === 'product_library_brand_duplicate') {
+      return t('An existing brand already uses this name or alias. Select that brand from the list.',
+        'Une marque utilise déjà ce nom ou cet alias. Sélectionnez-la dans la liste.')
+    }
     if (cause.code?.includes('duplicate') || cause.code?.includes('barcode_conflict')) {
       return t('An existing item has the same pack or barcode. Compare it before continuing.', 'Un article existant a le même conditionnement ou code-barres. Comparez les fiches avant de continuer.')
     }

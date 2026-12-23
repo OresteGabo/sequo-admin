@@ -174,10 +174,13 @@ function prepareDraft(seed?: Partial<PackFormDraft>) {
 </script>
 
 <template>
-  <div class="product-library-workspace">
+  <div class="product-library-workspace" :class="{ 'pack-editor-active': editor && active }">
     <ProductLibraryEditor v-if="editor" :key="editor.key" :item="editor.item" :seed="editor.seed" :request="request" :request-photo="requestPhoto"
       :categories="categories" :families="families" :brands="brands" :more-brands="moreBrands"
-      :can-edit="canEdit" :can-publish="canPublish" @load-more-brands="loadMoreBrands" @family-created="family => families = [...families.filter(value => value.id !== family.id), family]" @close="closeEditor" @saved="retry++" />
+      :can-edit="canEdit" :can-publish="canPublish" @load-more-brands="loadMoreBrands"
+      @family-created="family => families = [...families.filter(value => value.id !== family.id), family]"
+      @brand-created="brand => brands = [brand, ...brands.filter(value => value.id !== brand.id)]"
+      @close="closeEditor" @saved="retry++" />
     <template v-else>
       <nav class="library-tabs" :aria-label="t('Product Library views', 'Vues de la bibliothèque de produits')">
         <button type="button" class="secondary" :aria-current="tab === 'items' ? 'page' : undefined" @click="selectTab('items')">{{ t('Packaged items', 'Articles emballés') }}</button>

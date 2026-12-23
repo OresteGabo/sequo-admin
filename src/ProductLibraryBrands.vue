@@ -4,7 +4,7 @@ import type { AdminControlRequest } from './adminControls'
 import type { AdminDirectoryPage } from './adminDirectory'
 import { isTemporaryAdminFailure } from './adminErrors'
 import { t } from './adminLocale'
-import { libraryAliases, libraryError, libraryPage, packagedBrandsPath, type LibraryBrand } from './adminPackagedItems'
+import { libraryBrandWrite, libraryError, libraryPage, packagedBrandsPath, type LibraryBrand } from './adminPackagedItems'
 
 const props = defineProps<{ request: AdminControlRequest; canEdit: boolean }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -70,10 +70,11 @@ function saveBrand() {
   if (!props.canEdit || !current || !name.value.trim() || !reason.value.trim() || busy.value || pending.value) return
   const created = current === 'new'
   try {
-    const names = libraryAliases(aliases.value)
-    void write({ path: created ? packagedBrandsPath : `${packagedBrandsPath}/${encodeURIComponent(current.id)}`,
-      method: created ? 'POST' : 'PATCH', body: { name: name.value.trim(), aliases: names,
-        reason: reason.value.trim(), idempotencyKey: crypto.randomUUID(), ...(!created ? { expectedRevision: current.revision } : {}) } })
+    void write({
+      path: created ? packagedBrandsPath : `${packagedBrandsPath}/${encodeURIComponent(current.id)}`,
+      method: created ? 'POST' : 'PATCH',
+      body: libraryBrandWrite(name.value, aliases.value, reason.value, crypto.randomUUID(), created ? undefined : current.revision),
+    })
   } catch (error) {
     failure.value = libraryError(error, t('Check the brand details.', 'Vérifiez les données de la marque.'))
   }
@@ -89,9 +90,9 @@ function saveBrand() {
     <p v-if="failure" class="error-text" role="alert">{{ failure }} <button v-if="!editing" type="button" class="text-button" @click="retry++">{{ t('Retry', 'Réessayer') }}</button></p>
     <form v-if="editing" class="brand-edit" @submit.prevent="saveBrand">
       <h4>{{ editing === 'new' ? t('New brand', 'Nouvelle marque') : editing.name }}</h4>
-      <label>{{ t('Brand name', 'Nom de la marque') }}<input v-model="name" maxlength="160" required :disabled="Boolean(pending)" /></label>
+      <label>{{ t('Brand name', 'Nom de la marque') }}<input v-model="name" maxlength="120" required :disabled="Boolean(pending)" /></label>
       <label>{{ t('Aliases, one per line', 'Alias, un par ligne') }}<textarea v-model="aliases" maxlength="2000" rows="3" :disabled="Boolean(pending)" /></label>
-      <label>{{ t('Reason for change', 'Motif de la modification') }}<input v-model="reason" maxlength="1000" required :disabled="Boolean(pending)" /></label>
+      <label>{{ t('Reason for change', 'Motif de la modification') }}<input v-model="reason" maxlength="500" required :disabled="Boolean(pending)" /></label>
       <div class="brand-actions">
         <button type="submit" class="primary" :disabled="busy || Boolean(pending)">{{ t('Save brand', 'Enregistrer la marque') }}</button>
         <button v-if="pending && !busy" type="button" class="secondary" @click="write(pending)">{{ t('Retry same request', 'Relancer la même demande') }}</button>
