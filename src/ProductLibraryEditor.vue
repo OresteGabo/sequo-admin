@@ -3,6 +3,9 @@ import { computed, nextTick, onBeforeUnmount, provide, ref, useId, watch } from 
 import AdminIcon from './AdminIcon.vue'
 import CopyableReference from './CopyableReference.vue'
 import ProductLibraryField from './ProductLibraryField.vue'
+import ProductLibrarySuggestionEvidence from './ProductLibrarySuggestionEvidence.vue'
+import ProductLibrarySuggestionPicker from './ProductLibrarySuggestionPicker.vue'
+import { draftFromSuggestion, draftPublicationRequirements, isStaleSuggestion, suggestionBrand, type SuggestionSelection } from './adminProductSuggestions'
 import { catalogCategoryOptionLabel, catalogCategoryTitle } from './adminCatalog'
 import type { AdminControlRequest } from './adminControls'
 import { AdminDisplayError, AdminRequestError, isTemporaryAdminFailure } from './adminErrors'
@@ -35,6 +38,25 @@ const emit = defineEmits<{
 provide(packFieldHelpOpener, (topic, trigger) => emit('fieldHelp', trigger, topic))
 const item = ref(props.item)
 const draft = ref({ ...packDraft(props.item ?? undefined), ...props.seed })
+const suggestionPicker = ref<InstanceType<typeof ProductLibrarySuggestionPicker>>()
+const suggestion = ref<{ selection: SuggestionSelection; baseline: PackFormDraft } | null>(null)
+const suggestionReview = ref(false)
+const suggestionStale = ref(false)
+const blankDraft = packDraft()
+const draftKeys = Object.keys(blankDraft) as (keyof PackFormDraft)[]
+const suggestionFilled = computed(() => {
+  const baseline = suggestion.value?.baseline
+  return baseline ? draftKeys.filter(key => baseline[key] !== blankDraft[key]) : []
+})
+const suggestionEdited = computed(() => {
+  const baseline = suggestion.value?.baseline
+  return baseline ? draftKeys.filter(key => draft.value[key] !== baseline[key]) : []
+})
+const proposedBrand = computed(() => {
+  const selected = suggestion.value?.selection.item
+  return selected && !selected.matches.brand ? suggestionBrand(selected.suggestion) : null
+})
+const draftRequirements = computed(() => draftPublicationRequirements(draft.value))
 type Section = 'identity' | 'pack' | 'photos' | 'publishing'
 type PhotoPurpose = 'cover' | 'detail'
 
@@ -122,8 +144,10 @@ const categoryTitle = computed(() => {
 const brandTitle = computed(() => {
   if (draft.value.unbranded) return t('Unbranded item', 'Article sans marque')
   const brandId = draft.value.brandId
+  const matchedBrand = suggestion.value?.selection.item.matches.brand
   return props.brands.find(brand => brand.id === brandId)?.name
     ?? (createdBrand.value?.id === brandId ? createdBrand.value.name : undefined)
+    ?? (matchedBrand && matchedBrand.id === brandId ? matchedBrand.name : undefined)
     ?? (brandId && brandId === item.value?.brandId ? item.value.brand : '')
 })
 const familyTitle = computed(() => props.families.find(family => family.id === draft.value.familyId)?.name)
@@ -134,6 +158,39 @@ watch(comparisonQuery, () => {
   comparisons.value = null
   compareSelection.value = null
 })
+
+function openSuggestions(event: MouseEvent) {
+  suggestionPicker.value?.open(event.currentTarget as HTMLButtonElement)
+}
+
+function applySuggestion(selection: SuggestionSelection) {
+  if (item.value || detailsReadOnly.value) return
+  const baseline = suggestion.value?.baseline ?? blankDraft
+  const next = draftFromSuggestion(selection, props.categories, props.families)
+  const replacesEdits = draftKeys.some(key => draft.value[key] !== baseline[key] && draft.value[key] !== next[key])
+    || (addingBrand.value && Boolean(brandName.value.trim() || brandAliases.value.trim()))
+    || (addingFamily.value && Boolean(newFamilyName.value.trim() || familyReason.value.trim()))
+  if (replacesEdits && !window.confirm(t(
+    'Replace your current entries with this suggestion? Any edits being replaced will be lost.',
+    'Remplacer la saisie actuelle par cette suggestion ? Les modifications remplacées seront perdues.',
+  ))) return
+  suggestion.value = { selection, baseline: next }
+  draft.value = { ...next }
+  suggestionReview.value = true
+  suggestionStale.value = false
+  clearBrandForm()
+  addingFamily.value = false
+  newFamilyName.value = ''
+  familyReason.value = ''
+  failure.value = ''
+  notice.value = t('Suggestion applied. Review the fields before saving.', 'Suggestion appliquée. Vérifiez les champs avant d’enregistrer.')
+}
+
+function keepManualDraft() {
+  suggestion.value = null
+  suggestionStale.value = false
+  notice.value = t('Your current fields are ready for manual review.', 'Vos champs sont conservés pour une vérification manuelle.')
+}
 
 function selectStep(next: Section) {
   if (locked.value || next === section.value) return
@@ -238,6 +295,7 @@ async function perform(operation: Work) {
     item.value = next
     if (!operation.keepDraft) draft.value = packDraft(next)
     if (operation.kind === 'save') correctionReason.value = ''
+    suggestionStale.value = false
     if (operation.kind === 'upload') file.value = null
     if (operation.kind === 'remove') clearPreview()
     pending.value = null
@@ -246,12 +304,18 @@ async function perform(operation: Work) {
     setPublicationConfirmation(null)
     notice.value = operation.kind === 'publish' ? t('Article published in the Product Library.', 'Article publié dans la bibliothèque de produits.')
       : operation.kind === 'retire' ? t('Article retired from new selection.', 'Article retiré de la sélection pour les nouvelles offres.')
-      : t('Changes saved.', 'Modifications enregistrées.')
+      : operation.kind === 'save' && operation.method === 'POST' && suggestionReview.value
+        ? t('Draft saved. Add and approve a cover before publishing.', 'Brouillon enregistré. Ajoutez et approuvez une couverture avant de publier.')
+        : t('Changes saved.', 'Modifications enregistrées.')
     emit('saved', next)
   } catch (error) {
-    failure.value = libraryError(error, t('The change could not be confirmed.', 'La modification n’a pas pu être confirmée.'))
     if (!isTemporaryAdminFailure(error)) pending.value = null
-    conflicting.value = error instanceof AdminRequestError && (error.status === 412 || error.code?.includes('stale') === true)
+    if (!item.value && isStaleSuggestion(error)) {
+      suggestionStale.value = true
+    } else {
+      failure.value = libraryError(error, t('The change could not be confirmed.', 'La modification n’a pas pu être confirmée.'))
+      conflicting.value = error instanceof AdminRequestError && (error.status === 412 || error.code?.includes('stale') === true)
+    }
   } finally {
     saving.value = false
   }
@@ -281,16 +345,29 @@ async function reviewLatest() {
 function saveDraft() {
   const current = item.value
   if (!props.canEdit || locked.value || conflicting.value || (current && !dirty.value)) return
+  if (!current && suggestionReview.value) {
+    if (section.value !== 'publishing' || suggestionStale.value) return
+    if (!draft.value.name.trim() && !draft.value.nameFr.trim()) {
+      failure.value = t('Enter a product title to save the draft.', 'Saisissez un nom de produit pour enregistrer le brouillon.')
+      selectStep('identity')
+      return
+    }
+  }
   if (current && !correctionReason.value.trim()) {
     failure.value = t('Enter a reason for this correction.', 'Saisissez un motif pour cette correction.')
     correctionInput.value?.focus()
     return
   }
   try {
+    const activeSuggestion = current ? undefined : suggestion.value?.selection
     const body = packWrite(draft.value, crypto.randomUUID(),
       current ? { reason: correctionReason.value, revision: current.revision } : undefined)
     void perform({ path: current ? packPath(current.id) : packagedItemsPath,
-      method: current ? 'PATCH' : 'POST', body, keepDraft: false, kind: 'save', itemId: current?.id })
+      method: current ? 'PATCH' : 'POST',
+      body: activeSuggestion ? { ...body, suggestion: {
+        id: activeSuggestion.item.suggestion.id, datasetRevision: activeSuggestion.datasetRevision,
+      } } : body,
+      keepDraft: false, kind: 'save', itemId: current?.id })
   } catch (error) {
     failure.value = libraryError(error, t('Check the item details.', 'Vérifiez les données de l’article.'))
   }
@@ -346,12 +423,21 @@ function clearBrandForm() {
   brandFailure.value = ''
 }
 
+function openBrandCreation(fromSuggestion = false) {
+  if (classificationReadOnly.value || draft.value.unbranded) return
+  if (!addingBrand.value && fromSuggestion && proposedBrand.value) {
+    brandName.value = proposedBrand.value.name
+    brandAliases.value = proposedBrand.value.aliases.join('\n')
+  }
+  addingBrand.value = true
+  void nextTick(() => brandNameInput.value?.focus())
+}
+
 function chooseBrand(event: Event) {
   const selector = event.target as HTMLSelectElement
   if (selector.value === '+new') {
     selector.value = draft.value.brandId
-    addingBrand.value = true
-    void nextTick(() => brandNameInput.value?.focus())
+    openBrandCreation()
   } else {
     draft.value.brandId = selector.value
     clearBrandForm()
@@ -460,8 +546,14 @@ function changePublication(action: 'publish' | 'retire') {
           <span class="pack-badge">{{ packStateLabel(item.status) }}</span>
           <CopyableReference :reference="item.id" :label="t('Copy item reference', 'Copier la référence de l’article')" plain />
         </div>
+        <button v-else-if="canEdit" type="button" class="secondary pack-suggestion-trigger" aria-haspopup="dialog"
+          :disabled="locked" @click="openSuggestions">
+          <AdminIcon name="search" :size="16" /> {{ t('Use a suggestion', 'Utiliser une suggestion') }}
+        </button>
       </div>
     </header>
+
+    <ProductLibrarySuggestionPicker v-if="!item && canEdit" ref="suggestionPicker" :request="request" @selected="applySuggestion" />
 
     <nav class="pack-editor-tabs" :aria-label="t('Packaged item steps', 'Étapes de l’article emballé')">
       <button v-for="(entry, index) in sections" :key="entry.id" type="button" class="text-button"
@@ -472,6 +564,18 @@ function changePublication(action: 'publish' | 'retire') {
     </nav>
 
     <p v-if="failure" class="error-text" role="alert">{{ failure }}</p>
+    <div v-if="suggestionStale" class="pack-notice">
+      <p role="alert">{{ t('This suggestion has changed or is no longer available. Your entries are still here.',
+        'Cette suggestion a changé ou n’est plus disponible. Vos champs sont conservés.') }}</p>
+      <div class="pack-actions">
+        <button type="button" class="secondary" aria-haspopup="dialog" @click="openSuggestions">
+          {{ t('Review current suggestions', 'Vérifier les suggestions à jour') }}
+        </button>
+        <button type="button" class="text-button" @click="keepManualDraft">
+          {{ t('Continue with manual entry', 'Continuer en saisie manuelle') }}
+        </button>
+      </div>
+    </div>
     <div v-if="pending && !saving" class="pack-notice" role="status">
       <p>{{ t('The server may have received this change. Retry with the same details or review the saved version.', 'Le serveur a peut-être reçu cette modification. Réessayez avec les mêmes informations ou vérifiez la version enregistrée.') }}</p>
       <button type="button" class="secondary" @click="perform(pending)">{{ t('Retry same request', 'Relancer la même demande') }}</button>
@@ -491,6 +595,8 @@ function changePublication(action: 'publish' | 'retire') {
     <p v-if="notice" class="pack-notice" role="status">{{ notice }}</p>
 
     <div class="pack-card">
+      <ProductLibrarySuggestionEvidence v-if="suggestion && section !== 'publishing'"
+        :selected="suggestion.selection" :step="section" :filled="suggestionFilled" :edited="suggestionEdited" />
       <template v-if="section === 'identity'">
         <div class="pack-pane-heading">
           <h4 ref="panelHeading" tabindex="-1">{{ t('Product identity', 'Identité du produit') }}</h4>
@@ -524,6 +630,13 @@ function changePublication(action: 'publish' | 'retire') {
               <button v-if="moreBrands && editingExactPack && !draft.unbranded" type="button" class="text-button"
                 :disabled="detailsReadOnly" @click="emit('loadMoreBrands')">
                 {{ t('More brands', 'Plus de marques') }}
+              </button>
+            </div>
+            <div v-if="proposedBrand && !draft.brandId && !draft.unbranded && !addingBrand && editingExactPack"
+              class="pack-notice pack-proposed-brand">
+              <p>{{ t('Suggested brand to match or create', 'Marque suggérée à sélectionner ou à créer') }} · <strong>{{ proposedBrand.name }}</strong></p>
+              <button type="button" class="text-button" :disabled="classificationReadOnly" @click="openBrandCreation(true)">
+                {{ t('Create a brand', 'Créer une marque') }}
               </button>
             </div>
             <form v-if="addingBrand && !draft.unbranded" class="pack-brand-create" @submit.prevent="submitBrand">
@@ -707,7 +820,7 @@ function changePublication(action: 'publish' | 'retire') {
           <h4 ref="panelHeading" tabindex="-1">{{ t('Item photos', 'Photos de l’article') }}</h4>
           <p>{{ t('An approved cover of the exact pack is required for publication.', 'Une couverture approuvée de l’emballage exact est obligatoire pour publier.') }}</p>
         </div>
-        <p v-if="!item" class="pack-notice" role="status">
+        <p v-if="!item && !suggestion" class="pack-notice" role="status">
           {{ t('Save the draft before uploading photos.', 'Enregistrez le brouillon pour pouvoir importer des photos.') }}
         </p>
         <fieldset v-if="canEdit" class="pack-fields pack-two-columns pack-photo-choices" :disabled="!item || locked || conflicting">
@@ -791,7 +904,7 @@ function changePublication(action: 'publish' | 'retire') {
           <section>
             <h5>{{ t('Product identity', 'Identité du produit') }}</h5>
             <dl>
-              <div><dt>{{ t('Name', 'Nom') }}</dt><dd>{{ draft.name.trim() || draft.nameFr.trim() || '—' }}</dd></div>
+              <div><dt>{{ t('Name', 'Nom') }}</dt><dd>{{ packTitle(draft) || '—' }}</dd></div>
               <div><dt>{{ t('Brand', 'Marque') }}</dt><dd>{{ brandTitle || '—' }}</dd></div>
               <div v-if="draft.variant"><dt>{{ t('Variant', 'Variante') }}</dt><dd>{{ draft.variant }}</dd></div>
               <div><dt>{{ t('Barcode', 'Code-barres') }}</dt><dd>{{ draft.barcode || '—' }}</dd></div>
@@ -819,7 +932,14 @@ function changePublication(action: 'publish' | 'retire') {
         </div>
         <div class="pack-card-divider pack-publication-state">
           <h5>{{ t('Library visibility', 'Visibilité dans la bibliothèque') }}</h5>
-          <p v-if="!item">{{ t('Save a draft to check what publication requires.', 'Enregistrez un brouillon pour voir ce qui manque avant publication.') }}</p>
+          <template v-if="!item && suggestionReview">
+            <p>{{ t('Save this item as a draft. Complete these checks before publishing.',
+              'Enregistrez cet article en brouillon. Terminez les vérifications suivantes avant de publier.') }}</p>
+            <ul>
+              <li v-for="code in draftRequirements" :key="code">{{ publishRequirement(code) }}</li>
+            </ul>
+          </template>
+          <p v-else-if="!item">{{ t('Save a draft to check what publication requires.', 'Enregistrez un brouillon pour voir ce qui manque avant publication.') }}</p>
           <template v-else>
             <p><span class="pack-badge">{{ packStateLabel(item.status) }}</span>
               · {{ item.linkedOfferCount }} {{ t('linked shop offers', 'offres de boutique liées') }}</p>
@@ -840,6 +960,8 @@ function changePublication(action: 'publish' | 'retire') {
             </button>
           </template>
         </div>
+        <ProductLibrarySuggestionEvidence v-if="suggestion" :selected="suggestion.selection" step="publishing"
+          :filled="suggestionFilled" :edited="suggestionEdited" />
         <div v-if="confirmationOpen" class="pack-notice pack-confirm">
           <h5 ref="confirmationHeading" tabindex="-1">{{ confirmationOpen === 'publish' ? t('Confirm publication', 'Confirmer la publication')
             : t('Confirm retirement', 'Confirmer le retrait') }}</h5>
@@ -900,15 +1022,16 @@ function changePublication(action: 'publish' | 'retire') {
       </button>
       <button v-else type="button" class="secondary" :disabled="locked" @click="closeEditor">{{ t('Cancel', 'Annuler') }}</button>
       <div class="pack-footer-actions">
-        <button v-if="canEdit" type="submit" class="secondary" :form="saveFormId"
-          :disabled="locked || conflicting || (!dirty && Boolean(item))">
+        <button v-if="canEdit && (item || !suggestionReview || section === 'publishing')" type="submit"
+          :class="!item && suggestionReview ? 'primary' : 'secondary'" :form="saveFormId"
+          :disabled="locked || conflicting || suggestionStale || (!dirty && Boolean(item))">
           {{ saving ? t('Saving…', 'Enregistrement…') : !item || item.status === 'DRAFT'
             ? t('Save draft', 'Enregistrer le brouillon') : t('Save changes', 'Enregistrer les modifications') }}
         </button>
         <button v-if="nextStep" type="button" class="primary" :disabled="locked" @click="selectStep(nextStep.id)">
           {{ t('Next', 'Suivant') }} · {{ nextStep.label }} <AdminIcon name="arrow_forward" :size="15" />
         </button>
-        <button v-else-if="canPublish && (!item || item.status === 'DRAFT')" type="button" class="primary"
+        <button v-else-if="canPublish && (item?.status === 'DRAFT' || (!item && !suggestionReview))" type="button" class="primary"
           :disabled="!publicationReady || locked || conflicting" @click="setPublicationConfirmation('publish')">
           {{ t('Publish in the library', 'Publier dans la bibliothèque') }} <AdminIcon name="check" :size="15" />
         </button>
@@ -932,6 +1055,9 @@ function changePublication(action: 'publish' | 'retire') {
 }
 .pack-title-row { justify-content: space-between; }
 .pack-item-status { align-self: start; }
+.pack-suggestion-trigger { align-self: end; }
+.pack-proposed-brand { overflow-wrap: anywhere; }
+.pack-proposed-brand .text-button { padding-inline: 0; }
 .pack-editor-tabs {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
