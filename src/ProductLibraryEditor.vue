@@ -3,16 +3,20 @@ import { computed, nextTick, onBeforeUnmount, provide, ref, useId, watch } from 
 import AdminIcon from './AdminIcon.vue'
 import CopyableReference from './CopyableReference.vue'
 import ProductLibraryField from './ProductLibraryField.vue'
+import ProductLibrarySuggestionBrand from './ProductLibrarySuggestionBrand.vue'
 import ProductLibrarySuggestionEvidence from './ProductLibrarySuggestionEvidence.vue'
 import ProductLibrarySuggestionPicker from './ProductLibrarySuggestionPicker.vue'
-import { draftFromSuggestion, draftPublicationRequirements, isStaleSuggestion, suggestionBrand, type SuggestionSelection } from './adminProductSuggestions'
+import {
+  draftFromSuggestion, draftPublicationRequirements, isStaleSuggestion, isSuggestionBrandConflict, suggestionBrand,
+  suggestionBrandMatchesPath, type SuggestionBrandCandidate, type SuggestionBrandMatches, type SuggestionSelection,
+} from './adminProductSuggestions'
 import { catalogCategoryOptionLabel, catalogCategoryTitle } from './adminCatalog'
 import type { AdminControlRequest } from './adminControls'
 import { AdminDisplayError, AdminRequestError, isTemporaryAdminFailure } from './adminErrors'
 import { formatAdminDateTime, t } from './adminLocale'
 import { packFieldHelpOpener, type PackHelpTopic } from './productLibraryFieldHelp'
 import {
-  displayPackSummary, libraryBrandWrite, libraryError, libraryPack, libraryPage, packagedBrandsPath, packagedItemsPath, packBrand, packDraft, packFormLabel,
+  displayPackSummary, libraryAliases, libraryBrandWrite, libraryError, libraryPack, libraryPage, packagedBrandsPath, packagedItemsPath, packBrand, packDraft, packFormLabel,
   packForms, packPath, packSearch, packStateLabel, packTitle, packUnits, packWrite, publishRequirement, unitLabel,
   type LibraryBrand, type LibraryCategory, type LibraryFamily, type LibraryPack, type PackFormDraft, type PackImage,
 } from './adminPackagedItems'
@@ -52,10 +56,8 @@ const suggestionEdited = computed(() => {
   const baseline = suggestion.value?.baseline
   return baseline ? draftKeys.filter(key => draft.value[key] !== baseline[key]) : []
 })
-const proposedBrand = computed(() => {
-  const selected = suggestion.value?.selection.item
-  return selected && !selected.matches.brand ? suggestionBrand(selected.suggestion) : null
-})
+const sourceSuggestion = computed(() => suggestion.value?.selection.item.suggestion)
+const confirmedSourceBrand = computed(() => sourceSuggestion.value ? suggestionBrand(sourceSuggestion.value) : null)
 const draftRequirements = computed(() => draftPublicationRequirements(draft.value))
 type Section = 'identity' | 'pack' | 'photos' | 'publishing'
 type PhotoPurpose = 'cover' | 'detail'
@@ -88,6 +90,27 @@ const confirmationOpen = ref<'publish' | 'retire' | null>(null)
 const replacementId = ref('')
 const addingBrand = ref(false)
 const createdBrand = ref<LibraryBrand>()
+const reviewedBrand = ref<SuggestionBrandCandidate>()
+const brandMatches = ref<SuggestionBrandCandidate[]>([])
+const brandMatchBusy = ref(false)
+const brandMatchFailed = ref(false)
+const brandMatchMore = ref(false)
+const brandDuplicate = ref(false)
+const brandLookup = ref<{ name: string; aliases: string[] }>()
+const exactBrandMatch = computed(() => brandMatches.value.some(brand => brand.reason !== 'SIMILAR'))
+const brandInputReviewed = computed(() => {
+  const lookup = brandLookup.value
+  if (!lookup || lookup.name !== brandName.value.trim()) return false
+  try {
+    return JSON.stringify(lookup.aliases) === JSON.stringify(libraryAliases(brandAliases.value))
+  } catch {
+    return false
+  }
+})
+const brandSubmitBlocked = computed(() => brandMatchBusy.value || (brandInputReviewed.value &&
+  (brandMatchFailed.value || exactBrandMatch.value || brandDuplicate.value)))
+const showSuggestionBrandReview = computed(() => sourceSuggestion.value && (!draft.value.brandId || draft.value.unbranded) && editingExactPack.value)
+let brandLookupVersion = 0
 const brandPicker = ref<HTMLSelectElement>()
 const brandNameInput = ref<HTMLInputElement>()
 const brandName = ref('')
@@ -144,7 +167,7 @@ const categoryTitle = computed(() => {
 const brandTitle = computed(() => {
   if (draft.value.unbranded) return t('Unbranded item', 'Article sans marque')
   const brandId = draft.value.brandId
-  const matchedBrand = suggestion.value?.selection.item.matches.brand
+  const matchedBrand = reviewedBrand.value
   return props.brands.find(brand => brand.id === brandId)?.name
     ?? (createdBrand.value?.id === brandId ? createdBrand.value.name : undefined)
     ?? (matchedBrand && matchedBrand.id === brandId ? matchedBrand.name : undefined)
@@ -179,6 +202,8 @@ function applySuggestion(selection: SuggestionSelection) {
   suggestionReview.value = true
   suggestionStale.value = false
   clearBrandForm()
+  resetBrandReview()
+  reviewedBrand.value = undefined
   addingFamily.value = false
   newFamilyName.value = ''
   familyReason.value = ''
@@ -188,6 +213,7 @@ function applySuggestion(selection: SuggestionSelection) {
 
 function keepManualDraft() {
   suggestion.value = null
+  resetBrandReview()
   suggestionStale.value = false
   notice.value = t('Your current fields are ready for manual review.', 'Vos champs sont conservés pour une vérification manuelle.')
 }
@@ -243,7 +269,10 @@ function clearPreview() {
   previewLoading.value = false
 }
 
-onBeforeUnmount(clearPreview)
+onBeforeUnmount(() => {
+  brandLookupVersion++
+  clearPreview()
+})
 
 async function viewPhoto(image: PackImage) {
   const current = item.value
@@ -423,11 +452,64 @@ function clearBrandForm() {
   brandFailure.value = ''
 }
 
+function resetBrandReview() {
+  brandLookupVersion++
+  brandMatches.value = []
+  brandMatchBusy.value = false
+  brandMatchFailed.value = false
+  brandMatchMore.value = false
+  brandDuplicate.value = false
+  brandLookup.value = undefined
+  const source = sourceSuggestion.value?.brand
+  if (source && props.canEdit) void lookupBrandMatches(source.name, source.aliases)
+}
+
+async function lookupBrandMatches(name: string, aliases: string[]) {
+  if (!props.canEdit) return false
+  const version = ++brandLookupVersion
+  brandLookup.value = { name, aliases }
+  brandMatchBusy.value = true
+  brandMatchFailed.value = false
+  brandMatches.value = []
+  brandMatchMore.value = false
+  try {
+    const result = await props.request<SuggestionBrandMatches>(suggestionBrandMatchesPath(name, aliases))
+    if (version !== brandLookupVersion) return false
+    if (!result || !Array.isArray(result.items) || typeof result.hasMore !== 'boolean') {
+      throw new Error('Invalid brand matches')
+    }
+    brandMatches.value = result.items
+    brandMatchMore.value = result.hasMore
+    return true
+  } catch {
+    if (version === brandLookupVersion) brandMatchFailed.value = true
+    return false
+  } finally {
+    if (version === brandLookupVersion) brandMatchBusy.value = false
+  }
+}
+
+function retryBrandMatches() {
+  const lookup = brandLookup.value
+  if (lookup) void lookupBrandMatches(lookup.name, lookup.aliases)
+}
+
+function chooseSuggestedBrand(brand: SuggestionBrandCandidate) {
+  if (classificationReadOnly.value || draft.value.unbranded) return
+  reviewedBrand.value = brand
+  draft.value.brandId = brand.id
+  brandDuplicate.value = false
+  clearBrandForm()
+  void nextTick(() => brandPicker.value?.focus())
+}
+
 function openBrandCreation(fromSuggestion = false) {
   if (classificationReadOnly.value || draft.value.unbranded) return
-  if (!addingBrand.value && fromSuggestion && proposedBrand.value) {
-    brandName.value = proposedBrand.value.name
-    brandAliases.value = proposedBrand.value.aliases.join('\n')
+  if (fromSuggestion && (brandMatchBusy.value || brandMatchFailed.value || exactBrandMatch.value || brandDuplicate.value)) return
+  const confirmedBrand = fromSuggestion ? confirmedSourceBrand.value : null
+  if (!addingBrand.value && confirmedBrand) {
+    brandName.value = confirmedBrand.name
+    brandAliases.value = confirmedBrand.aliases.join('\n')
   }
   addingBrand.value = true
   void nextTick(() => brandNameInput.value?.focus())
@@ -446,14 +528,22 @@ function chooseBrand(event: Event) {
 
 function cancelBrandCreation() {
   clearBrandForm()
+  if (suggestion.value && !brandDuplicate.value) resetBrandReview()
   void nextTick(() => brandPicker.value?.focus())
 }
 
-function submitBrand() {
-  if (!props.canEdit || !editingExactPack.value || draft.value.unbranded || locked.value ||
-      !brandName.value.trim()) return
+async function submitBrand() {
+  if (classificationReadOnly.value || !editingExactPack.value || draft.value.unbranded ||
+      brandSubmitBlocked.value || !brandName.value.trim()) return
   try {
-    void createBrand(libraryBrandWrite(brandName.value, brandAliases.value, crypto.randomUUID()))
+    const body = libraryBrandWrite(brandName.value, brandAliases.value, crypto.randomUUID())
+    if (suggestion.value && !brandInputReviewed.value) {
+      brandFailure.value = ''
+      brandDuplicate.value = false
+      if (!await lookupBrandMatches(body.name, body.aliases) || !addingBrand.value ||
+          section.value !== 'identity' || brandMatches.value.length) return
+    }
+    void createBrand(body)
   } catch (error) {
     brandFailure.value = libraryError(error, t('Check the brand details.', 'Vérifiez les données de la marque.'))
   }
@@ -481,8 +571,13 @@ async function createBrand(body: NonNullable<typeof pendingBrand.value>) {
     notice.value = t('Brand created and selected.', 'Marque créée et sélectionnée.')
     void nextTick(() => brandPicker.value?.focus())
   } catch (error) {
-    brandFailure.value = libraryError(error, t('The brand could not be saved.', 'Impossible d’enregistrer la marque.'))
     if (!isTemporaryAdminFailure(error)) pendingBrand.value = null
+    if (suggestion.value && isSuggestionBrandConflict(error)) {
+      brandDuplicate.value = true
+      void lookupBrandMatches(body.name, body.aliases)
+    } else {
+      brandFailure.value = libraryError(error, t('The brand could not be saved.', 'Impossible d’enregistrer la marque.'))
+    }
   } finally {
     saving.value = false
   }
@@ -616,7 +711,7 @@ function changePublication(action: 'publish' | 'retire') {
               :label="t('Brand', 'Marque')" :disabled="classificationReadOnly || draft.unbranded">
               <select :id="id" ref="brandPicker" :value="draft.brandId" :aria-label="t('Brand', 'Marque')"
                 @change="chooseBrand">
-                <option v-if="canEdit && editingExactPack" value="+new">{{ t('Create a brand', 'Créer une marque') }}</option>
+                <option v-if="canEdit && editingExactPack && !suggestion" value="+new">{{ t('Create a brand', 'Créer une marque') }}</option>
                 <option value="">{{ t('Choose a brand', 'Choisir une marque') }}</option>
                 <option v-if="brandMissing" :value="draft.brandId">{{ brandTitle || draft.brandId }}</option>
                 <option v-for="brand in brands" :key="brand.id" :value="brand.id">{{ brand.name }}</option>
@@ -632,26 +727,30 @@ function changePublication(action: 'publish' | 'retire') {
                 {{ t('More brands', 'Plus de marques') }}
               </button>
             </div>
-            <div v-if="proposedBrand && !draft.brandId && !draft.unbranded && !addingBrand && editingExactPack"
-              class="pack-notice pack-proposed-brand">
-              <p>{{ t('Suggested brand to match or create', 'Marque suggérée à sélectionner ou à créer') }} · <strong>{{ proposedBrand.name }}</strong></p>
-              <button type="button" class="text-button" :disabled="classificationReadOnly" @click="openBrandCreation(true)">
-                {{ t('Create a brand', 'Créer une marque') }}
-              </button>
-            </div>
+          </div>
+          <div v-if="showSuggestionBrandReview || addingBrand" class="pack-brand-review"
+            :class="{ 'pack-brand-review-split': showSuggestionBrandReview && addingBrand, 'pack-brand-review-manual': !showSuggestionBrandReview }">
+            <ProductLibrarySuggestionBrand v-if="showSuggestionBrandReview && sourceSuggestion"
+              :brand="sourceSuggestion.brand" :confirmed="Boolean(confirmedSourceBrand)" :unbranded="draft.unbranded"
+              :source-unbranded="suggestion?.baseline.unbranded" :query-name="brandLookup?.name"
+              :source-count="sourceSuggestion.evidence.sourceCount" :market-source-count="sourceSuggestion.evidence.marketSourceCount"
+              :candidates="brandMatches" :busy="brandMatchBusy" :failed="brandMatchFailed"
+              :duplicate="brandDuplicate" :creating="addingBrand" :has-more="brandMatchMore" :disabled="classificationReadOnly"
+              @select="chooseSuggestedBrand" @create="openBrandCreation(true)" @retry="retryBrandMatches" />
             <form v-if="addingBrand && !draft.unbranded" class="pack-brand-create" @submit.prevent="submitBrand">
               <h4>{{ t('New brand', 'Nouvelle marque') }}</h4>
               <ProductLibraryField v-slot="{ id }" field="brandName"
-                :label="t('Brand name', 'Nom de la marque')" :disabled="classificationReadOnly">
+                :label="t('Brand name', 'Nom de la marque')" :disabled="classificationReadOnly || brandMatchBusy">
                 <input :id="id" ref="brandNameInput" v-model="brandName" maxlength="120" autocomplete="off" required />
               </ProductLibraryField>
               <ProductLibraryField v-slot="{ id }" field="brandAliases"
-                :label="t('Brand aliases (optional, one per line)', 'Alias de la marque (facultatifs, un par ligne)')" :disabled="classificationReadOnly">
+                :label="t('Brand aliases (optional, one per line)', 'Alias de la marque (facultatifs, un par ligne)')"
+                :disabled="classificationReadOnly || brandMatchBusy">
                 <textarea :id="id" v-model="brandAliases" maxlength="2000" rows="2" />
               </ProductLibraryField>
               <p v-if="brandFailure" class="error-text" role="alert">{{ brandFailure }}</p>
               <div class="pack-brand-actions">
-                <button type="submit" class="primary" :disabled="classificationReadOnly || !brandName.trim()">
+                <button type="submit" class="primary" :disabled="classificationReadOnly || brandSubmitBlocked || !brandName.trim()">
                   {{ t('Create and select', 'Créer et sélectionner') }}
                 </button>
                 <button type="button" class="text-button" :disabled="classificationReadOnly" @click="cancelBrandCreation">
@@ -1056,8 +1155,6 @@ function changePublication(action: 'publish' | 'retire') {
 .pack-title-row { justify-content: space-between; }
 .pack-item-status { align-self: start; }
 .pack-suggestion-trigger { align-self: end; }
-.pack-proposed-brand { overflow-wrap: anywhere; }
-.pack-proposed-brand .text-button { padding-inline: 0; }
 .pack-editor-tabs {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1208,6 +1305,17 @@ function changePublication(action: 'publish' | 'retire') {
   .pack-footer-actions { justify-content: start; }
 }
 
+.pack-identity-grid > .pack-brand-review {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: .75rem;
+  align-items: start;
+}
+.pack-brand-review-split { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.pack-brand-review-manual .pack-brand-create { max-width: 34rem; }
+@media (max-width: 730px) {
+  .pack-brand-review-split { grid-template-columns: minmax(0, 1fr); }
+}
 .pack-brand-field, .pack-brand-create {
   display: grid;
   align-content: start;

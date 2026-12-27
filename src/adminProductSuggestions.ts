@@ -1,6 +1,6 @@
 import { AdminRequestError } from './adminErrors.ts'
 import {
-  packDraft, packagedItemsPath, packForms, packUnits, validLibraryBarcode,
+  packDraft, packagedBrandsPath, packagedItemsPath, packForms, packUnits, validLibraryBarcode,
   type LibraryCategory, type LibraryFamily, type PackForm, type PackFormDraft, type PackState, type PackUnit,
 } from './adminPackagedItems.ts'
 
@@ -8,6 +8,29 @@ export interface SuggestionBrand {
   researchId: string
   name: string
   aliases: string[]
+}
+
+export interface SuggestionBrandCandidate {
+  id: string
+  name: string
+  aliases: string[]
+  reason: 'CANONICAL' | 'ALIAS' | 'SIMILAR'
+}
+
+export interface SuggestionBrandMatches {
+  items: SuggestionBrandCandidate[]
+  hasMore: boolean
+}
+
+export function suggestionBrandMatchesPath(name: string, aliases: readonly string[]) {
+  const params = new URLSearchParams({ q: name, limit: '12' })
+  aliases.forEach((alias, index) => params.set(`alias${index + 1}`, alias))
+  return `${packagedBrandsPath}/matches?${params}`
+}
+
+export function isSuggestionBrandConflict(error: unknown) {
+  return error instanceof AdminRequestError && error.status === 409 &&
+    (error.code === 'product_library_brand_duplicate' || error.code === 'product_library_write_conflict')
 }
 
 export type SuggestionCompleteness = 'COMPLETE' | 'INCOMPLETE' | 'NEEDS_REVIEW'
@@ -105,12 +128,11 @@ export function draftFromSuggestion(
   categories: readonly LibraryCategory[],
   families: readonly LibraryFamily[],
 ): PackFormDraft {
-  const { suggestion: row, matches } = selection.item
+  const { suggestion: row } = selection.item
   const draft = packDraft()
   if (confirmed(row, 'nameEn') && row.nameEn) draft.name = row.nameEn
   else if (confirmed(row, 'name')) draft.name = row.name
   if (confirmed(row, 'nameFr')) draft.nameFr = row.nameFr ?? ''
-  if (suggestionBrand(row) && matches.brand) draft.brandId = matches.brand.id
   if (row.unbranded === true && confirmed(row, ...brandFields)) draft.unbranded = true
   if (confirmed(row, 'variant') && row.variant && row.variant.length <= 100) draft.variant = row.variant
   // The write API represents material distinctions in the variant.

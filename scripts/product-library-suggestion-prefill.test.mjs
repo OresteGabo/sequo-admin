@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { packDraft, packWrite } from '../src/adminPackagedItems.ts'
-import { draftFromSuggestion, draftPublicationRequirements } from '../src/adminProductSuggestions.ts'
+import {
+  draftFromSuggestion, draftPublicationRequirements, isSuggestionBrandConflict, suggestionBrandMatchesPath,
+} from '../src/adminProductSuggestions.ts'
+import { AdminRequestError } from '../src/adminErrors.ts'
 
 const category = { key: 'grocery', title: 'Grocery' }
 const family = { id: 'water-family', name: 'Water', category: category.key }
@@ -42,8 +45,11 @@ function prefill(changes = {}, brand = null, families = [family]) {
   }, [category], families)
 }
 
-test('prefills supported values and writes the verified code and live brand ID as-is', () => {
+test('prefills supported values without automatically selecting a live brand match', () => {
   const draft = prefill({}, { id: 'live-brand', name: 'Sample brand' })
+  assert.equal(draft.brandId, '')
+  assert.deepEqual(draftPublicationRequirements(draft), ['brand_identity', 'cover'])
+  draft.brandId = 'live-brand'
   const body = packWrite(draft, 'synthetic-save-key')
   assert.equal(body.brandId, 'live-brand')
   assert.equal(body.nameFr, row.nameFr)
@@ -87,4 +93,15 @@ test('distinguishes confirmed unbranded packs from unresolved brands and allows 
   assert.equal(draft.packType, '')
   assert.equal(packWrite(draft, 'synthetic-incomplete-key').packType, null)
   assert.deepEqual(draftPublicationRequirements(draft), ['brand_identity', 'pack_type', 'cover'])
+})
+
+test('preserves the spelling and separately encodes observed aliases in live brand lookups', () => {
+  const url = new URL(suggestionBrandMatchesPath("Éclat d’Ô", ['Éclat-d’O', 'Marque & Fils']), 'http://fixture.test')
+  assert.equal(url.pathname, '/api/admin/web/catalog/packaged-brands/matches')
+  assert.equal(url.searchParams.get('q'), "Éclat d’Ô")
+  assert.equal(url.searchParams.get('alias1'), 'Éclat-d’O')
+  assert.equal(url.searchParams.get('alias2'), 'Marque & Fils')
+  assert(isSuggestionBrandConflict(new AdminRequestError(409, 'product_library_brand_duplicate')))
+  assert(isSuggestionBrandConflict(new AdminRequestError(409, 'product_library_write_conflict')))
+  assert.equal(isSuggestionBrandConflict(new AdminRequestError(403, 'product_library_brand_duplicate')), false)
 })
