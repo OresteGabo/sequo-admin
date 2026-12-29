@@ -18,7 +18,8 @@ import { adminLanguage, t } from "./adminLocale";
 import { workspaceText as w } from "./workspaceFrench";
 import { inspectForbiddenSession } from "./forbiddenSession";
 import { referenceText, clearAdminReferenceCache } from "./adminReferences";
-import { readAdminDirectory, type AdminDirectoryPage } from "./adminDirectory";
+import { readAdminDirectory, type AdminDirectoryPage, type AdminUserRow, type DirectoryFilters, type RoleCode,
+  type UserDirectoryCounts, type UserGroup, type UserStateFilter } from "./adminDirectory";
 import {
   computed,
   defineAsyncComponent,
@@ -51,7 +52,7 @@ import CatalogRiderRecord from "./CatalogRiderRecord.vue";
 import RiderRoster from "./RiderRoster.vue";
 import type { RiderRosterPane } from "./riderRoster";
 import AccountProviderCard from "./AccountProviderCard.vue";
-import SelectedUserPreview from "./SelectedUserPreview.vue";
+import AdminUsersDirectory from "./AdminUsersDirectory.vue";
 import { revealStackedRecord } from "./recordPreview";
 import OwnerAppleLinkDialog from "./OwnerAppleLinkDialog.vue";
 import { canManagePersonnel, hasAdminRole, isOwner } from "./adminPermissions";
@@ -92,17 +93,6 @@ const activityTools = [
   { id: "delivery-resolutions", labels: ["Delivery resolutions", "Résolution des incidents de livraison"] },
   { id: "operations-monitoring", labels: ["Operational monitoring", "Suivi opérationnel"] },
 ] as const;
-
-type RoleCode =
-  | "CUSTOMER"
-  | "MERCHANT_OWNER"
-  | "MERCHANT_STAFF"
-  | "COURIER"
-  | "RELAY_PARTNER"
-  | "SUPPORT_AGENT"
-  | "ADMIN"
-  | "STAFF_MANAGER"
-  | "SUPER_ADMIN";
 
 type CurrentUser = {
   id: string;
@@ -223,17 +213,6 @@ type DashboardCard = {
   detail: string;
 };
 
-type AdminUserRow = {
-  id: string;
-  email?: string | null;
-  phoneNumber?: string | null;
-  displayName?: string | null;
-  provider: string;
-  status: string;
-  active: boolean;
-  roles: RoleCode[];
-};
-
 const apiBaseUrl =
   import.meta.env.VITE_SEQUO_API_BASE_URL ??
   (import.meta.env.DEV ? "http://localhost:8080" : "https://api.sequoservice.com");
@@ -307,9 +286,11 @@ const usersLoading = ref(false);
 const usersError = ref<WorkspaceMessage>("");
 const userSearch = ref("");
 const userRoleFilter = ref<"ALL" | RoleCode>("ALL");
+const userGroup = ref<UserGroup>("all");
+const userStateFilter = ref<UserStateFilter>("all");
+const userCounts = ref<UserDirectoryCounts>();
 const adminUsers = ref<AdminUserRow[]>([]);
 const selectedUserId = ref("");
-const selectedUser = computed(() => adminUsers.value.find(user => user.id === selectedUserId.value) ?? adminUsers.value[0]);
 const userPage = ref(0);
 const moreUsers = ref(false);
 const merchantsLoading = ref(false);
@@ -670,18 +651,6 @@ const dashboardCards = computed<DashboardCard[]>(() => {
   ];
 });
 
-const roleOptions: Array<"ALL" | RoleCode> = [
-  "ALL",
-  "CUSTOMER",
-  "COURIER",
-  "MERCHANT_OWNER",
-  "MERCHANT_STAFF",
-  "RELAY_PARTNER",
-  "SUPPORT_AGENT",
-  "ADMIN",
-  "STAFF_MANAGER",
-  "SUPER_ADMIN",
-];
 const selectedMerchant = computed(
   () =>
     adminMerchants.value.find(
@@ -1321,7 +1290,7 @@ function loadOrders() {
 
 async function loadDirectory<T>(
   directory: keyof typeof directoryRequests,
-  filters: { query: string; page: number; role?: string },
+  filters: DirectoryFilters,
   loading: Ref<boolean>,
   error: Ref<WorkspaceMessage>,
   apply: (data: AdminDirectoryPage<T>) => void,
@@ -1361,17 +1330,21 @@ function loadMerchants(page = merchantPage.value) {
 }
 
 function loadUsers(page = userPage.value) {
-  return loadDirectory<AdminUserRow>("users", { query: userSearch.value, page, role: userRoleFilter.value },
-    usersLoading, usersError, (data) => {
-      if (!selectedUserId.value && data.page === userPage.value) selectedUserId.value = selectedUser.value?.id ?? "";
-      adminUsers.value = data.items;
-      userPage.value = data.page;
-      moreUsers.value = data.hasNext;
-    });
+  return loadDirectory<AdminUserRow>("users", {
+    query: userSearch.value, page, role: userRoleFilter.value,
+    group: userGroup.value, state: userStateFilter.value, includeCounts: true,
+  }, usersLoading, usersError, (data) => {
+    adminUsers.value = data.items;
+    if (!data.items.some(user => user.id === selectedUserId.value)) selectedUserId.value = data.items[0]?.id ?? "";
+    userCounts.value = data.counts;
+    userPage.value = data.page;
+    moreUsers.value = data.hasNext;
+  });
 }
 
-watch([userSearch, userRoleFilter], (_, __, onCleanup) => {
+watch([userSearch, userRoleFilter, userGroup, userStateFilter], ([query, , , state], [previousQuery, , , previousState], onCleanup) => {
   userPage.value = 0;
+  if (query !== previousQuery || state !== previousState) userCounts.value = undefined;
   directoryRequests.users++;
   adminUsers.value = [];
   directoryLoaded.value.users = false;
@@ -1662,10 +1635,6 @@ function humanize(value?: string | null): string {
     : formatAdminCode(value, adminLanguage.value);
 }
 
-function humanizeRoles(roles: RoleCode[]): string {
-  return roles.map(humanize).join(", ");
-}
-
 function persistTokens() {
   sessionStorage.setItem("sequo_admin_access_token", accessToken.value);
   if (refreshToken.value) {
@@ -1702,6 +1671,9 @@ function clearSession() {
   moreMerchants.value = false;
   userSearch.value = "";
   userRoleFilter.value = "ALL";
+  userGroup.value = "all";
+  userStateFilter.value = "all";
+  userCounts.value = undefined;
   merchantSearch.value = "";
   adminOrders.value = [];
   ordersLoaded.value = false;
@@ -2407,7 +2379,7 @@ function accountProvider(record: Record<string, unknown>): string | undefined {
   const identity = record.user as { id?: string; provider?: unknown } | undefined;
   return typeof identity?.provider === "string"
     ? identity.provider
-    : adminUsers.value.find(user => user.id === identity?.id)?.provider;
+    : adminUsers.value.find(user => user.id === identity?.id)?.provider ?? undefined;
 }
 
 function openCatalogRiderRecord(row: Record<string, unknown>, initialPane?: RiderRosterPane) {
@@ -3413,6 +3385,7 @@ function onWorkspaceLocation() {
           <div class="page-actions">
             <button v-if="layeredSections.has(active.id) && active.id !== 'notifications' && active.id !== 'audit' && active.id !== 'returns' && active.id !== 'payments'" type="button" class="secondary" @click="openWorkspaceTools">
               {{ workspaceToolsLabel }}
+              <AdminIcon v-if="active.id === 'users'" name="expand_more" :size="14" />
             </button>
             <template v-if="active.id === 'notifications'">
               <button v-if="testNotificationsEnabled" type="button" class="secondary"
@@ -3474,7 +3447,7 @@ function onWorkspaceLocation() {
               type="button"
               @click="exportVisibleRows"
             >
-              <AdminIcon name="download" :size="16" />{{ active.id === 'returns' ? t('Export CSV', 'Exporter en CSV') : w("Export") }}
+              <AdminIcon name="download" :size="16" />{{ active.id === 'returns' || active.id === 'users' ? t('Export CSV', 'Exporter en CSV') : w("Export") }}
             </button>
             <template v-if="active.id === 'returns'">
               <button v-if="!returnOperations?.showingCase" type="button" class="secondary"
@@ -3739,86 +3712,18 @@ function onWorkspaceLocation() {
             :initial-checkout-id="localFixtureTarget?.ids.checkoutId"
             @open-order="openService('orders', 'order-detail', { orderId: $event })"
           />
-          <article v-else-if="active.id === 'users'" class="panel">
-            <div class="panel-heading">
-              <div>
-                <p class="eyebrow">{{ w("Accounts") }}</p>
-                <h2>{{ w("Users and roles") }}</h2>
-              </div>
-              <button
-                class="secondary"
-                type="button"
-                :aria-disabled="usersLoading"
-                @click="!usersLoading && loadUsers()"
-              >
-                <AdminIcon name="refresh" :size="16" :class="{ spinning: usersLoading }" />
-                {{ w("Refresh") }}
-              </button>
-            </div>
-            <div class="filters">
-              <input
-                v-model="userSearch"
-                type="search"
-                maxlength="160"
-                :aria-label="w('Search all users')"
-                :placeholder="w('Search by name, email, phone or reference')"
-              />
-              <select
-                v-model="userRoleFilter"
-                :aria-label="w('Filter users by role')"
-              >
-                <option v-for="role in roleOptions" :key="role" :value="role">
-                  {{ role === "ALL" ? w("All roles") : humanize(role) }}
-                </option>
-              </select>
-            </div>
-            <p v-if="usersError && !directoryLoaded.users" class="error-text" role="alert">
-              {{ messageText(usersError) }}
-            </p>
-            <p v-else-if="usersLoading && !directoryLoaded.users" role="status">{{ w("Loading users…") }}</p>
-            <p v-else-if="!adminUsers.length" role="status">
-              {{ w("No users match this search.") }}
-            </p>
-            <div
-              v-if="adminUsers.length"
-              class="split-panel users-split-panel record-split-view"
-            >
-              <div class="resource-table-wrap users-table">
-                <table class="resource-table" :aria-label="w('Users and roles')">
-                  <thead>
-                    <tr>
-                      <th scope="col">{{ w("User") }}</th>
-                      <th scope="col">{{ w("Provider") }}</th>
-                      <th scope="col">{{ w("Roles") }}</th>
-                      <th scope="col">{{ w("State") }}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr v-for="user in adminUsers" :key="user.id"
-                      :class="{ 'row-selected': selectedUser?.id === user.id }"
-                      @click="selectedUserId = user.id; revealStackedRecord($event)">
-                      <td>
-                        <button class="text-button user-row-select" type="button" :aria-pressed="selectedUser?.id === user.id"
-                          @click.stop="selectedUserId = user.id; revealStackedRecord($event)">
-                          <strong>{{ user.displayName || user.email || user.phoneNumber || t("Unnamed user", "Utilisateur sans nom") }}</strong>
-                          <small>{{ user.displayName && (user.email || user.phoneNumber) || referenceText(user) }}</small>
-                        </button>
-                      </td>
-                      <td><AccountProviderCard :provider="user.provider" compact /></td>
-                      <td>{{ humanizeRoles(user.roles) }}</td>
-                      <td>{{ !user.active && user.status === "ACTIVE" ? w("Inactive") : humanize(user.status) }}</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-              <SelectedUserPreview v-if="selectedUser" class="record-preview" tabindex="-1" :user="selectedUser" @open-details="openUserAccount" />
-            </div>
-            <nav v-if="userPage || moreUsers" class="filters directory-pages" :aria-label="w('User pages')">
-              <button type="button" class="secondary" :disabled="userPage === 0" :aria-disabled="usersLoading" @click="!usersLoading && loadUsers(userPage - 1)">{{ w("Previous") }}</button>
-              <span aria-live="polite">{{ w("Page") }} {{ userPage + 1 }}</span>
-              <button type="button" class="secondary" :disabled="!moreUsers" :aria-disabled="usersLoading" @click="!usersLoading && loadUsers(userPage + 1)">{{ w("Next") }}</button>
-            </nav>
-          </article>
+          <AdminUsersDirectory
+            v-else-if="active.id === 'users'"
+            v-model:query="userSearch"
+            v-model:role="userRoleFilter"
+            v-model:group="userGroup"
+            v-model:state="userStateFilter"
+            v-model:selected-id="selectedUserId"
+            :users="adminUsers" :counts="userCounts"
+            :loading="usersLoading" :loaded="directoryLoaded.users" :error="messageText(usersError)"
+            :page="userPage" :has-next="moreUsers"
+            @change-page="loadUsers" @open-details="openUserAccount"
+          />
 
           <article v-else-if="active.id === 'merchants'" class="panel">
             <div class="panel-heading">

@@ -151,13 +151,6 @@
     overflow-y: auto;
   }
 }
-@media (min-width: 1140px) and (min-height: 480px) {
-  .admin-shell .users-split-panel > .record-preview {
-    position: sticky;
-    max-height: var(--workspace-preview-height);
-    overflow-y: auto;
-  }
-}
 .admin-shell .page-heading h1 { font-size: 30px; line-height: 1.15; font-weight: 680; letter-spacing: -.8px }
 .admin-shell .page-heading p { color: var(--muted); font-size: 13px; margin-top: 5px }
 .admin-shell .page-actions { gap: 6px }
@@ -281,11 +274,28 @@
 .admin-shell .users-split-panel { grid-template-columns: minmax(0, 1fr); align-items: start; gap: 16px; }
 .admin-shell .users-table table { min-width: 470px; }
 .admin-shell .users-table tbody tr { cursor: pointer; }
-.admin-shell .user-row-select { display: grid; justify-items: start; gap: 2px; min-width: 0; text-align: start; overflow-wrap: anywhere; }
+.admin-shell .user-row-select { min-width: 0; overflow-wrap: anywhere; }
+.admin-shell .user-directory-avatar {
+  display: grid;
+  place-items: center;
+  width: 29px;
+  height: 29px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--dispatch-tint);
+  color: var(--ink-soft);
+  font-size: 11px;
+  font-weight: 620;
+}
+.admin-shell .user-directory-avatar--large { width: 37px; height: 37px; background: var(--dispatch-paper); font-size: 13px; }
 .admin-shell .user-account-tabs { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 12px; }
 .admin-shell .user-account-tabs [aria-current='page'] { background: var(--dispatch-attention); border-color: var(--dispatch-row-marker); }
 @media (min-width: 1140px) {
-  .admin-shell .users-split-panel { grid-template-columns: minmax(0, 1fr) minmax(245px, 30%); }
+  .admin-shell .users-split-panel--preview { grid-template-columns: minmax(0, 1fr) minmax(245px, 30%); }
+}
+@media (max-width: 1139px) {
+  .admin-shell .users-split-panel > .record-preview--body-scroll { position: static; max-block-size: none; }
+  .admin-shell .users-split-panel .record-preview-body { overflow: visible; }
 }
 @media (min-width: 921px) {
   .admin-shell .orders-split-panel--preview {

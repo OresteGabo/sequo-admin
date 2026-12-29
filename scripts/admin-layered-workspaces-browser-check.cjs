@@ -442,7 +442,7 @@ async function run() {
     assert.deepEqual(await page.$eval(userSearch, input => ({ text: input.value, focused: input === document.activeElement })),
       { text: 'staff', focused: true }, 'Rendering search results keeps the same field focused')
     await page.locator('.user-row-select').click()
-    await button(page, 'See more').click()
+    await button(page, 'Open full profile').click()
     await waitForText(page, 'Account access and roles')
     assert.equal(requestLog.some(item => item.pathname === '/api/admin/web/users/fixture-staff/access' && item.token === 'fixture-owner'), true)
     await page.waitForFunction(() => {
@@ -463,7 +463,7 @@ async function run() {
     await operator.waitForSelector('.workspace-tool-picker select', { visible: true })
     assert.equal(await operator.$eval('.workspace-tool-picker select', select => select.textContent.includes('Add personnel account')), false)
     await operator.keyboard.press('Escape')
-    await button(operator, 'See more').click()
+    await button(operator, 'Open full profile').click()
     await operator.waitForSelector('.workspace-layer .permission-notice', { visible: true })
     assert.match(await operator.$eval('.workspace-layer .permission-notice', notice => notice.textContent), /staff manager|owner|permission/i)
     assert.equal(await visibleCount(operator, '.workspace-layer .control-action-buttons, .workspace-layer .action-form'), 0)
@@ -487,7 +487,7 @@ async function run() {
       const row = await manager.waitForFunction(displayName => [...document.querySelectorAll('.user-row-select')]
         .find(item => item.getClientRects().length && item.querySelector('strong')?.textContent === displayName), {}, name)
       await row.asElement().click()
-      await button(manager, 'See more').click()
+      await button(manager, 'Open full profile').click()
       if (editable) {
         await manager.waitForFunction(() => {
           const grantRole = document.querySelector('.workspace-layer .control-action-area option[value="grant-role"]')
