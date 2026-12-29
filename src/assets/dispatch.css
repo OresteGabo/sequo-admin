@@ -388,6 +388,13 @@
   line-height: 1;
 }
 .admin-shell .nav-button .partner-count { margin-inline-start: auto; }
+.admin-shell .notifications-button { position: relative; }
+.admin-shell .notifications-button > .partner-count {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: -4px;
+  pointer-events: none;
+}
 .admin-shell .relay-parcel-panel .detail-card { margin-bottom: 15px; }
 .admin-shell .relay-parcel-panel .detail-card a { color: var(--green-dark); text-underline-offset: 3px; }
 .admin-shell .dispatch-overview .metric-card {

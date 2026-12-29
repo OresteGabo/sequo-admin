@@ -6,13 +6,14 @@ import { readAdminSignInQr } from "./adminSignInQr";
 import AdminProfileMenu from "./AdminProfileMenu.vue";
 import { formatAdminCode } from "./adminControlCopy";
 import AdminOrdersWorkspace from "./AdminOrdersWorkspace.vue";
+import AdminOrderAttentionNotifications from "./AdminOrderAttentionNotifications.vue";
 import type { OrderSummary } from "./orderQueues";
 import AdminErrorBoundary from "./AdminErrorBoundary.vue";
 import { AdminDisplayError, AdminNetworkError, AdminRequestError, browserIsOnline, displayAdminError, isTemporaryAdminFailure, readAdminJson, responseRequestId, withAdminDeadline } from "./adminErrors";
 import { pollDelay } from "./adminPolling";
 import { adminOperationsAreas, adminOperationsWebSocketUrl, createAdminOperationsRealtime, type AdminOperationsArea } from "./adminOperationsRealtime";
 import { controlRefreshAreas } from "./adminLiveCoverage";
-import { useVisibleDeadline } from "./adminVisibleDeadline";
+import { localDeadline, useVisibleDeadline } from "./adminVisibleDeadline";
 import { adminLanguage, t } from "./adminLocale";
 import { workspaceText as w } from "./workspaceFrench";
 import { inspectForbiddenSession } from "./forbiddenSession";
@@ -1853,6 +1854,45 @@ watch([partnerReviewerId, partnerEntry], ([reviewerId, entry], [previousReviewer
   if (reviewerId && (entry || reviewerId !== previousReviewer)) queuePartnerApplicationRefresh(partnerKinds);
 });
 const unreadNotifications = ref(0);
+const orderAttentionCount = ref(0);
+const orderAttentionDeadline = ref<string>();
+const orderAttentionRefreshKey = ref(0);
+let orderAttentionRequest = 0;
+let orderAttentionLoaded = false;
+const notificationBadgeCount = computed(() => unreadNotifications.value + orderAttentionCount.value);
+const notificationDescriptions = computed(() => [
+  unreadNotifications.value ? "unread-notifications" : "",
+  orderAttentionCount.value ? "order-attention-notifications-count" : "",
+].filter(Boolean).join(" ") || undefined);
+const orderAttentionDescription = computed(() => {
+  const count = orderAttentionCount.value;
+  return t(
+    `${formatCount(count)} ${count === 1 ? "order needs" : "orders need"} attention`,
+    `${formatCount(count)} ${count === 1 ? "commande à traiter" : "commandes à traiter"}`,
+  );
+});
+
+async function loadOrderAttentionCount() {
+  const session = sessionVersion;
+  const request = ++orderAttentionRequest;
+  try {
+    const status = await apiRequest<{ attentionCount: number; evaluatedAt: string; nextDeadlineAt: string | null }>(
+      "/api/admin/web/orders/attention-count",
+    );
+    if (session !== sessionVersion || request !== orderAttentionRequest ||
+        !Number.isSafeInteger(status?.attentionCount) || status.attentionCount < 0) return;
+    orderAttentionLoaded = true;
+    orderAttentionCount.value = status.attentionCount;
+    orderAttentionDeadline.value = localDeadline(status.nextDeadlineAt, status.evaluatedAt);
+  } catch {
+    // Keep the last confirmed count until the next successful read.
+  }
+}
+useVisibleDeadline(
+  () => [orderAttentionDeadline.value],
+  () => queueLiveWorkspaceRefresh(["ORDERS"]),
+  () => isAuthenticated.value && browserOnline.value,
+);
 const notificationsAvailable = ref(false);
 const testNotificationsEnabled = ref(false);
 const sendingTestNotification = ref(false);
@@ -1988,6 +2028,10 @@ watch([liveAccount, accessToken], ([account, token], [previousAccount, previousT
     pendingReturnsBadge = Boolean(account);
     unreadNotificationRequest++;
     unreadNotifications.value = 0;
+    orderAttentionRequest++;
+    orderAttentionLoaded = false;
+    orderAttentionCount.value = 0;
+    orderAttentionDeadline.value = undefined;
     notificationsAvailable.value = false;
     testNotificationsEnabled.value = false;
     sendingTestNotification.value = false;
@@ -2586,6 +2630,10 @@ function scheduleLiveWorkspaceRefresh() {
     const updatedAreas = [...pendingLiveAreas];
     const updateNotifications = catchup || pendingNotificationRefresh;
     const updateReturnsBadge = catchup || pendingReturnsBadge || pendingLiveAreas.has("RETURNS");
+    const orderAttentionChanged = updatedAreas.some(area =>
+      area === "ORDERS" || area === "DELIVERIES" || area === "LOCKERS");
+    const updateOrderAttention = catchup || orderAttentionChanged || (!orderAttentionLoaded && updateNotifications);
+    const updateAttentionList = catchup || orderAttentionChanged || updatedAreas.includes("MERCHANTS");
     const refresh = visibleOperationsRefresh(catchup ? liveAreas : new Set(updatedAreas));
     const changedPartnerKinds = catchup ? partnerKinds : [...pendingPartnerApplicationKinds];
     pendingWorkspaceCatchup = false;
@@ -2606,6 +2654,8 @@ function scheduleLiveWorkspaceRefresh() {
     try {
       refresh?.();
       if (updateReturnsBadge && (activeSection.value !== "dashboard" || !refresh)) void loadReturnInspectionCount();
+      if (updateOrderAttention) void loadOrderAttentionCount();
+      if (updateAttentionList && activeSection.value === "notifications" && !workspaceLayer.value) orderAttentionRefreshKey.value++;
       if (updateNotifications) {
         void loadUnreadNotifications();
         if (activeSection.value === "notifications" && !workspaceLayer.value) {
@@ -3257,7 +3307,7 @@ function onWorkspaceLocation() {
             class="nav-button"
             :class="{ active: activeSection === section.id }"
             :aria-current="activeSection === section.id ? 'page' : undefined"
-            :aria-describedby="section.id === 'notifications' && unreadNotifications ? 'unread-notifications' :
+            :aria-describedby="section.id === 'notifications' ? notificationDescriptions :
               pendingApplicationCount(partnerSections[section.id]?.kind) ? `partner-pending-${partnerSections[section.id]?.kind}` : undefined"
             :href="workspacePath(section.id)"
             @click="navigateWorkspace($event, section.id)"
@@ -3276,8 +3326,8 @@ function onWorkspaceLocation() {
               class="partner-count"
               aria-hidden="true"
             >{{ formatCount(pendingApplicationCount(partnerSections[section.id]?.kind)) }}</span>
-            <span v-if="section.id === 'notifications' && unreadNotifications" class="partner-count" aria-hidden="true">
-              {{ formatCount(unreadNotifications) }}
+            <span v-if="section.id === 'notifications' && notificationBadgeCount" class="partner-count" aria-hidden="true">
+              {{ formatCount(notificationBadgeCount) }}
             </span>
           </a>
         </div>
@@ -3290,6 +3340,7 @@ function onWorkspaceLocation() {
       hidden
     >{{ pendingApplicationDescription(kind, pendingApplicationCount(kind)) }}</span>
     <span v-if="unreadNotifications" id="unread-notifications" hidden>{{ unreadNotificationDescription }}</span>
+    <span v-if="orderAttentionCount" id="order-attention-notifications-count" hidden>{{ orderAttentionDescription }}</span>
     <section class="workspace">
       <header class="topbar">
         <div class="topbar-breadcrumb">
@@ -3318,12 +3369,16 @@ function onWorkspaceLocation() {
           ><span v-if="developmentAccess" class="environment-badge"
             >{{ w("Development") }}</span
           ><button
-            class="icon-button"
+            class="icon-button notifications-button"
             type="button"
             :aria-label="w('Open notifications')"
+            :aria-describedby="notificationDescriptions"
             @click="selectSection('notifications')"
           >
             <AdminIcon name="notifications" />
+            <span v-if="notificationBadgeCount" class="partner-count" aria-hidden="true">
+              {{ notificationBadgeCount > 99 ? "99+" : formatCount(notificationBadgeCount) }}
+            </span>
           </button>
           <AdminLanguageSwitch />
           <AdminProfileMenu v-if="currentUser" :key="currentUser.id" :account="currentUser"
@@ -4046,6 +4101,9 @@ function onWorkspaceLocation() {
             @open-mission="openDelivery"
             @open-directory="showWorkspaceLayer({ kind: 'rider-directory' })"
           />
+          <AdminOrderAttentionNotifications v-if="!workspaceLayer && active.id === 'notifications' && currentUser"
+            :key="currentUser.id" :request="apiRequest" :online="browserOnline" :refresh-key="orderAttentionRefreshKey"
+            @open-order="openService('orders', 'order-detail', { orderId: $event })" />
           <OperationsControlPanel
             v-if="!workspaceLayer && (active.id === 'notifications' || active.id === 'audit')"
             ref="serviceControls"

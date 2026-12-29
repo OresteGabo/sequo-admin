@@ -22,7 +22,13 @@ export type OrderSummary = {
 }
 
 type SignalReason = 'MERCHANT_RESPONSE' | 'PREPARATION' | 'MERCHANT_REVIEW' | 'DELIVERY_PROBLEM' | 'RELAY_PROBLEM'
-type OrderQueueSignal = { reason: SignalReason; since?: string | null; dueAt?: string | null }
+type MerchantContact = { name: string; publicReference?: string | null; phoneNumber?: string | null }
+type OrderQueueSignal = {
+  reason: SignalReason
+  since?: string | null
+  dueAt?: string | null
+  merchantContacts?: MerchantContact[]
+}
 
 export type OrderQueueRow = OrderSummary & { queueSignals: OrderQueueSignal[] }
 
@@ -90,6 +96,8 @@ export function describeOrderSignals(signals: OrderQueueSignal[] | undefined, ev
     }
     return [{
       key: signal.reason + dateTime,
+      reason: signal.reason,
+      merchantContacts: signal.merchantContacts ?? [],
       label,
       attention,
       timing,

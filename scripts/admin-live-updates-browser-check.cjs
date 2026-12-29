@@ -17,6 +17,7 @@ const reviewerToken = 'fixture-live-staff-manager'
 const ownerToken = 'fixture-live-owner'
 const reviewerTokens = new Set([reviewerToken, ownerToken])
 const unreadCountPath = '/api/admin/web/notifications/unread-count'
+const attentionCountPath = '/api/admin/web/orders/attention-count'
 const sendTestPath = '/api/admin/web/notifications/test'
 const inboxPath = '/api/notifications/inbox'
 const observerToken = 'fixture-live-observer'
@@ -49,8 +50,8 @@ let inspectionCount = 0
 let rejectedRead
 const workspaceCoverage = [
   { page: 'dashboard', areas: ['DASHBOARD'], reads: ['/api/admin/web/overview', '/api/admin/monitoring/operations'] },
-  { page: 'relay', areas: ['LOCKERS'], reads: [relaySitesPath] },
-  { page: 'orders', areas: ['ORDERS'], reads: ['/api/admin/web/orders/queue'] },
+  { page: 'relay', areas: ['LOCKERS'], reads: [relaySitesPath, attentionCountPath] },
+  { page: 'orders', areas: ['ORDERS'], reads: ['/api/admin/web/orders/queue', attentionCountPath] },
   { page: 'returns', areas: ['RETURNS'], reads: ['/api/returns', inspectionCountPath] },
   { page: 'merchants', areas: ['MERCHANTS'], reads: ['/api/admin/web/merchants/search'] },
   { page: 'catalog', areas: ['CATALOG'], reads: [catalogPath], prepare: 'catalog' },
@@ -67,6 +68,7 @@ const workspaceCoverage = [
 const emptyDirectory = { items: [], page: 0, limit: 50, hasNext: false }
 const workspaceResponses = new Map([
   ['/api/admin/web/orders', []],
+  [attentionCountPath, { attentionCount: 0, evaluatedAt: fixtureTimestamp, nextDeadlineAt: null }],
   ['/api/admin/web/orders/queue', { rows: [], page: 0, pageSize: 50, total: 0, pendingCount: 0, attentionCount: 0, evaluatedAt: fixtureTimestamp, nextDeadlineAt: null }],
   ['/api/admin/web/overview', {}],
   ['/api/admin/monitoring/operations', {}],
@@ -506,8 +508,9 @@ async function run() {
 
     const before = requests.length
     publish(['LOCKERS'])
+    await eventually(() => observerReads(before).includes(attentionCountPath), 'Locker changes can affect the global order alert count')
     await delay(300)
-    assert.deepEqual(observerReads(before), [], 'An event for another workspace must not cause a read')
+    assert.deepEqual(observerReads(before), [attentionCountPath], 'Locker changes do not reload the open delivery')
 
     holdObserverDetail = true
     await author.evaluate(reason => {
@@ -533,7 +536,8 @@ async function run() {
     await expectSteady(observer)
     assert.equal(writes.length, 1)
     assert.equal(writes[0].reason, assignmentReason)
-    assert.deepEqual(observerReads(before), [detailPath], 'One burst refreshes only the visible delivery')
+    assert.deepEqual(observerReads(before).slice(1).sort(), [detailPath, attentionCountPath].sort(),
+      'One delivery burst updates the visible delivery and the global order alert count once')
 
     const beforeNotification = requests.length
     const testNotice = await fetch(`${origin}${sendTestPath}`, {
@@ -556,7 +560,7 @@ async function run() {
     await observer.waitForFunction(name => document.querySelector('.delivery-journey')?.innerText.includes(name), {}, missedPickup)
     await delay(300)
     await expectSteady(observer)
-    assert.deepEqual(observerReads(beforeReconnect).sort(), [detailPath, unreadCountPath, inspectionCountPath].sort(),
+    assert.deepEqual(observerReads(beforeReconnect).sort(), [detailPath, unreadCountPath, inspectionCountPath, attentionCountPath].sort(),
       'Reconnect catches up with the open delivery and unread count once')
     assert.equal([...sockets].filter(socket => socket.token === observerToken).length, 1)
 
@@ -575,7 +579,7 @@ async function run() {
     await observer.waitForFunction(name => document.querySelector('.delivery-journey')?.innerText.includes(name), {}, offlinePickup)
     await delay(300)
     await expectSteady(observer)
-    assert.deepEqual(observerReads(beforeOnline).sort(), [detailPath, unreadCountPath, inspectionCountPath].sort(), 'Coming back online catches up once')
+    assert.deepEqual(observerReads(beforeOnline).sort(), [detailPath, unreadCountPath, inspectionCountPath, attentionCountPath].sort(), 'Coming back online catches up once')
 
     await observer.evaluate(() => window.fixtureVisibility('hidden'))
     delivery.journey.pickup.name = stalePickup
@@ -596,7 +600,7 @@ async function run() {
     await observer.waitForFunction(name => document.querySelector('.delivery-journey')?.innerText.includes(name), {}, fallbackPickup)
     await delay(300)
     await expectSteady(observer)
-    assert.deepEqual(observerReads(beforeFallback).sort(), [detailPath, unreadCountPath, inspectionCountPath].sort(),
+    assert.deepEqual(observerReads(beforeFallback).sort(), [detailPath, unreadCountPath, inspectionCountPath, attentionCountPath].sort(),
       'Disconnected fallback reloads the visible delivery and the sidebar counts')
     await observer.waitForFunction(() => window.fixtureFallbackCount() === 1)
 
@@ -638,7 +642,8 @@ async function run() {
     publish(['DELIVERIES', 'DASHBOARD'])
     await observer.waitForFunction(reason => document.querySelector('.workspace-layer')?.innerText.includes(reason), {}, pauseReason)
     await delay(300)
-    assert.deepEqual(observerReads(beforePause), [availabilityPath], 'A rider pause reloads only the visible availability record')
+    assert.deepEqual(observerReads(beforePause).sort(), [availabilityPath, attentionCountPath].sort(),
+      'A delivery update reloads visible rider availability and the global order alert count')
     console.log('PASS rider pause refreshes only the visible availability record')
 
     await observer.click('a[href="/notifications"]')
@@ -773,8 +778,8 @@ async function run() {
     publish(['LOCKERS'])
     await coverage.waitForFunction(() => /A01\s+Broken/.test(document.body.innerText))
     await coverage.waitForNetworkIdle()
-    assert.deepEqual(coverageReads(beforeLocker), [relaySetupPath],
-      'Changing a locker rereads only the open grid')
+    assert.deepEqual(coverageReads(beforeLocker).sort(), [relaySetupPath, attentionCountPath].sort(),
+      'Changing a locker reloads the open grid and global order alert count')
     console.log('PASS open locker grid updates a locker from available to broken')
 
     await coverage.click('#relay-tab-parcels')
