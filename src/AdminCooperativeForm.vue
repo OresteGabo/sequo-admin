@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import CooperativeMerchantPicker from './CooperativeMerchantPicker.vue'
+import CooperativeCreationSummary from './CooperativeCreationSummary.vue'
 import type { AdminControlRequest } from './adminControls'
 import { AdminRequestError, displayAdminError } from './adminErrors'
 import { t } from './adminLocale'
@@ -33,6 +34,8 @@ const otherCity = ref('')
 const area = ref('')
 const selected = ref<CooperativeMerchant[]>([])
 const ownerId = ref('')
+const lead = computed(() => selected.value.find(merchant => merchant.id === ownerId.value))
+const memberCount = computed(() => selected.value.length - (lead.value ? 1 : 0))
 const role = ref<CooperativeRole>('MEMBER')
 const busy = ref(false)
 const pending = ref<SaveIntent>()
@@ -42,7 +45,7 @@ const merchantPicker = ref<InstanceType<typeof CooperativeMerchantPicker>>()
 const existing = computed(() => props.cooperative?.members.map(member => member.merchantId) ?? [])
 const city = computed(() => cityChoice.value === otherCityOption ? otherCity.value.trim() : cityChoice.value)
 const ready = computed(() => selected.value.length > 0 &&
-  (!creating.value || Boolean(name.value.trim() && city.value && ownerId.value)))
+  (!creating.value || Boolean(name.value.trim() && city.value && lead.value)))
 const storageKey = `sequo_cooperative_pending:${props.actorId}:${props.cooperative?.id ?? 'create'}`
 let active = true
 
@@ -50,6 +53,15 @@ watch(selected, merchants => {
   if (creating.value && !merchants.some(merchant => merchant.id === ownerId.value))
     ownerId.value = merchants[0]?.id ?? ''
 }, { flush: 'sync' })
+
+function chooseLead(merchant: CooperativeMerchant) {
+  if (!creating.value || busy.value || pending.value || ownerId.value === merchant.id) return
+  if (!selected.value.some(item => item.id === merchant.id)) {
+    if (selected.value.length >= selectionLimit) return
+    selected.value = [...selected.value, merchant]
+  }
+  ownerId.value = merchant.id
+}
 
 function updatePending(intent?: SaveIntent) {
   pending.value = intent
@@ -130,70 +142,84 @@ defineExpose({ busy, refreshMerchants: () => merchantPicker.value?.refreshQuietl
 </script>
 
 <template>
-  <div class="panel cooperative-form">
+  <div class="cooperative-form" :class="{ panel: !creating || pending, 'cooperative-form--create': creating && !pending }">
     <p v-if="error" class="error-text" role="alert">{{ error() }}</p>
     <div v-if="pending" class="cooperative-pending">
       <p role="status">{{ busy ? t('Saving cooperative…', 'Enregistrement de la coopérative…')
         : t('This save still needs confirmation. Retry to check the original changes.', 'Cet enregistrement reste à confirmer. Réessayez pour vérifier les modifications d’origine.') }}</p>
       <button v-if="!busy" type="button" @click="save(pending)">{{ t('Retry save', 'Réessayer l’enregistrement') }}</button>
     </div>
-    <form v-else @submit.prevent="submit">
-      <div v-if="creating" class="cooperative-fields">
-        <label class="cooperative-name">
-          {{ t('Cooperative name', 'Nom de la coopérative') }}
-          <input v-model="name" type="text" required maxlength="180" />
-        </label>
-        <label>
-          {{ t('City', 'Ville') }}
-          <select v-model="cityChoice" required>
-            <option value="" disabled>{{ t('Choose a city', 'Choisir une ville') }}</option>
-            <option v-for="suggestion in cities" :key="suggestion" :value="suggestion">{{ suggestion }}</option>
-            <option :value="otherCityOption">{{ t('Other city', 'Autre ville') }}</option>
-          </select>
-        </label>
-        <label v-if="cityChoice === otherCityOption">
-          {{ t('City name', 'Nom de la ville') }}
-          <input v-model="otherCity" type="text" maxlength="120" required />
-        </label>
-        <label>
-          {{ t('Neighborhood (optional)', 'Quartier (facultatif)') }}
-          <input v-model="area" type="text" maxlength="160" />
-        </label>
+    <form v-else :class="{ 'cooperative-creation-grid': creating }" @submit.prevent="submit">
+      <div class="cooperative-form-content">
+        <section v-if="creating" class="panel cooperative-details">
+          <h2>{{ t('Cooperative details', 'Détails de la coopérative') }}</h2>
+          <div class="cooperative-fields">
+            <label class="cooperative-name">
+              <span>{{ t('Cooperative name', 'Nom de la coopérative') }} <span class="required-mark" aria-hidden="true">*</span></span>
+              <input v-model="name" type="text" required maxlength="180"
+                :placeholder="t('Enter cooperative name', 'Saisir le nom de la coopérative')" />
+            </label>
+            <label>
+              <span>{{ t('City', 'Ville') }} <span class="required-mark" aria-hidden="true">*</span></span>
+              <select v-model="cityChoice" required>
+                <option value="" disabled>{{ t('Choose a city', 'Choisir une ville') }}</option>
+                <option v-for="suggestion in cities" :key="suggestion" :value="suggestion">{{ suggestion }}</option>
+                <option :value="otherCityOption">{{ t('Other city', 'Autre ville') }}</option>
+              </select>
+            </label>
+            <label v-if="cityChoice === otherCityOption">
+              {{ t('City name', 'Nom de la ville') }}
+              <input v-model="otherCity" type="text" maxlength="120" required />
+            </label>
+            <label>
+              {{ t('Neighborhood (optional)', 'Quartier (facultatif)') }}
+              <input v-model="area" type="text" maxlength="160" placeholder="Tokoin, Adidogomé" />
+            </label>
+          </div>
+        </section>
+
+        <section class="cooperative-merchant-section" :class="{ panel: creating }" :aria-label="t('Merchants', 'Commerçants')">
+          <h2>{{ t('Merchants', 'Commerçants') }}</h2>
+          <p v-if="creating" class="subtle">
+            {{ t('Choose a lead merchant. You can add other members now or later.',
+              'Choisissez un commerçant responsable. Vous pouvez ajouter les autres membres maintenant ou plus tard.') }}
+          </p>
+          <p v-else class="subtle">{{ t('Select the merchants to add.', 'Sélectionnez les commerçants à ajouter.') }}</p>
+          <p v-if="cooperative?.status === 'APPROVED'" class="notice-text">
+            {{ t('Adding merchants sends this cooperative back for review.',
+              'L’ajout de commerçants remet cette coopérative en attente de validation.') }}
+          </p>
+          <CooperativeMerchantPicker ref="merchantPicker" v-model="selected" :request="request" :excluded-ids="existing"
+            :limit="selectionLimit" :disabled="busy">
+            <template v-if="creating" #role="{ merchant, canSelect }">
+              <button type="button" class="secondary lead-merchant-action" :class="{ 'is-lead': merchant.id === ownerId }"
+                :disabled="!canSelect" :aria-disabled="merchant.id === ownerId"
+                :aria-label="merchant.id === ownerId
+                  ? t(`Lead merchant ${merchant.name}`, `Commerçant responsable ${merchant.name}`)
+                  : t(`Set as lead ${merchant.name}`, `Désigner responsable ${merchant.name}`)"
+                @click="chooseLead(merchant)">
+                {{ merchant.id === ownerId ? t('Lead merchant', 'Commerçant responsable') : t('Set as lead', 'Désigner responsable') }}
+              </button>
+            </template>
+          </CooperativeMerchantPicker>
+          <label v-if="!creating && selected.length" class="membership-role">
+            {{ t('Role for selected merchants', 'Rôle des commerçants sélectionnés') }}
+            <select v-model="role">
+              <option value="MEMBER">{{ t('Member', 'Membre') }}</option>
+              <option value="OWNER">{{ t('Lead merchant', 'Commerçant responsable') }}</option>
+            </select>
+          </label>
+          <p class="cooperative-email-note subtle">{{ t(
+            'Sequo emails the account owners of newly added merchants when an address is available.',
+            'Sequo informe par e-mail les titulaires de compte des commerçants ajoutés lorsqu’une adresse est disponible.',
+          ) }}</p>
+        </section>
       </div>
-      <section class="cooperative-merchant-section" :aria-label="t('Merchants', 'Commerçants')">
-        <h3>{{ t('Merchants', 'Commerçants') }}</h3>
-        <p v-if="creating" class="subtle">
-          {{ t('Add a lead merchant to get started. You can add other merchants now or later.',
-            'Ajoutez un commerçant responsable pour commencer. Vous pouvez ajouter les autres maintenant ou plus tard.') }}
-        </p>
-        <p v-else class="subtle">{{ t('Select the merchants to add.', 'Sélectionnez les commerçants à ajouter.') }}</p>
-        <p v-if="cooperative?.status === 'APPROVED'" class="notice-text">
-          {{ t('Adding merchants sends this cooperative back for review.',
-            'L’ajout de commerçants remet cette coopérative en attente de validation.') }}
-        </p>
-        <CooperativeMerchantPicker ref="merchantPicker" v-model="selected" :request="request" :excluded-ids="existing"
-          :limit="selectionLimit" :disabled="busy">
-          <template v-if="creating" #role="{ merchant }">
-            <span v-if="merchant.id === ownerId" class="lead-merchant">{{ t('Lead merchant', 'Commerçant responsable') }}</span>
-            <button v-else type="button" class="text-button" @click="ownerId = merchant.id">{{ t('Make lead', 'Désigner responsable') }}</button>
-          </template>
-        </CooperativeMerchantPicker>
-        <label v-if="!creating && selected.length" class="membership-role">
-          {{ t('Role for selected merchants', 'Rôle des commerçants sélectionnés') }}
-          <select v-model="role">
-            <option value="MEMBER">{{ t('Member', 'Membre') }}</option>
-            <option value="OWNER">{{ t('Lead merchant', 'Commerçant responsable') }}</option>
-          </select>
-        </label>
-      </section>
-      <p class="cooperative-email-note subtle">{{ t(
-        'Sequo emails the account owners of newly added merchants when an address is available.',
-        'Sequo informe par e-mail les titulaires de compte des commerçants ajoutés lorsqu’une adresse est disponible.',
-      ) }}</p>
-      <footer class="cooperative-form-actions">
-        <small v-if="creating" class="subtle">{{ t('Sequo assigns the code when you save.', 'Sequo attribue le code à l’enregistrement.') }}</small>
+      <CooperativeCreationSummary v-if="creating" :name="name.trim()" :city="city" :area="area.trim()" :lead="lead?.name ?? ''"
+        :members="memberCount" :ready="ready" @cancel="emit('cancel')" />
+      <footer v-else class="cooperative-form-actions">
         <button type="button" class="secondary" @click="emit('cancel')">{{ t('Cancel', 'Annuler') }}</button>
-        <button type="submit" :disabled="!ready">{{ creating ? t('Create cooperative', 'Créer la coopérative') : t('Confirm merchants', 'Confirmer les commerçants') }}</button>
+        <button type="submit" :disabled="!ready">{{ t('Confirm merchants', 'Confirmer les commerçants') }}</button>
       </footer>
     </form>
   </div>
@@ -201,17 +227,32 @@ defineExpose({ busy, refreshMerchants: () => merchantPicker.value?.refreshQuietl
 
 <style scoped>
 .cooperative-form { max-width: 54rem; }
-.cooperative-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+.cooperative-form--create { max-width: none; }
+.cooperative-creation-grid { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 14px; }
+.cooperative-form-content { min-width: 0; }
+.cooperative-creation-grid .cooperative-form-content { display: grid; gap: 12px; }
+.cooperative-form-content .panel { padding: 14px; border-radius: 7px; }
+.cooperative-form h2 { margin: 0 0 .45rem; color: var(--ink); font-size: 15px; font-weight: 680; }
+.cooperative-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem 10px; }
 .cooperative-name { grid-column: 1 / -1; }
 .cooperative-fields label, .membership-role { display: grid; align-content: start; gap: .3rem; }
-.cooperative-merchant-section { margin-top: 1rem; }
-.cooperative-merchant-section h3 { margin-bottom: .3rem; }
-.cooperative-merchant-section p { margin: 0 0 .6rem; }
-.lead-merchant { color: var(--ink); font-size: .79rem; padding: .2rem .4rem; border: 1px solid var(--line); border-radius: 4px; }
+.cooperative-fields :is(input, select) { width: 100%; }
+.required-mark { color: #974d46; }
+.cooperative-merchant-section p { margin: 0 0 .55rem; }
+.cooperative-merchant-section p.cooperative-email-note { margin: .65rem 0 0; font-size: 12px; }
+.cooperative-merchant-section .lead-merchant-action { min-height: 28px; padding: 3px 7px; font-size: 11px; }
+.cooperative-merchant-section .lead-merchant-action.is-lead {
+  border-radius: 999px;
+  border-color: transparent;
+  background: var(--green-soft);
+  color: var(--green);
+  cursor: default;
+}
 .membership-role { width: min(18rem, 100%); margin-top: .75rem; }
-.cooperative-email-note { margin: .85rem 0 0; }
 .cooperative-form-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .55rem; margin-top: 1rem; padding-top: .8rem; border-top: 1px solid var(--line); }
-.cooperative-form-actions small { margin-inline-end: auto; }
+@media (min-width: 921px) {
+  .cooperative-creation-grid { grid-template-columns: minmax(0, 1fr) clamp(230px, 24vw, 320px); gap: 16px; }
+}
 @media (max-width: 640px) {
   .cooperative-fields { grid-template-columns: minmax(0, 1fr); }
 }

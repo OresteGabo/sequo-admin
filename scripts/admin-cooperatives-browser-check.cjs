@@ -198,6 +198,27 @@ async function check() {
     const nameInput = await page.waitForSelector('::-p-aria(Cooperative name[role="textbox"])', { visible: true })
     assert.equal(await nameInput.evaluate(node => node.tagName), 'INPUT')
     assert.equal(await nameInput.evaluate(node => node.closest('form').querySelectorAll('textarea, input[name=code]').length), 0)
+    const progress = '.cooperative-progress'
+    const createButton = '::-p-aria(Create cooperative[role="button"])'
+    await page.waitForSelector(progress, { visible: true })
+    await waitForText(page, 'Progress & summary')
+    const summaryText = () => page.$eval(progress, panel => panel.innerText)
+    assert.match(await summaryText(), /Draft incomplete/i)
+    for (const requirement of ['Enter cooperative name', 'Select a city', 'Choose a lead merchant']) {
+      assert.ok((await summaryText()).includes(requirement), `The incomplete draft explains: ${requirement}`)
+    }
+    assert.equal(await page.$eval(createButton, node => node.disabled), true, 'An empty draft cannot be submitted')
+    assert.equal(await page.$eval(progress, panel => getComputedStyle(panel).position), 'sticky')
+    await page.setViewport({ width: 390, height: 844 })
+    assert.equal(await page.$eval(progress, panel => getComputedStyle(panel).position), 'static', 'The summary follows the form on narrow screens')
+    assert.equal(await page.$eval(progress, panel => panel.getBoundingClientRect().right <= window.innerWidth), true, 'The summary fits the narrow viewport')
+    await page.setViewport({ width: 1440, height: 900 })
+    await merchantCheckbox(page, '.merchant-results', north, false)
+    if (process.env.COOPERATIVE_CREATE_FIXTURE_SCREENSHOT) {
+      await page.evaluate(() => { document.activeElement?.blur(); window.scrollTo(0, 0) })
+      await page.screenshot({ path: process.env.COOPERATIVE_CREATE_FIXTURE_SCREENSHOT })
+    }
+
     await field(page, 'Cooperative name').fill(saved.name)
     const city = await page.waitForSelector('::-p-aria(City[role="combobox"])', { visible: true })
     assert.equal(await city.evaluate(node => node.tagName), 'SELECT')
@@ -205,13 +226,28 @@ async function check() {
     const cityOption = await city.evaluate(node => [...node.options].find(option => option.label === 'Kara').value)
     await city.select(cityOption)
     await field(page, 'Neighborhood (optional)').fill('Centre-ville')
+    assert.equal(await page.$eval(createButton, node => node.disabled), true, 'A draft with details still requires a lead merchant')
     await search(page, north.name)
-    await checkMerchant(page, north)
+    await checkMerchant(page, north, true)
     await waitForText(page, 'Lead merchant')
+    assert.equal(await page.$eval(createButton, node => node.disabled), false, 'The first selected merchant fills the lead requirement')
+    assert.match(await summaryText(), /Ready to create/i)
+    assert.ok(!(await summaryText()).includes('Choose a lead merchant'))
     await search(page, south.publicReference)
-    await checkMerchant(page, south, true)
     await merchantCheckbox(page, '.selected-merchants', north, true)
-    await within(page, 'Make lead', south.name)
+    await merchantCheckbox(page, '.merchant-results', south, false)
+    await within(page, 'Set as lead', south.name)
+    await page.waitForFunction(name => {
+      const focused = document.activeElement
+      return focused?.getAttribute('aria-label') === `Lead merchant ${name}` && focused.getAttribute('aria-disabled') === 'true'
+    }, {}, south.name)
+    await merchantCheckbox(page, '.merchant-results', south, true)
+    await page.waitForFunction(([selector, ...values]) => {
+      const summary = document.querySelector(selector)?.innerText
+      return summary && values.every(value => summary.includes(value))
+    }, {}, [progress, saved.name, saved.city, 'Centre-ville', south.name])
+    assert.equal(await page.$eval('.selected-merchants', (list, merchantName) => list.innerText.includes(merchantName), south.name), false,
+      'A visible selection is shown once while off-search selections are retained')
     assert.equal(writes().length, 0, 'Browsing and choosing merchants does not save anything')
     await button(page, 'Create cooperative').click()
     await page.waitForSelector('::-p-aria(Retry save[role="button"])', { visible: true })
@@ -287,7 +323,7 @@ async function check() {
     await field(page, 'Nom de la ville').fill('Bafilo')
     assert.equal(writes().length, 3, 'Switching languages and reopening the form does not write')
     assert.deepEqual(errors, [])
-    console.log('PASS cooperative creation, merchant checkboxes and keyboard toggling, membership after reload, re-review, and English/French')
+    console.log('PASS cooperative draft summary and lead selection, creation and retry, merchant checkboxes and keyboard toggling, membership after reload, re-review, and English/French')
   } finally {
     await browser?.close()
     server.closeAllConnections()

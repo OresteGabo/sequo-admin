@@ -2,6 +2,7 @@
 import { computed, nextTick, ref } from 'vue'
 import OperationsControlPanel from './OperationsControlPanel.vue'
 import AdminCooperativeForm from './AdminCooperativeForm.vue'
+import AdminIcon from './AdminIcon.vue'
 import type { AdminControlRequest } from './adminControls'
 import { hasAdminAccess } from './adminPermissions'
 import { t } from './adminLocale'
@@ -94,6 +95,7 @@ function refreshDeliveries() {
   if (layer.value?.kind === 'grouped') return detail.value?.refreshQuietly(['consolidations'])
 }
 const showingGroupedDeliveries = computed(() => layer.value?.kind === 'grouped')
+const showingCooperativeCreate = computed(() => cooperatives.value && layer.value?.kind === 'create')
 function refreshVisible(areas?: ReadonlySet<AdminOperationsArea>) {
   if (!layer.value) {
     void directory.value?.refreshQuietly()
@@ -106,7 +108,7 @@ function refreshVisible(areas?: ReadonlySet<AdminOperationsArea>) {
   void detail.value?.refreshQuietly()
   void policy.value?.refresh()
 }
-defineExpose({ refreshDeliveries, refreshVisible, showingGroupedDeliveries })
+defineExpose({ refreshDeliveries, refreshVisible, showingGroupedDeliveries, showingCooperativeCreate })
 </script>
 
 <template>
@@ -134,13 +136,18 @@ defineExpose({ refreshDeliveries, refreshVisible, showingGroupedDeliveries })
     />
   </div>
   <section v-if="layer" class="workspace-layer" aria-labelledby="selected-contract-record">
-    <header class="workspace-layer-header">
+    <header class="workspace-layer-header" :class="{ 'cooperative-create-heading': showingCooperativeCreate }">
       <button class="secondary" type="button" :disabled="working" @click="close">
+        <AdminIcon v-if="showingCooperativeCreate" name="chevron_right" class="workspace-back-icon" :size="15" />
         {{ layer.kind === 'members' ? t('Back to cooperative', 'Retour à la coopérative')
           : cooperatives ? t('Back to cooperatives', 'Retour aux coopératives')
             : benefits ? t('Back to benefits', 'Retour aux avantages') : t('Back to negotiations', 'Retour aux négociations') }}
       </button>
-      <h2 id="selected-contract-record" ref="heading" tabindex="-1">{{ title }}</h2>
+      <div v-if="showingCooperativeCreate">
+        <h1 id="selected-contract-record" ref="heading" tabindex="-1">{{ title }}</h1>
+        <p>{{ t('Choose a location and the merchants who will work together.', 'Choisissez un lieu et les commerçants qui travailleront ensemble.') }}</p>
+      </div>
+      <h2 v-else id="selected-contract-record" ref="heading" tabindex="-1">{{ title }}</h2>
     </header>
     <p v-if="notice" class="notice-text" role="status">{{ notice() }}</p>
     <p v-if="layer.kind === 'members'" class="subtle">{{ layer.cooperative.name }}</p>
@@ -186,5 +193,7 @@ defineExpose({ refreshDeliveries, refreshVisible, showingGroupedDeliveries })
 </template>
 
 <style scoped>
+.cooperative-create-heading button { min-height: 31px; padding: 4px 8px; }
+.cooperative-create-heading p { color: var(--muted); margin: 3px 0 0; }
 .record-workspace-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-bottom: 12px; }
 </style>

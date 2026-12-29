@@ -3401,7 +3401,8 @@ function onWorkspaceLocation() {
       <div class="workspace-content"
         :class="{ 'dispatch-overview': active.id === 'dashboard', 'sticky-record-workspace': stickyRecordSections.has(active.id) }"
         :style="{ '--workspace-heading-height': `${pageHeadingHeight}px` }">
-        <div v-if="!workspaceLayer" ref="pageHeadingBar" class="page-heading"
+        <div v-if="!workspaceLayer && !(active.id === 'cooperatives' && recordOperations?.showingCooperativeCreate)"
+          ref="pageHeadingBar" class="page-heading"
           :class="{ 'sticky-workspace-heading': stickyRecordSections.has(active.id) }">
           <div class="workspace-heading-copy">
             <span v-if="partnerEntry" class="workspace-sticker" :data-kind="partnerEntry.kind" aria-hidden="true">
