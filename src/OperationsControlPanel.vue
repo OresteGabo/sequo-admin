@@ -1775,6 +1775,10 @@ defineExpose({ refresh, refreshQuietly, openControl, working, activeControlId })
         <h2 id="control-confirm-title">{{ controlCopy(action.label) }}{{ t("?", " ?") }}</h2>
         <p>{{ controlCopy(action.confirmation) }}</p>
         <GroceryDeliveryNotice v-if="isCatalogCategoryAction" :category="reviewedValues?.category" />
+        <p v-if="selected?.id === 'catalog-products' && action.id === 'edit'" class="subtle">
+          {{ t('If you change the category or subcategory, the shop’s active seller accounts will receive a notice in SequoVendor.',
+            'Si vous modifiez la catégorie ou la sous-catégorie, les comptes vendeurs actifs de la boutique recevront une notification dans SequoVendor.') }}
+        </p>
         <dl class="confirmation-values">
           <div v-if="action.id === 'review-deletion'"><dt>{{ t('Account', 'Compte') }}</dt><dd>{{ referenceText(selectedRecord, 'userId') }}</dd></div>
           <div v-if="action.id === 'resolve-cancellation'"><dt>{{ t('Merchant order', 'Commande du commerçant') }}</dt><dd>{{ referenceText(selectedRecord, 'subOrderId') }}</dd></div>
