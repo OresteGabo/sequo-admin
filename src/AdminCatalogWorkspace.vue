@@ -4,7 +4,7 @@ import AdminCatalogShopFilter from './AdminCatalogShopFilter.vue'
 import AdminIcon from './AdminIcon.vue'
 import CopyableReference from './CopyableReference.vue'
 import { hasAdminAccess } from './adminPermissions'
-import { catalogSvg, readCatalogExport } from './catalogSvgExport'
+import { catalogSvg, fetchCatalogExport } from './catalogSvgExport'
 import { catalogCategoryTitle, catalogShopPath, parseCatalogOverview, parseCatalogShopPage,
   type CatalogOverview, type CatalogShop, type CatalogShopFilters, type CatalogShopStatus } from './adminCatalog'
 import type { AdminOperationsArea } from './adminOperationsRealtime'
@@ -105,7 +105,7 @@ async function exportCatalog() {
   exportedCount.value = undefined
   exportFailure.value = undefined
   try {
-    const entries = readCatalogExport(await props.request<unknown>('/api/admin/web/catalog/export'))
+    const entries = await fetchCatalogExport(props.request)
     if (!mounted || !props.active || !hasAdminAccess(props.roles)) return
     const blob = new Blob([catalogSvg(entries, adminLanguage.value)], { type: 'image/svg+xml;charset=utf-8' })
     const link = document.createElement('a')

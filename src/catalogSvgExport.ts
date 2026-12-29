@@ -1,3 +1,6 @@
+import { parseCatalogOverview } from './adminCatalog.ts'
+import type { AdminControlRequest } from './adminControls.ts'
+import { AdminRequestError } from './adminErrors.ts'
 import type { AdminLanguage } from './adminLocale.ts'
 
 type CatalogExportListing = {
@@ -28,6 +31,36 @@ export function readCatalogExport(value: unknown): CatalogExportListing[] {
       [entry.category, entry.subcategory, entry.shopName].some(field => field != null && typeof field !== 'string')
   })) throw new Error('Invalid catalog export')
   return value
+}
+
+export async function fetchCatalogExport(request: AdminControlRequest): Promise<CatalogExportListing[]> {
+  try {
+    return readCatalogExport(await request<unknown>('/api/admin/web/catalog/export'))
+  } catch (error) {
+    if (!(error instanceof AdminRequestError) || error.status !== 404) throw error
+  }
+
+  // Older APIs can return a public-only catalog to callers without admin access, even with includeArchived.
+  const overview = parseCatalogOverview(await request<unknown>('/api/admin/web/catalog/overview'))
+  const products = await request<unknown>('/api/catalog/products?includeArchived=true')
+  if (!Array.isArray(products) || (products.length === 0 && overview.listingCount > 0)) {
+    throw new Error('Invalid catalog export')
+  }
+  return readCatalogExport(products.map((value: unknown) => {
+    if (!value || typeof value !== 'object') throw new Error('Invalid catalog export')
+    const product = value as Record<string, unknown>
+    // Only the public catalog mapper includes an ordering capability for each product.
+    if (typeof product.canAcceptOrders === 'boolean') throw new Error('Invalid catalog export')
+    return {
+      reference: typeof product.publicReference === 'string' && product.publicReference.trim()
+        ? product.publicReference : product.id,
+      name: product.name,
+      category: product.category ?? null,
+      subcategory: product.subcategory ?? null,
+      status: product.status,
+      shopName: product.merchantReference ?? null,
+    }
+  }))
 }
 
 // XML 1.0 disallows control characters and isolated UTF-16 surrogates.

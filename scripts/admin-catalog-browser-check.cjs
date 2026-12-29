@@ -20,6 +20,7 @@ const errors = []
 const createdOffers = []
 const assistedOffers = []
 let showUnassignedFixtures = true
+let catalogExportStatus = 200
 const shops = [
   { id: 'fixture-shop-north', name: 'Marché du Nord', status: 'ACTIVE', commissionRateBps: 1500, publicReference: encodeReference('MERCHANT', '000041') },
   { id: 'fixture-shop-south', name: 'Cuisine du Sud', status: 'ACTIVE', commissionRateBps: 1500, publicReference: encodeReference('MERCHANT', '000042') },
@@ -127,6 +128,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (pathname === exportPath) {
     assert.deepEqual(query, {}, 'The export ignores active filters')
+    if (catalogExportStatus !== 200) return json({}, catalogExportStatus)
     return json(catalogueListings().map(product => ({
       reference: product.publicReference,
       name: product.name,
@@ -200,6 +202,9 @@ const server = http.createServer(async (req, res) => {
     return json(directoryPage(scoped, query))
   }
   if (pathname === productPath && method === 'GET') {
+    if (catalogExportStatus === 404 && query.includeArchived === 'true' && Object.keys(query).length === 1) {
+      return json(catalogueListings().map(({ merchantName, ...product }) => product))
+    }
     if (!query.productId) errors.push('The selected-product editor requested the entire catalog')
     return json(products.filter(product => product.id === query.productId && (!query.merchantId || product.merchantId === query.merchantId)))
   }
@@ -480,6 +485,25 @@ async function verify() {
     assert.equal(downloaded.rows.length, products.length)
     assert.match(downloaded.rows.find(([id]) => id === unassignedActive.publicReference)[1], /Boîte Sequo/)
     assert.match(downloaded.rows.find(([id]) => id === products[2].publicReference)[1], /ARCHIVED/)
+
+    catalogExportStatus = 404
+    const fallbackStart = requests.length
+    await page.evaluate(() => { window.catalogDownload = undefined })
+    await button(page, 'Export all listings (SVG)').click()
+    await page.waitForFunction(() => !!window.catalogDownload)
+    const legacyRows = await page.evaluate(async () => {
+      const file = await window.catalogDownload
+      const svg = new DOMParser().parseFromString(file.source, 'image/svg+xml')
+      return [...svg.querySelectorAll('g[data-reference]')].map(row => row.textContent)
+    })
+    assert.equal(legacyRows.length, products.length)
+    assert.ok(legacyRows.some(row => row.includes(south.publicReference) && row.includes('ARCHIVED')))
+    assert.ok(legacyRows.some(row => row.includes('Produit archivé sans boutique') && row.includes('ARCHIVED')))
+    const fallbackRequests = requests.slice(fallbackStart).filter(({ pathname }) =>
+      [exportPath, '/api/admin/web/catalog/overview', productPath].includes(pathname))
+    assert.deepEqual(fallbackRequests.map(({ pathname }) => pathname), [exportPath, '/api/admin/web/catalog/overview', productPath])
+    assert.deepEqual(fallbackRequests.at(-1).query, { includeArchived: 'true' })
+    catalogExportStatus = 200
     await button(page, 'Clear filters').click()
     await visibleRow(page, north.name)
 
