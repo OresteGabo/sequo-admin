@@ -8,7 +8,7 @@ import { formatAdminCode } from "./adminControlCopy";
 import AdminOrdersWorkspace from "./AdminOrdersWorkspace.vue";
 import type { OrderSummary } from "./orderQueues";
 import AdminErrorBoundary from "./AdminErrorBoundary.vue";
-import { AdminDisplayError, AdminNetworkError, AdminRequestError, appendRequestId, browserIsOnline, displayAdminError, isTemporaryAdminFailure, readAdminJson, responseRequestId, withAdminDeadline } from "./adminErrors";
+import { AdminDisplayError, AdminNetworkError, AdminRequestError, browserIsOnline, displayAdminError, isTemporaryAdminFailure, readAdminJson, responseRequestId, withAdminDeadline } from "./adminErrors";
 import { pollDelay } from "./adminPolling";
 import { adminOperationsAreas, adminOperationsWebSocketUrl, createAdminOperationsRealtime, type AdminOperationsArea } from "./adminOperationsRealtime";
 import { controlRefreshAreas } from "./adminLiveCoverage";

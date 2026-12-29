@@ -1,4 +1,4 @@
-import { AdminDisplayError, AdminRequestError, appendRequestId, displayAdminError } from './adminErrors.ts'
+import { AdminDisplayError, AdminRequestError, displayAdminError } from './adminErrors.ts'
 import { t } from './adminLocale.ts'
 import type { LibraryPack } from './adminPackagedItems.ts'
 
@@ -67,6 +67,6 @@ export function supportOfferError(error: unknown): string {
     catalog_support_merchant_not_found: ['This shop could not be found. Reopen its dossier before trying again.', 'Cette boutique est introuvable. Rouvrez son dossier avant de réessayer.'],
   }
   const copy = error instanceof AdminRequestError && error.code && Object.hasOwn(messages, error.code) ? messages[error.code] : undefined
-  return copy ? appendRequestId(t(...copy), error) : displayAdminError(error,
+  return copy ? t(...copy) : displayAdminError(error,
     t('The offer could not be confirmed.', 'La création de l’offre n’a pas pu être confirmée.'))
 }
