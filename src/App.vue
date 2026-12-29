@@ -340,12 +340,18 @@ const workspaceLayerKey = ref(0);
 const workspaceHeading = ref<HTMLElement>();
 const pageHeadingBar = ref<HTMLElement>();
 const pageHeadingHeight = ref(0);
-watch(pageHeadingBar, (bar, _, onCleanup) => {
-  const measure = () => { pageHeadingHeight.value = Math.ceil(bar?.getBoundingClientRect().height ?? 0); };
+const recentOrdersHeading = ref<HTMLElement>();
+const recentOrdersHeadingHeight = ref(0);
+watch([pageHeadingBar, recentOrdersHeading], ([bar, recent], _, onCleanup) => {
+  const measure = () => {
+    pageHeadingHeight.value = Math.ceil(bar?.getBoundingClientRect().height ?? 0);
+    recentOrdersHeadingHeight.value = Math.ceil(recent?.getBoundingClientRect().height ?? 0);
+  };
   measure();
-  if (!bar || typeof ResizeObserver === "undefined") return;
+  if ((!bar && !recent) || typeof ResizeObserver === "undefined") return;
   const observer = new ResizeObserver(measure);
-  observer.observe(bar, { box: "border-box" });
+  if (bar) observer.observe(bar, { box: "border-box" });
+  if (recent) observer.observe(recent, { box: "border-box" });
   onCleanup(() => observer.disconnect());
 }, { flush: "post" });
 const workspaceLayerHeading = ref<HTMLElement>();
@@ -3550,10 +3556,11 @@ function onWorkspaceLocation() {
               </button>
             </article>
           </section>
-          <section class="panel recent-orders">
-            <div class="panel-heading">
+          <section class="panel recent-orders" aria-labelledby="recent-orders-title"
+            :style="{ '--recent-orders-heading-height': `${recentOrdersHeadingHeight}px` }">
+            <div ref="recentOrdersHeading" class="panel-heading recent-orders-heading">
               <div>
-                <h2>{{ w("Recent orders") }}</h2>
+                <h2 id="recent-orders-title">{{ w("Recent orders") }}</h2>
                 <p>{{ w("A live view of your latest customer orders.") }}</p>
               </div>
               <button
@@ -3579,16 +3586,16 @@ function onWorkspaceLocation() {
               <h3>{{ w("No orders yet") }}</h3>
               <p>{{ w("New orders will appear here as your operation gets moving.") }}</p>
             </div>
-            <div v-else class="resource-table-wrap">
+            <div v-else class="resource-table-wrap" tabindex="0" role="region" :aria-label="t('Order table', 'Tableau des commandes')">
               <table class="resource-table">
                 <thead>
                   <tr>
-                    <th>{{ w("Order") }}</th>
-                    <th>{{ w("Delivery") }}</th>
-                    <th>{{ w("Amount") }}</th>
-                    <th>{{ w("Payment") }}</th>
-                    <th>{{ w("Status") }}</th>
-                    <th><span class="sr-only">{{ w("Open order") }}</span></th>
+                    <th scope="col">{{ w("Order") }}</th>
+                    <th scope="col">{{ w("Delivery") }}</th>
+                    <th scope="col">{{ w("Amount") }}</th>
+                    <th scope="col">{{ w("Payment") }}</th>
+                    <th scope="col">{{ w("Status") }}</th>
+                    <th scope="col"><span class="sr-only">{{ w("Open order") }}</span></th>
                   </tr>
                 </thead>
                 <tbody>

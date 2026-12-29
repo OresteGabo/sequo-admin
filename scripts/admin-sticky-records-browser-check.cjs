@@ -55,6 +55,12 @@ const server = http.createServer((request, response) => {
     if (request.headers.authorization !== `Bearer ${token}`) return json({}, 401)
     if (pathname === '/api/auth/me') return json({ id: token, displayName: 'Fixture operator', active: true, roles: ['ADMIN'] })
     if (pathname === '/api/admin/web/partner-applications/pending-counts') return json({ HUB: 0, RIDER: 0, VENDOR: 0 })
+    if (pathname === '/api/admin/web/overview') return json({ totals: { orders: orders.length } })
+    if (pathname === '/api/admin/monitoring/operations') return json({
+      merchantFulfillment: { sellerBacklog: 1, readyForPickup: 0 },
+      returnBottlenecks: { returnsAwaitingInspection: 0 },
+      payoutQueue: { merchantPayoutCandidates: 0 },
+    })
     if (pathname === '/api/admin/web/orders') return json(orders)
     if (pathname === '/api/admin/web/orders/queue') return json({
       rows: orders.map(order => ({ ...order, queueSignals: [] })),
@@ -152,6 +158,44 @@ async function verifySticky(page, testCase, before) {
   }
 }
 
+async function verifyOverviewSticky(page, origin) {
+  await page.goto(`${origin}/#dashboard`)
+  await page.waitForSelector('.recent-orders tbody tr:nth-child(6)', { visible: true })
+  await page.waitForFunction(() => {
+    const heading = document.querySelector('.recent-orders-heading')
+    const columns = document.querySelector('.recent-orders thead')
+    const topbar = document.querySelector('.topbar')
+    return Math.abs(parseFloat(getComputedStyle(columns).top) - topbar.offsetHeight - heading.offsetHeight) <= 1
+  })
+
+  const start = await page.$eval('.recent-orders-heading', heading =>
+    window.scrollY + heading.getBoundingClientRect().top - document.querySelector('.topbar').offsetHeight)
+  const measure = y => page.evaluate(async scrollTop => {
+    window.scrollTo({ top: scrollTop, behavior: 'instant' })
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    const rect = selector => document.querySelector(selector).getBoundingClientRect()
+    return {
+      scroll: window.scrollY,
+      bar: rect('.topbar').bottom,
+      attention: rect('.attention-panel').top,
+      heading: rect('.recent-orders-heading').top,
+      columns: rect('.recent-orders thead').top,
+      headingBottom: rect('.recent-orders-heading').bottom,
+      row: rect('.recent-orders tbody tr').top,
+    }
+  }, y)
+
+  const before = await measure(start + 8)
+  const after = await measure(start + 48)
+  assert.ok(after.scroll - before.scroll >= 39, 'Overview must scroll with the panels pinned')
+  for (const snapshot of [before, after]) {
+    assert.ok(Math.abs(snapshot.attention - snapshot.bar - 10) <= 2, 'Needs attention stays below the app bar')
+    assert.ok(Math.abs(snapshot.heading - snapshot.bar) <= 2, 'Recent orders heading stays below the app bar')
+    assert.ok(Math.abs(snapshot.columns - snapshot.headingBottom) <= 2, 'Column labels stay directly below the heading')
+  }
+  assert.ok(Math.abs(before.row - after.row - (after.scroll - before.scroll)) <= 2, 'Order rows continue scrolling under their labels')
+}
+
 async function fixturePage(browser, origin, errors, width, height) {
   const page = await browser.newPage()
   page.setDefaultTimeout(5000)
@@ -176,6 +220,10 @@ async function run() {
       args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost'],
     })
     const errors = []
+    const overview = await fixturePage(browser, origin, errors, 1440, 565)
+    await verifyOverviewSticky(overview, origin)
+    await overview.close()
+
     const page = await fixturePage(browser, origin, errors, 1440, 820)
     for (const testCase of cases) {
       const before = await chooseDeepRow(page, origin, testCase)
@@ -205,7 +253,7 @@ async function run() {
     }
     assert.deepEqual(errors, [])
     assert.deepEqual(writes, [])
-    console.log('PASS pinned Admin titles, tools and selected records on four desktop pages, plus rider keyboard selection and compact merchant and rider layouts')
+    console.log('PASS pinned Overview panels and labels, pinned record titles and tools, rider keyboard selection and compact record layouts')
   } finally {
     await browser?.close()
     server.close()
