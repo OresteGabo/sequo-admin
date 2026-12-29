@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, provide, ref, useId, watch } from 
 import AdminIcon from './AdminIcon.vue'
 import CopyableReference from './CopyableReference.vue'
 import ProductLibraryField from './ProductLibraryField.vue'
+import GroceryDeliveryNotice from './GroceryDeliveryNotice.vue'
 import ProductLibrarySuggestionBrand from './ProductLibrarySuggestionBrand.vue'
 import ProductLibrarySuggestionEvidence from './ProductLibrarySuggestionEvidence.vue'
 import ProductLibrarySuggestionPicker from './ProductLibrarySuggestionPicker.vue'
@@ -817,6 +818,7 @@ function changePublication(action: 'publish' | 'retire') {
             :label="t('Subcategory', 'Sous-catégorie')" :disabled="classificationReadOnly">
             <input :id="id" v-model="draft.subcategory" maxlength="100" :placeholder="t('e.g. Beverages', 'Ex. Boissons')" />
           </ProductLibraryField>
+          <GroceryDeliveryNotice class="pack-delivery-guidance" :category="draft.category" />
           <ProductLibraryField v-slot="{ id }" field="family"
             :label="t('Product family', 'Famille de produits')" :disabled="classificationReadOnly">
             <select :id="id" v-model="draft.familyId" :aria-label="t('Product family', 'Famille de produits')">
@@ -1064,6 +1066,7 @@ function changePublication(action: 'publish' | 'retire') {
         <div v-if="confirmationOpen" class="pack-notice pack-confirm">
           <h5 ref="confirmationHeading" tabindex="-1">{{ confirmationOpen === 'publish' ? t('Confirm publication', 'Confirmer la publication')
             : t('Confirm retirement', 'Confirmer le retrait') }}</h5>
+          <GroceryDeliveryNotice v-if="confirmationOpen === 'publish'" :category="draft.category" />
           <p v-if="confirmationOpen === 'publish'">{{ t('Publish this exact pack so sellers can choose it when creating an offer?', 'Publier cet article pour que les vendeurs puissent le choisir en créant une offre ?') }}</p>
           <template v-else>
             <p>{{ t('Retire this pack from new selection? Existing offers and orders keep their history.', 'Retirer cet article de la sélection ? Les offres et commandes existantes conservent leur historique.') }}</p>
@@ -1212,6 +1215,7 @@ function changePublication(action: 'publish' | 'retire') {
 .pack-identity-grid > * { grid-column: span 2; }
 .pack-identity-grid > .pack-half { grid-column: span 3; }
 .pack-two-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.pack-delivery-guidance { grid-column: 1 / -1; }
 .pack-three-columns, .pack-review-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .pack-fields label, .pack-save label, .pack-confirm label { display: grid; gap: .25rem; min-width: 0; }
 .pack-category-field { display: grid; min-width: 0; gap: .1rem; }

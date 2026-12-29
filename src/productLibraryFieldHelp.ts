@@ -1,5 +1,6 @@
 import type { InjectionKey } from 'vue'
 import { t } from './adminLocale.ts'
+import { groceryExpressRule, groceryRelayRule } from './catalogDeliveryGuidance.ts'
 
 export const packHelpTopics = ['identity', 'classification', 'pack', 'delivery', 'photos', 'audit'] as const
 export type PackHelpTopic = typeof packHelpTopics[number]
@@ -61,8 +62,10 @@ const topicHelp: Record<PackHelpTopic, { title: Localized; paragraphs: readonly 
     ],
   },
   delivery: {
-    title: ['Gross weight for delivery', 'Poids brut pour la livraison'],
+    title: ['Delivery rules and gross weight', 'Règles de livraison et poids brut'],
     paragraphs: [
+      groceryRelayRule,
+      groceryExpressRule,
       [
         'Use the measured weight in grams of the entire selling pack, including its container and, for a multipack, the outer box. A bottle marked 500 mL describes its contents. Weigh the filled bottle for delivery.',
         'Indiquez le poids mesuré en grammes du lot vendu au complet, emballage compris. Pour un lot, incluez le carton extérieur. La mention 500 mL décrit la quantité contenue. Pesez la bouteille pleine pour la livraison.',

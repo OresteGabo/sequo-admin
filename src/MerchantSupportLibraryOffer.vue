@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import AdminIcon from './AdminIcon.vue'
+import GroceryDeliveryNotice from './GroceryDeliveryNotice.vue'
 import type { AdminControlRequest } from './adminControls'
 import type { AdminDirectoryPage } from './adminDirectory'
 import { AdminRequestError, isTemporaryAdminFailure } from './adminErrors'
@@ -291,6 +292,8 @@ function startAnother() {
             <button v-if="!lockFields" type="button" class="text-button" @click="clearSelection">{{ t('Choose a different pack', 'Choisir un autre conditionnement') }}</button>
           </div>
         </div>
+
+        <GroceryDeliveryNotice :category="selection.category" />
 
         <form v-if="!reviewing" class="support-offer-form" @submit.prevent="review">
           <label>{{ t('Selling price (CFA)', 'Prix de vente (CFA)') }}

@@ -19,7 +19,7 @@ let opener: HTMLButtonElement | undefined
 
 const categories = computed(() => productLibraryCategoryGuide(props.categories))
 const filtered = computed(() => categories.value.filter(category =>
-  categoryGuideMatches(query.value, category.key, category.title, category.examples, category.scope, category.overlap)))
+  categoryGuideMatches(query.value, category.key, category.title, category.examples, category.scope, category.overlap, category.delivery)))
 const comparison = computed(() => ({
   title: t('Sealed groceries or prepared food?', 'Épicerie emballée ou plat préparé ?'),
   example: t('A sealed bottle of water or bag of dry rice belongs in Grocery. A meal the shop cooks and boxes for takeout belongs in Food.',
@@ -118,6 +118,7 @@ defineExpose({ open })
             <strong>{{ t('Examples', 'Exemples') }}</strong> · {{ category.examples }}
           </p>
           <p v-if="category.overlap" class="category-guide-overlap">{{ category.overlap }}</p>
+          <p v-if="category.delivery"><strong>{{ t('Delivery', 'Livraison') }}</strong> · {{ category.delivery }}</p>
         </article>
         <div v-if="!filtered.length && !showComparison" class="category-guide-empty">
           <p role="status">{{ t('No matching categories.', 'Aucune catégorie correspondante.') }}</p>

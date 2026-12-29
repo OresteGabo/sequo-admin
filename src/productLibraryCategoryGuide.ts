@@ -1,4 +1,5 @@
 import { catalogCategoryDisplay } from './adminCatalog.ts'
+import { groceryExpressRule, groceryRelayRule } from './catalogDeliveryGuidance.ts'
 import { t } from './adminLocale.ts'
 import type { LibraryCategory } from './adminPackagedItems.ts'
 
@@ -8,17 +9,17 @@ const categoryGuidance: Record<string, { scope: Translation; overlap: Translatio
   grocery: {
     scope: ['Fresh produce, pantry staples and sealed retail drinks.',
       'Produits frais, produits de garde et boissons du commerce en emballage fermé.'],
-    overlap: ['Use the existing Eau family for retail water. Dry rice belongs here. A cooked rice meal prepared by the shop belongs in Food.',
-      'Utilisez la famille Eau existante pour l’eau du commerce. Le riz sec relève de cette catégorie. Un plat de riz préparé par la boutique relève d’Alimentation.'],
+    overlap: ['Use the existing Eau family for retail water. File chilled milk under Dairy. Dry rice belongs under Pantry, and cooked rice meals belong in Food.',
+      'Utilisez la famille Eau existante pour l’eau du commerce. Classez le lait frais dans Produits laitiers, le riz sec dans Produits de garde et les plats de riz préparés dans Alimentation.'],
   },
   food: {
     scope: ['Meals and drinks prepared by the shop, including takeout.',
       'Plats et boissons préparés par la boutique, y compris les commandes à emporter.'],
-    overlap: ['Use a shop-specific offer for made-to-order dishes. Use Grocery for a sealed retail drink that matches a Grocery family.',
-      'Utilisez une offre propre à la boutique pour les plats préparés à la commande. Utilisez Épicerie pour une boisson du commerce en emballage fermé qui correspond à une famille d’épicerie.'],
+    overlap: ['Use a shop-specific offer for made-to-order dishes. Use Salads for cold prepared salads. A sealed retail drink belongs in Grocery.',
+      'Utilisez une offre propre à la boutique pour les plats préparés à la commande. Classez les salades préparées froides dans Salades et les boissons du commerce en emballage fermé dans Épicerie.'],
   },
   fashion: {
-    scope: ['Clothing and fabrics.', 'Vêtements et tissus.'],
+    scope: ['Clothing and fabrics, including wax-print cloth and pagnes.', 'Vêtements et tissus, y compris les tissus wax et les pagnes.'],
     overlap: ['Use Shoes for footwear and Accessories for bags or jewelry when those categories are available.',
       'Utilisez Chaussures pour les articles chaussants et Accessoires pour les sacs ou bijoux si ces catégories sont disponibles.'],
   },
@@ -28,14 +29,14 @@ const categoryGuidance: Record<string, { scope: Translation; overlap: Translatio
       'Les vêtements relèvent de Mode et vêtements. Conservez la catégorie enregistrée d’une famille de chaussures existante.'],
   },
   accessories: {
-    scope: ['Personal accessories that people wear or carry.', 'Accessoires personnels que l’on porte sur soi ou à la main.'],
+    scope: ['Personal accessories people wear or carry, including umbrellas.', 'Accessoires personnels que l’on porte sur soi ou à la main, y compris les parapluies.'],
     overlap: ['A phone case or charging cable belongs in Electronics.',
       'Une coque de téléphone ou un câble de charge relève d’Électronique.'],
   },
   electronics: {
     scope: ['Electronic devices and accessories designed for them.', 'Appareils électroniques et accessoires conçus pour ces appareils.'],
-    overlap: ['Charging cables belong here even when sold separately. Personal accessories such as jewelry go in Accessories if available.',
-      'Les câbles de charge relèvent de cette catégorie même s’ils sont vendus séparément. Les accessoires personnels comme les bijoux relèvent d’Accessoires si cette catégorie est disponible.'],
+    overlap: ['Use one standard subcategory per product type, such as Phones, Laptops or Lighting. Charging cables also belong in Electronics.',
+      'Réutilisez une sous-catégorie par type de produit, par exemple Téléphones, Ordinateurs portables ou Éclairage. Les câbles de charge relèvent aussi d’Électronique.'],
   },
   pharmacy: {
     scope: ['Health products and basic first-aid supplies.', 'Produits de santé et fournitures de premiers soins.'],
@@ -75,6 +76,7 @@ export function productLibraryCategoryGuide(categories: readonly LibraryCategory
       scope: guidance ? t(...guidance.scope)
         : t('Check the category of the existing product family.', 'Vérifiez la catégorie de la famille de produits existante.'),
       overlap: guidance ? t(...guidance.overlap) : '',
+      delivery: category.key === 'grocery' ? [t(...groceryRelayRule), t(...groceryExpressRule)].join(' ') : '',
     }
   })
 }

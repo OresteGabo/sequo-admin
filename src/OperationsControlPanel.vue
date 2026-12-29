@@ -19,6 +19,7 @@ import AdminRecordSections from "./AdminRecordSections.vue";
 import { actionResultDetails, adminRecordDetails, type DisplayFact, type DisplaySection, type RecordFormat, type RecordSection } from "./adminRecordDetails";
 import { hasAdminReference, referenceText, referenceDisplayValue, referenceForId, referenceSearchQuery } from "./adminReferences";
 import CatalogOptionsEditor from "./CatalogOptionsEditor.vue";
+import GroceryDeliveryNotice from "./GroceryDeliveryNotice.vue";
 import MerchantStoreEditor from "./MerchantStoreEditor.vue";
 import CopyableReference from "./CopyableReference.vue";
 import PaymentTechnicalDetails from "./PaymentTechnicalDetails.vue";
@@ -146,6 +147,8 @@ const actions = computed(() =>
     (!props.actionIds || props.actionIds.includes(item.id) || pending.value?.actionId === item.id)) ?? [],
 );
 const action = computed(() => actions.value.find((item) => item.id === actionId.value));
+const isCatalogCategoryAction = computed(() => selected.value?.group === "catalog" &&
+  action.value?.fields.some(field => field.name === "category"));
 const permittedActions = computed(() => actions.value.filter(hasActionPermission));
 const restrictedActions = computed(() => actions.value.filter(item => !hasActionPermission(item)));
 const quickAccessAction = computed(() => {
@@ -1678,6 +1681,8 @@ defineExpose({ refresh, refreshQuietly, openControl, working, activeControlId })
                     :max="field.max"
                     :step="field.integer ? 1 : 'any'"
                   /><small v-if="field.description">{{ controlCopy(field.description) }}</small></label>
+                  <GroceryDeliveryNotice v-if="isCatalogCategoryAction && field.name === 'subcategory'"
+                    class="catalog-delivery-inline" :category="actionValues.category" />
                 </template>
               </div>
               <div class="form-footer">
@@ -1769,6 +1774,7 @@ defineExpose({ refresh, refreshQuietly, openControl, working, activeControlId })
         <div class="confirm-icon"><AdminIcon name="shield" :size="25" /></div>
         <h2 id="control-confirm-title">{{ controlCopy(action.label) }}{{ t("?", " ?") }}</h2>
         <p>{{ controlCopy(action.confirmation) }}</p>
+        <GroceryDeliveryNotice v-if="isCatalogCategoryAction" :category="reviewedValues?.category" />
         <dl class="confirmation-values">
           <div v-if="action.id === 'review-deletion'"><dt>{{ t('Account', 'Compte') }}</dt><dd>{{ referenceText(selectedRecord, 'userId') }}</dd></div>
           <div v-if="action.id === 'resolve-cancellation'"><dt>{{ t('Merchant order', 'Commande du commerçant') }}</dt><dd>{{ referenceText(selectedRecord, 'subOrderId') }}</dd></div>
@@ -1815,6 +1821,7 @@ defineExpose({ refresh, refreshQuietly, openControl, working, activeControlId })
 
 <style scoped>
 .record-refresh { display: flex; gap: .6rem; align-items: center; }
+.catalog-delivery-inline { grid-column: 1 / -1; }
 .record-entry-list { margin: 0; padding-inline-start: 1.15rem; }
 .record-entry-list li + li { margin-top: 6px; }
 .control-action-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
