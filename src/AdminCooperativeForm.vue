@@ -38,6 +38,7 @@ const busy = ref(false)
 const pending = ref<SaveIntent>()
 const error = ref<(() => string)>()
 const cities = ref(cooperativeCities())
+const merchantPicker = ref<InstanceType<typeof CooperativeMerchantPicker>>()
 const existing = computed(() => props.cooperative?.members.map(member => member.merchantId) ?? [])
 const city = computed(() => cityChoice.value === otherCityOption ? otherCity.value.trim() : cityChoice.value)
 const ready = computed(() => selected.value.length > 0 &&
@@ -125,7 +126,7 @@ onMounted(async () => {
   if (active) cities.value = cooperativeCities(...placeResults.flatMap(result => result.status === 'fulfilled' ? [result.value] : []))
 })
 onBeforeUnmount(() => { active = false })
-defineExpose({ busy })
+defineExpose({ busy, refreshMerchants: () => merchantPicker.value?.refreshQuietly() })
 </script>
 
 <template>
@@ -170,7 +171,7 @@ defineExpose({ busy })
           {{ t('Adding merchants sends this cooperative back for review.',
             'L’ajout de commerçants remet cette coopérative en attente de validation.') }}
         </p>
-        <CooperativeMerchantPicker v-model="selected" :request="request" :excluded-ids="existing"
+        <CooperativeMerchantPicker ref="merchantPicker" v-model="selected" :request="request" :excluded-ids="existing"
           :limit="selectionLimit" :disabled="busy">
           <template v-if="creating" #role="{ merchant }">
             <span v-if="merchant.id === ownerId" class="lead-merchant">{{ t('Lead merchant', 'Commerçant responsable') }}</span>

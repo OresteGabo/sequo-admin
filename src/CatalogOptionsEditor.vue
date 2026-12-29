@@ -18,6 +18,8 @@ const notice = ref<(() => string) | null>(null)
 const storageFailed = ref(false)
 const locked = computed(() => busy.value || !!preview.value || !!pending.value)
 let generation = 0
+let quietlyReading = false
+let deferredLiveRead = false
 onUnmounted(() => { generation++ })
 const storageKey = () => props.actorId ? `sequo_catalog_options_pending:${encodeURIComponent(props.actorId)}:${encodeURIComponent(props.productId)}` : null
 function persist(intent: CatalogOptionsIntent | null) {
@@ -38,6 +40,10 @@ function addGroup() {
   if (locked.value || groups.value.length >= 20) return
   groups.value.push({ clientId: crypto.randomUUID(), name: '', minChoices: 0, maxChoices: 1, active: true, options: [freshOption()] })
 }
+const hasUnsavedGroups = computed(() => current.value !== null &&
+  JSON.stringify(groups.value) !== JSON.stringify(catalogOptionDrafts(current.value)))
+const blockLiveRead = computed(() => Boolean(locked.value || hasUnsavedGroups.value))
+
 function show(groupsFromServer: CatalogOptionGroup[]) {
   current.value = groupsFromServer
   groups.value = catalogOptionDrafts(groupsFromServer)
@@ -58,6 +64,34 @@ async function refresh() {
   } catch (caught) { if (version === generation) error.value = () => message(caught) }
   finally { if (version === generation) busy.value = false }
 }
+async function refreshQuietly() {
+  if (blockLiveRead.value) {
+    deferredLiveRead = true
+    return
+  }
+  if (quietlyReading) return
+  const version = generation
+  quietlyReading = true
+  try {
+    const result = await readCatalogOptions(props.productId, props.request)
+    if (version !== generation) return
+    if (blockLiveRead.value) {
+      deferredLiveRead = true
+      return
+    }
+    show(result)
+    error.value = null
+  } catch (caught) {
+    if (version === generation) error.value = () => message(caught)
+  } finally {
+    quietlyReading = false
+  }
+}
+watch(blockLiveRead, blocked => {
+  if (blocked || !deferredLiveRead) return
+  deferredLiveRead = false
+  void refreshQuietly()
+})
 function review() {
   if (locked.value || !current.value) return
   error.value = null; notice.value = null
@@ -88,10 +122,10 @@ function discard() {
   }
 }
 watch(() => [props.productId, props.actorId], () => {
-  generation++; busy.value = false; current.value = null; groups.value = []; pending.value = restore(); preview.value = null; acknowledged.value = false; error.value = null; notice.value = null; storageFailed.value = false
+  deferredLiveRead = false; generation++; busy.value = false; current.value = null; groups.value = []; pending.value = restore(); preview.value = null; acknowledged.value = false; error.value = null; notice.value = null; storageFailed.value = false
   void refresh()
 }, { immediate: true })
-defineExpose({ working: computed(() => busy.value || preview.value !== null) })
+defineExpose({ working: computed(() => busy.value || preview.value !== null), refreshQuietly })
 </script>
 
 <template>

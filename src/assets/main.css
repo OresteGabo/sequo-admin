@@ -1957,7 +1957,7 @@ fieldset {
     max-width: 290px;
     font-size: 11px;
   }
-  .page-actions > button:not(.icon-button) {
+  .page-actions > button:not(.icon-button, .add-partner) {
     display: none;
   }
   .panel {

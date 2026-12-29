@@ -2,6 +2,7 @@
 import CopyableReference from './CopyableReference.vue'
 import { revealStackedRecord } from './recordPreview'
 import { displayAdminError } from './adminErrors'
+import { useVisibleDeadline } from './adminVisibleDeadline'
 import { computed, onBeforeUnmount, reactive, ref, useId, watch } from 'vue'
 import AdminIcon from './AdminIcon.vue'
 import type { AdminControlRequest } from './adminControls'
@@ -19,7 +20,7 @@ import {
   type RiderRosterRow,
 } from './riderRoster'
 
-const props = defineProps<{ request: AdminControlRequest; refreshKey: number }>()
+const props = defineProps<{ request: AdminControlRequest; refreshKey?: number; active?: boolean }>()
 const emit = defineEmits<{
   openRider: [rider: RiderRosterRow, pane: RiderRosterPane]
   openMission: [missionId: string]
@@ -189,6 +190,11 @@ function refreshQuietly() {
 }
 watch(() => props.refreshKey, () => { void refreshQuietly() })
 onBeforeUnmount(() => { requestVersion++ })
+useVisibleDeadline(
+  () => roster.value.filter(rider => rider.paused).map(rider => rider.pausedUntil),
+  () => { void refreshQuietly() },
+  () => props.active !== false,
+)
 defineExpose({ refreshQuietly })
 </script>
 
@@ -274,13 +280,18 @@ defineExpose({ refreshQuietly })
               </tr>
             </thead>
             <tbody>
-              <tr v-for="rider in visibleRiders" :key="rider.id" :class="{ 'row-selected': selectedRider?.id === rider.id }">
+              <tr
+                v-for="rider in visibleRiders"
+                :key="rider.id"
+                class="roster-row"
+                :class="{ 'row-selected': selectedRider?.id === rider.id }"
+                @click="selectedId = rider.id; revealStackedRecord($event)"
+              >
                 <td>
                   <button
                     class="text-button roster-rider-button"
                     type="button"
                     :aria-pressed="selectedRider?.id === rider.id"
-                    @click="selectedId = rider.id; revealStackedRecord($event)"
                   >
                     <strong>{{ riderName(rider) }}</strong>
                     <small>{{ riderReference(rider) }}</small>
@@ -402,6 +413,7 @@ defineExpose({ refreshQuietly })
 .roster-table-wrap:focus-visible { outline: 2px solid var(--dispatch-focus); outline-offset: 3px; }
 .roster-table-wrap table { min-width: 490px; }
 .roster-table-wrap th:last-child, .roster-count { text-align: end; font-variant-numeric: tabular-nums; }
+.roster-row { cursor: pointer; }
 .roster-rider-button { display: grid; gap: 2px; text-align: start; justify-content: start; }
 .roster-rider-button small { font-weight: 400; }
 .roster-profile .panel-heading > div { min-width: 0; overflow-wrap: anywhere; }

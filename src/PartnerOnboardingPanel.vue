@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { AdminDisplayError, displayAdminError } from './adminErrors'
+import AdminIcon from './AdminIcon.vue'
 import AdminRecordHistory from './AdminRecordHistory.vue'
 import CopyableReference from './CopyableReference.vue'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
@@ -7,7 +8,7 @@ import type { AdminControlRequest } from './adminControls'
 import { formatAdminDateTime, t } from './adminLocale'
 import {
   blankPartnerDraft, draftFromDetails, partnerDetails, partnerRejectionEmailMessage as rejectionEmailMessage,
-  preparePartnerIntent, restorePartnerIntent, sendPartnerIntent, verifyPartnerOperation,
+  parsePartnerMapPin, partnerMapPinUrl, preparePartnerIntent, restorePartnerIntent, sendPartnerIntent, verifyPartnerOperation,
   type PartnerApplication, type PartnerIntent, type PartnerKind, type PartnerOperation, type PartnerPreview,
 } from './partnerOnboarding'
 
@@ -15,8 +16,20 @@ const props = defineProps<{ kind: PartnerKind; request: AdminControlRequest; act
 const emit = defineEmits<{ changed: [operation: PartnerOperation]; manage: [operation: PartnerOperation] }>()
 const label = computed(() => ({ VENDOR: 'vendor', RIDER: 'rider', HUB: 'hub' }[props.kind]))
 const frenchLabel = computed(() => ({ VENDOR: 'commerçant', RIDER: 'livreur', HUB: 'point relais' }[props.kind]))
+const applicationTitles: Record<PartnerKind, readonly [string, string]> = {
+  VENDOR: ['Merchant applications', 'Candidatures des commerçants'],
+  RIDER: ['Rider applications', 'Candidatures des livreurs'],
+  HUB: ['Relay point applications', 'Candidatures des points relais'],
+}
 const modes = ['DIRECT', 'APPLICATIONS'] as const
 const states = computed(() => ({ PENDING: t('Pending', 'En attente'), APPROVED: t('Approved', 'Approuvée'), REJECTED: t('Declined', 'Refusée') }))
+const queueStatuses = ['PENDING', 'APPROVED', 'REJECTED'] as const
+const queueStatusLabels = computed(() => ({
+  ...states.value,
+  APPROVED: t('Approved', 'Approuvées'),
+  REJECTED: t('Declined', 'Refusées'),
+}))
+const queueIcon = computed(() => ({ VENDOR: 'storefront', RIDER: 'riders', HUB: 'inventory_2' }[props.kind]))
 const vehicleLabels: Readonly<Record<string, readonly [string, string]>> = {
   Moto: ['Motorcycle', 'Moto'], Bicycle: ['Bicycle', 'Vélo'], Car: ['Car', 'Voiture'], Van: ['Van', 'Camionnette'],
 }
@@ -49,12 +62,41 @@ const countDescription = computed(() => count.value === undefined ? '' : t(
 ))
 const selected = ref<PartnerApplication | null>(null)
 const draft = reactive(blankPartnerDraft())
+const mapPinLink = ref('')
+const savedPinUrl = computed(() => partnerMapPinUrl(
+  draft.latitude.trim() ? Number(draft.latitude) : null,
+  draft.longitude.trim() ? Number(draft.longitude) : null,
+))
+const draftPinUrl = computed(() => {
+  if (!mapPinLink.value.trim()) return savedPinUrl.value
+  const pin = parsePartnerMapPin(mapPinLink.value)
+  return pin ? partnerMapPinUrl(pin.latitude, pin.longitude) : null
+})
+const applicationPinUrl = computed(() => partnerMapPinUrl(
+  selected.value?.details.latitude ?? null, selected.value?.details.longitude ?? null,
+))
 const reason = ref('')
 const workforce = ref('Freelancer')
 const preview = ref<PartnerPreview | null>(null)
 const reviewed = ref<PartnerIntent | null>(null)
+const reviewedPinUrl = computed(() => partnerMapPinUrl(
+  reviewed.value?.body.details?.latitude ?? null, reviewed.value?.body.details?.longitude ?? null,
+))
 const pending = ref<PartnerIntent | null>(null)
 const result = ref<PartnerOperation | null>(null)
+const resultEmail = computed(() => result.value && rejectionEmailMessage(result.value))
+const decisionTime = computed(() => result.value && new Date(result.value.createdAt).toLocaleString(
+  t('en-US', 'fr-FR'), { dateStyle: 'medium', timeStyle: 'short' },
+))
+const decisionTitle = computed(() => {
+  if (result.value?.action === 'REJECT') return t('Application declined', 'Candidature refusée')
+  const titles: Record<PartnerKind, readonly [string, string]> = {
+    VENDOR: ['Merchant profile ready', 'Profil du commerçant prêt'],
+    RIDER: ['Rider profile ready', 'Profil du livreur prêt'],
+    HUB: ['Relay point profile ready', 'Profil du point relais prêt'],
+  }
+  return t(...titles[props.kind])
+})
 const loading = ref(false)
 const busy = ref(false)
 const error = ref<(() => string) | null>(null)
@@ -74,11 +116,15 @@ function message(error: unknown) {
 function vehicleLabel(vehicle: string | null | undefined) {
   return vehicle && Object.hasOwn(vehicleLabels, vehicle) ? t(...vehicleLabels[vehicle]!) : t('Vehicle unavailable', 'Véhicule indisponible')
 }
+function applicationDate(submittedAt: string) {
+  return new Date(submittedAt).toLocaleDateString(t('en-US', 'fr-FR'), { dateStyle: 'medium' })
+}
 function actionLabel(action: string) {
   return Object.hasOwn(actionLabels, action) ? t(...actionLabels[action]!) : t('Action unavailable', 'Action indisponible')
 }
 function clearDraft() {
   Object.assign(draft, blankPartnerDraft())
+  mapPinLink.value = ''
   reason.value = ''
   workforce.value = 'Freelancer'
   preview.value = null
@@ -107,19 +153,41 @@ async function loadQueue(quiet = false) {
     if (filter === 'PENDING') queuePendingCount.value = data.length
   } catch (failure) {
     if (current === generation && requestId === queueRequest) {
-      if (quiet) refreshFailed.value = true
+      if (quiet || rows.value.length) refreshFailed.value = true
       else {
         rows.value = []
-        error.value = () => message(failure)
+        error.value = () => displayAdminError(failure,
+          t('Could not load applications. Try again.', 'Impossible de charger les candidatures. Réessayez.'))
       }
     }
   } finally {
     if (current === generation && requestId === queueRequest) loading.value = false
   }
 }
+function selectQueueStatus(status: PartnerApplication['state']) {
+  if (state.value === status) return
+  rows.value = []
+  state.value = status
+  void loadQueue()
+}
+
 async function refreshVisibleApplications(kinds: readonly PartnerKind[]) {
   if (!kinds.includes(props.kind) || !dialog.value?.open || mode.value !== 'APPLICATIONS' ||
-      result.value || pending.value || busy.value) return
+      pending.value || busy.value) return
+  if (result.value) {
+    const operation = result.value
+    if (operation.action !== 'REJECT' || !operation.applicationId ||
+        operation.rejectionEmailStatus === 'SENT' || operation.rejectionEmailStatus === 'FAILED') return
+    const version = generation
+    try {
+      const updated = await props.request<PartnerApplication>(`/api/admin/web/partner-applications/${encodeURIComponent(operation.applicationId)}`)
+      if (version === generation && result.value === operation && dialog.value?.open &&
+          updated.id === operation.applicationId && updated.operation?.id === operation.id) {
+        result.value = updated.operation
+      }
+    } catch { /* Keep the last confirmed decision visible. */ }
+    return
+  }
   if (step.value === 'QUEUE') {
     await loadQueue(true)
     return
@@ -158,8 +226,8 @@ function chooseMode(next: typeof mode.value) {
   reviewChanged.value = false
   clearDraft()
   if (next === 'APPLICATIONS') {
-    state.value = 'PENDING'
-    void loadQueue()
+    if (state.value !== 'PENDING') selectQueueStatus('PENDING')
+    else void loadQueue()
   }
   void focusView()
 }
@@ -219,7 +287,7 @@ async function review() {
   const current = generation
   busy.value = true
   try {
-    const details = partnerDetails(props.kind, draft)
+    const details = partnerDetails(props.kind, draft, mapPinLink.value)
     if (!reason.value.trim()) throw new AdminDisplayError('Add the reason for this registration or approval.', 'Indiquez le motif de cette inscription ou approbation.')
     const data = await props.request<PartnerPreview>('/api/admin/web/onboarding/preview', true, 'POST', { kind: props.kind, details })
     if (current !== generation) return
@@ -227,7 +295,8 @@ async function review() {
     reviewed.value = preparePartnerIntent(props.actorId, props.kind, data, reason.value, crypto.randomUUID(), workforce.value, selected.value)
     void focusView()
   } catch (failure) {
-    if (current === generation) error.value = () => message(failure)
+    if (current === generation) error.value = () => displayAdminError(failure,
+      t('Could not review these details. Check them and try again.', 'Impossible de vérifier ces informations. Contrôlez-les et réessayez.'))
   } finally {
     if (current === generation) busy.value = false
   }
@@ -276,9 +345,9 @@ function applyResult(operation: PartnerOperation, recovered = false) {
     step.value = 'QUEUE'
     state.value = 'PENDING'
   }
-  notice.value = () => recovered ? t('Action confirmed in the history.', 'Action confirmée dans l’historique.') : operation.action === 'REJECT'
-    ? t('Application rejected. The review was recorded.', 'Candidature refusée. La décision a été enregistrée.')
-    : t('Registration recorded. The person can sign in through their own app to obtain the approved access.', 'Inscription enregistrée. La personne peut se connecter à son application pour accéder aux fonctions approuvées.')
+  reviewChanged.value = false
+  refreshFailed.value = false
+  notice.value = recovered ? () => t('Action confirmed in the history.', 'Action confirmée dans l’historique.') : null
   emit('changed', operation)
   void focusView()
 }
@@ -404,12 +473,14 @@ defineExpose({ open, refreshVisibleApplications })
 <template>
   <dialog ref="dialog" class="confirm-dialog partner-onboarding" aria-labelledby="partner-onboarding-title" @cancel.prevent="close" @keydown.stop>
     <header class="partner-header">
-      <h2 id="partner-onboarding-title">{{ t(`Add a ${label}`, `Ajouter un ${frenchLabel}`) }}</h2>
-      <button type="button" class="secondary" :disabled="busy" @click="close">{{ t('Close', 'Fermer') }}</button>
+      <h2 id="partner-onboarding-title">{{ mode === 'APPLICATIONS' ? t(...applicationTitles[kind]) : t(`Add a ${label}`, `Ajouter un ${frenchLabel}`) }}</h2>
+      <button type="button" class="icon-button partner-close" :aria-label="t('Close', 'Fermer')" :title="t('Close', 'Fermer')" :disabled="busy" @click="close">
+        <AdminIcon name="close" :size="19" />
+      </button>
     </header>
     <nav class="partner-modes" :aria-label="t('Onboarding view', 'Inscription des partenaires')">
       <button
-        v-for="item in modes" :key="item" type="button" class="secondary"
+        v-for="item in modes" :key="item" type="button"
         :aria-pressed="mode === item" :disabled="locked"
         :aria-describedby="item === 'APPLICATIONS' && countDescription ? 'partner-onboarding-pending-count' : undefined"
         @click="chooseMode(item)"
@@ -425,24 +496,67 @@ defineExpose({ open, refreshVisibleApplications })
       {{ t('This application changed in another session. Return to the list to see the latest decision.', 'Cette candidature a changé dans une autre session. Revenez à la liste pour consulter la dernière décision.') }}
     </p>
 
-    <section v-if="result" class="partner-result">
-      <h3 ref="focusTarget" tabindex="-1">{{ result.action === 'REJECT' ? t('Review recorded', 'Décision enregistrée') : t(`${label[0]!.toUpperCase() + label.slice(1)} profile ready`, `Profil du ${frenchLabel} prêt`) }}</h3>
-      <p v-if="result.entityReference || result.userReference">{{ result.entityReference }}<span v-if="result.userReference"> · {{ t('Account', 'Compte') }} {{ result.userReference }}</span></p>
-      <p>{{ result.details.displayName }}<span v-if="result.details.businessName"> · {{ result.details.businessName }}</span></p>
-      <p>{{ t('Recorded by', 'Enregistré par') }} {{ result.actorReference || t('Applicant', 'Personne candidate') }} · {{ formatAdminDateTime(result.createdAt) }}</p>
-      <p>{{ result.reason }}</p>
-      <details v-if="!result.entityReference && result.applicationId">
-        <summary>{{ t('Support details', 'Détails pour l’assistance') }}</summary>
-        <p>
-          {{ t('Application identifier', 'Identifiant de la candidature') }}
-          <CopyableReference :reference="result.applicationId" :label="copyApplicationLabel" />
-        </p>
-      </details>
-      <p v-if="rejectionEmailMessage(result)">{{ rejectionEmailMessage(result) }}</p>
-      <div class="partner-actions">
-        <button v-if="result.entityId" type="button" @click="manage(result)">{{ t(`Open ${label} settings`, `Ouvrir les paramètres du ${frenchLabel}`) }}</button>
-        <button type="button" class="secondary" @click="chooseMode(mode === 'DIRECT' ? 'DIRECT' : 'APPLICATIONS')">{{ mode === 'DIRECT' ? t(`Add another ${label}`, `Ajouter un autre ${frenchLabel}`) : t('Back to applications', 'Retour aux candidatures') }}</button>
+    <section v-if="result" class="partner-result" aria-labelledby="partner-decision-title">
+      <header class="partner-decision" :class="{ 'is-declined': result.action === 'REJECT' }">
+        <span class="partner-decision-icon"><AdminIcon :name="result.action === 'REJECT' ? 'close' : 'check'" :size="22" /></span>
+        <div>
+          <h3 id="partner-decision-title" ref="focusTarget" tabindex="-1">{{ decisionTitle }}</h3>
+          <p class="partner-applicant">{{ result.details.displayName }}</p>
+          <p v-if="result.details.businessName" class="partner-business">{{ result.details.businessName }}</p>
+        </div>
+      </header>
+
+      <p v-if="result.action !== 'REJECT'" class="partner-sign-in">
+        {{ t('They can now sign in through their app to access their profile.', 'La personne peut maintenant se connecter à son application pour accéder à son profil.') }}
+      </p>
+      <dl class="partner-decision-facts">
+        <div>
+          <dt>{{ t('Recorded on', 'Date de décision') }}</dt>
+          <dd><time :datetime="result.createdAt">{{ decisionTime }}</time></dd>
+        </div>
+        <div v-if="result.actorReference">
+          <dt>{{ t('Recorded by', 'Enregistrée par') }}</dt>
+          <dd>{{ result.actorReference }}</dd>
+        </div>
+        <div v-if="result.entityReference">
+          <dt>{{ t('Profile reference', 'Référence du profil') }}</dt>
+          <dd><CopyableReference :reference="result.entityReference" /></dd>
+        </div>
+        <div v-if="result.userReference">
+          <dt>{{ t('Account reference', 'Référence du compte') }}</dt>
+          <dd><CopyableReference :reference="result.userReference" /></dd>
+        </div>
+      </dl>
+
+      <div v-if="result.reason || resultEmail" class="partner-result-cards">
+        <section v-if="result.reason">
+          <h4>{{ result.action === 'REJECT' ? t('Reason for declining', 'Motif du refus') : t('Reason', 'Motif') }}</h4>
+          <p class="partner-result-reason">{{ result.reason }}</p>
+        </section>
+        <section v-if="resultEmail" class="partner-result-email">
+          <h4><AdminIcon name="mail" :size="16" />{{ t('Email status', 'Statut de l’e-mail') }}</h4>
+          <p role="status">{{ resultEmail }}</p>
+        </section>
       </div>
+
+      <details v-if="result.applicationId" class="partner-support">
+        <summary>
+          <AdminIcon name="info" :size="16" />{{ t('Support details', 'Détails pour l’assistance') }}
+          <AdminIcon name="expand_more" :size="16" class="partner-support-caret" />
+        </summary>
+        <div class="partner-support-detail">
+          <span>{{ t('Application identifier', 'Identifiant de la candidature') }}</span>
+          <CopyableReference :reference="result.applicationId" :label="copyApplicationLabel" />
+        </div>
+      </details>
+
+      <footer class="partner-actions partner-result-actions">
+        <button v-if="result.entityId" type="button" @click="manage(result)">{{ t(`Open ${label} settings`, `Ouvrir les paramètres du ${frenchLabel}`) }}</button>
+        <button type="button" :class="{ secondary: result.entityId }" @click="chooseMode(mode === 'DIRECT' ? 'DIRECT' : 'APPLICATIONS')">
+          <AdminIcon v-if="mode === 'APPLICATIONS'" name="arrow_forward" :size="16" class="partner-back-arrow" />
+          {{ mode === 'DIRECT' ? t(`Add another ${label}`, `Ajouter un autre ${frenchLabel}`) : t('Back to applications', 'Retour aux candidatures') }}
+        </button>
+      </footer>
     </section>
 
     <section v-else-if="pending" class="partner-review">
@@ -487,6 +601,9 @@ defineExpose({ open, refreshVisibleApplications })
             <div><dt>{{ t('Employment type', 'Type d’emploi') }}</dt><dd>{{ reviewed.body.workforceType === 'SequoSalaried' ? t('SEQUO salaried', 'Salarié SEQUO') : t('Independent rider', 'Livreur indépendant') }}</dd></div>
           </template>
         </dl>
+        <p v-if="kind === 'HUB' && reviewedPinUrl">
+          <a :href="reviewedPinUrl" target="_blank" rel="noopener noreferrer">{{ t('Check relay point on the map', 'Vérifier le point relais sur la carte') }}</a>
+        </p>
         <p><strong>{{ t('Reason', 'Motif') }}</strong> {{ reviewed.body.reason }}</p>
       </template>
       <div class="partner-actions">
@@ -496,24 +613,45 @@ defineExpose({ open, refreshVisibleApplications })
       </div>
     </section>
 
-    <section v-else-if="mode === 'APPLICATIONS' && step === 'QUEUE'" class="partner-queue">
+    <section v-else-if="mode === 'APPLICATIONS' && step === 'QUEUE'" class="partner-queue" aria-labelledby="partner-queue-title">
+      <h3 id="partner-queue-title" ref="focusTarget" tabindex="-1" class="sr-only">{{ t('Application list', 'Liste des candidatures') }}</h3>
       <div class="partner-queue-tools">
-        <h3 ref="focusTarget" tabindex="-1">{{ t('Partner applications', 'Candidatures de partenaires') }}</h3>
-        <label>{{ t('Status', 'Statut') }}<select v-model="state" @change="loadQueue()"><option v-for="(text, key) in states" :key="key" :value="key">{{ text }}</option></select></label>
-        <button type="button" class="secondary" :disabled="loading" @click="loadQueue()">{{ t('Refresh applications', 'Actualiser les candidatures') }}</button>
+        <div class="partner-status-filters" role="group" :aria-label="t('Application status', 'Statut de la candidature')">
+          <button v-for="status in queueStatuses" :key="status" type="button" :aria-pressed="state === status"
+            @click="selectQueueStatus(status)">{{ queueStatusLabels[status] }}</button>
+        </div>
+        <button type="button" class="secondary icon-button partner-queue-refresh"
+          :aria-label="t('Refresh applications', 'Actualiser les candidatures')"
+          :title="t('Refresh applications', 'Actualiser les candidatures')"
+          :aria-disabled="loading" @click="!loading && loadQueue()">
+          <AdminIcon name="refresh" :size="18" :class="{ spinning: loading }" />
+        </button>
       </div>
-      <p v-if="loading" role="status">{{ t('Loading applications…', 'Chargement des candidatures…') }}</p>
-      <p v-else-if="!error && !rows.length" class="subtle">{{ emptyQueueText }}</p>
-      <ul v-else-if="rows.length" class="partner-application-list">
-        <li v-for="row in rows" :key="row.id">
-          <div>
-            <strong>{{ row.details.businessName || row.details.displayName }}</strong>
-            <p>{{ row.details.displayName }} · {{ row.details.phoneNumber || row.details.email }} · {{ row.details.city }}, {{ row.details.neighborhood }}</p>
-            <small>{{ formatAdminDateTime(row.submittedAt) }} · {{ states[row.state] }}</small>
-          </div>
-          <button type="button" class="secondary" @click="reviewApplication(row)">{{ row.state === 'PENDING' ? t('Review application', 'Examiner la candidature') : t('View review', 'Voir la décision') }}</button>
-        </li>
-      </ul>
+      <div :aria-busy="loading">
+        <ul v-if="rows.length" class="partner-application-list">
+          <li v-for="row in rows" :key="row.id">
+            <span class="partner-application-icon"><AdminIcon :name="queueIcon" :size="20" /></span>
+            <div class="partner-application-copy">
+              <h4>{{ row.details.businessName || row.details.displayName }}</h4>
+              <p v-if="row.details.businessName && row.details.businessName !== row.details.displayName">{{ row.details.displayName }}</p>
+              <div class="partner-application-meta">
+                <span v-if="row.details.city || row.details.neighborhood">{{ [row.details.city, row.details.neighborhood].filter(Boolean).join(', ') }}</span>
+                <span class="partner-application-date">
+                  <AdminIcon name="calendar" :size="14" />
+                  <time :datetime="row.submittedAt" :title="formatAdminDateTime(row.submittedAt)">{{ applicationDate(row.submittedAt) }}</time>
+                </span>
+              </div>
+            </div>
+            <button type="button" class="secondary partner-application-action" @click="reviewApplication(row)">
+              {{ row.state === 'PENDING' ? t('Review application', 'Examiner la candidature') : t('View decision', 'Voir la décision') }}
+              <AdminIcon name="chevron_right" :size="15" />
+            </button>
+          </li>
+        </ul>
+        <p v-else-if="!error" class="partner-queue-empty" role="status">
+          {{ loading ? t('Loading applications…', 'Chargement des candidatures…') : emptyQueueText }}
+        </p>
+      </div>
     </section>
 
     <section v-else-if="mode === 'APPLICATIONS' && selected && step === 'DETAIL'" class="partner-review">
@@ -529,13 +667,9 @@ defineExpose({ open, refreshVisibleApplications })
         <div v-if="selected.details.vehicleType"><dt>{{ t('Vehicle', 'Véhicule') }}</dt><dd>{{ vehicleLabel(selected.details.vehicleType) }}</dd></div>
         <div><dt>{{ t('Submitted', 'Date de candidature') }}</dt><dd>{{ formatAdminDateTime(selected.submittedAt) }}</dd></div>
       </dl>
-      <details v-if="selected.details.latitude != null && selected.details.longitude != null">
-        <summary>{{ t('Exact location', 'Emplacement exact') }}</summary>
-        <dl class="operational-facts">
-          <div><dt>{{ t('Latitude', 'Latitude') }}</dt><dd>{{ selected.details.latitude }}</dd></div>
-          <div><dt>{{ t('Longitude', 'Longitude') }}</dt><dd>{{ selected.details.longitude }}</dd></div>
-        </dl>
-      </details>
+      <p v-if="kind === 'HUB' && applicationPinUrl">
+        <a :href="applicationPinUrl" target="_blank" rel="noopener noreferrer">{{ t('View the submitted map pin', 'Voir le repère fourni sur la carte') }}</a>
+      </p>
       <p v-if="selected.reviewReason"><strong>{{ t('Review reason', 'Motif de la décision') }}</strong> {{ selected.reviewReason }}</p>
       <p v-if="selected.operation && rejectionEmailMessage(selected.operation)">{{ rejectionEmailMessage(selected.operation) }}</p>
       <details v-if="selected.history.length">
@@ -574,59 +708,370 @@ defineExpose({ open, refreshVisibleApplications })
     </form>
 
     <form v-else @submit.prevent="review">
-      <h3 ref="focusTarget" tabindex="-1">{{ reviewingApplication ? `${t('Approve', 'Approuver')} ${selected?.details.businessName || selected?.details.displayName}` : t('Contact and profile details', 'Coordonnées et profil') }}</h3>
+      <h3 ref="focusTarget" tabindex="-1">
+        {{ reviewingApplication ? `${t('Approve', 'Approuver')} ${selected?.details.businessName || selected?.details.displayName}` : t('Contact and profile details', 'Coordonnées et profil') }}
+      </h3>
+
       <fieldset :disabled="locked">
         <div class="action-field-grid">
-          <label>{{ t('Person’s full name', 'Nom complet') }}<input v-model="draft.displayName" required maxlength="160" autocomplete="name" /></label>
-          <label>{{ t('Email', 'E-mail') }}<input v-model="draft.email" type="email" maxlength="254" autocomplete="email" /></label>
-          <label>{{ t('Phone with country code', 'Téléphone avec indicatif international') }}<input v-model="draft.phoneNumber" type="tel" maxlength="32" placeholder="+228…" autocomplete="tel" /></label>
-          <label v-if="kind !== 'RIDER'">{{ kind === 'VENDOR' ? t('Shop name', 'Nom de la boutique') : t('Hub name', 'Nom du point relais') }}<input v-model="draft.businessName" required :maxlength="kind === 'HUB' ? 120 : 160" /></label>
-          <label>{{ t('City', 'Ville') }}<input v-model="draft.city" required maxlength="128" /></label>
-          <label>{{ t('Neighborhood', 'Quartier') }}<input v-model="draft.neighborhood" required maxlength="128" /></label>
-          <label>{{ t('Address / directions', 'Adresse ou indications d’accès') }}<textarea v-model="draft.landmark" maxlength="500" rows="2" /></label>
+          <label>
+            {{ t('Person’s full name', 'Nom complet') }}
+            <input
+              v-model="draft.displayName"
+              required
+              maxlength="160"
+              autocomplete="name"
+              :readonly="reviewingApplication"
+            />
+          </label>
+
+          <label>
+            {{ t('Email', 'E-mail') }}
+            <input
+              v-model="draft.email"
+              type="email"
+              maxlength="254"
+              autocomplete="email"
+              :readonly="reviewingApplication"
+            />
+          </label>
+
+          <label>
+            {{ t('Phone with country code', 'Téléphone avec indicatif international') }}
+            <input
+              v-model="draft.phoneNumber"
+              type="tel"
+              maxlength="32"
+              placeholder="+228…"
+              autocomplete="tel"
+              :readonly="reviewingApplication"
+            />
+          </label>
+
+          <label v-if="kind !== 'RIDER'">
+            {{ kind === 'VENDOR' ? t('Shop name', 'Nom de la boutique') : t('Hub name', 'Nom du point relais') }}
+            <input
+              v-model="draft.businessName"
+              required
+              :maxlength="kind === 'HUB' ? 120 : 160"
+              :readonly="reviewingApplication"
+            />
+          </label>
+
+          <label>
+            {{ t('City', 'Ville') }}
+            <input
+              v-model="draft.city"
+              required
+              maxlength="128"
+              :readonly="reviewingApplication"
+            />
+          </label>
+
+          <label>
+            {{ t('Neighborhood', 'Quartier') }}
+            <input
+              v-model="draft.neighborhood"
+              required
+              maxlength="128"
+              :readonly="reviewingApplication"
+            />
+          </label>
+
+          <label>
+            {{ t('Address / directions', 'Adresse ou indications d’accès') }}
+            <textarea
+              v-model="draft.landmark"
+              maxlength="500"
+              rows="2"
+              :readonly="reviewingApplication"
+            ></textarea>
+          </label>
+
           <template v-if="kind === 'RIDER'">
-            <label>{{ t('Vehicle', 'Véhicule') }}<select v-model="draft.vehicleType" required><option value="" disabled>{{ t('Choose vehicle', 'Choisir un véhicule') }}</option><option v-for="vehicle in ['Moto', 'Bicycle', 'Car', 'Van']" :key="vehicle" :value="vehicle">{{ vehicleLabel(vehicle) }}</option></select></label>
-            <label>{{ t('Recorded workforce', 'Statut professionnel') }}<select v-model="workforce"><option value="Freelancer">{{ t('Independent rider', 'Livreur indépendant') }}</option><option value="SequoSalaried">{{ t('SEQUO salaried · confirmed contract', 'Salarié SEQUO · contrat confirmé') }}</option></select></label>
+            <label>
+              {{ t('Vehicle', 'Véhicule') }}
+              <select v-model="draft.vehicleType" required>
+                <option value="" disabled>{{ t('Choose vehicle', 'Choisir un véhicule') }}</option>
+                <option v-for="vehicle in ['Moto', 'Bicycle', 'Car', 'Van']" :key="vehicle" :value="vehicle">
+                  {{ vehicleLabel(vehicle) }}
+                </option>
+              </select>
+            </label>
+
+            <label>
+              {{ t('Recorded workforce', 'Statut professionnel') }}
+              <select v-model="workforce">
+                <option value="Freelancer">{{ t('Independent rider', 'Livreur indépendant') }}</option>
+                <option value="SequoSalaried">{{ t('SEQUO salaried · confirmed contract', 'Salarié SEQUO · contrat confirmé') }}</option>
+              </select>
+            </label>
           </template>
-          <template v-else>
-            <label>Latitude{{ kind === 'HUB' ? '' : t(' (optional)', ' (facultative)') }}<input v-model="draft.latitude" type="number" step="any" min="-90" max="90" :required="kind === 'HUB'" /></label>
-            <label>Longitude{{ kind === 'HUB' ? '' : t(' (optional)', ' (facultative)') }}<input v-model="draft.longitude" type="number" step="any" min="-180" max="180" :required="kind === 'HUB'" /></label>
-          </template>
-          <label>{{ reviewingApplication ? t('Reason for approval', 'Motif de l’approbation') : t('Reason for registration', 'Motif de l’inscription') }}<textarea v-model="reason" required maxlength="1000" rows="2" /></label>
+
+          <div v-if="kind === 'HUB'" class="partner-map-pin">
+            <label>
+              <span>{{ t('Map pin link', 'Lien du repère sur la carte') }}</span>
+              <input
+                v-model="mapPinLink"
+                type="url"
+                autocomplete="off"
+                maxlength="2048"
+                aria-describedby="partner-map-pin-help"
+                :placeholder="savedPinUrl ? t('Paste a link to change the location', 'Collez un lien pour modifier l’emplacement') : 'https://www.openstreetmap.org/…'"
+              />
+            </label>
+            <p id="partner-map-pin-help" class="subtle">
+              <a href="https://www.openstreetmap.org/" target="_blank" rel="noopener noreferrer">
+                {{ t('Open OpenStreetMap', 'Ouvrir OpenStreetMap') }}
+              </a>
+              {{ t(' and use Share → Include marker. Place the marker on the site and paste the full link.', ' et utilisez Partager → Inclure un marqueur. Placez le repère sur le site et collez le lien complet.') }}
+            </p>
+            <p v-if="draftPinUrl" role="status">
+              {{ mapPinLink.trim() ? t('Map pin ready.', 'Repère prêt.') : t('Location already provided.', 'Emplacement déjà renseigné.') }}
+              <a :href="draftPinUrl" target="_blank" rel="noopener noreferrer">
+                {{ t('Check on map', 'Vérifier sur la carte') }}
+              </a>
+            </p>
+          </div>
+
+          <label>
+            {{ reviewingApplication ? t('Reason for approval', 'Motif de l’approbation') : t('Reason for registration', 'Motif de l’inscription') }}
+            <textarea
+              v-model="reason"
+              required
+              maxlength="1000"
+              rows="2"
+            ></textarea>
+          </label>
         </div>
       </fieldset>
+
       <div class="partner-actions">
-        <button type="submit" :disabled="locked" :aria-disabled="reviewChanged">{{ busy ? t('Checking…', 'Vérification…') : reviewingApplication ? t('Review approval', 'Vérifier l’approbation') : t(`Review new ${label}`, `Vérifier le nouveau ${frenchLabel}`) }}</button>
-        <button v-if="reviewingApplication" type="button" class="secondary" :disabled="locked" @click="returnToQueue(true)">{{ t('Review later', 'Examiner plus tard') }}</button>
+        <button type="submit" :disabled="locked" :aria-disabled="reviewChanged">
+          {{ busy ? t('Checking…', 'Vérification…') : reviewingApplication ? t('Review approval', 'Vérifier l’approbation') : t(`Review new ${label}`, `Vérifier le nouveau ${frenchLabel}`) }}
+        </button>
+        <button
+          v-if="reviewingApplication"
+          type="button"
+          class="secondary"
+          :disabled="locked"
+          @click="returnToQueue(true)"
+        >
+          {{ t('Review later', 'Examiner plus tard') }}
+        </button>
       </div>
     </form>
   </dialog>
 </template>
 
 <style scoped>
-.partner-onboarding {
-  width: min(720px, calc(100vw - 28px));
-  max-width: none;
-  max-height: calc(100dvh - 28px);
-  margin: auto;
-  border: 1px solid var(--line);
+/* Dialog container */
+dialog.partner-onboarding {
+  width: min(720px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 0;
+  border: 1px solid #e8e6e1;
+  border-radius: 20px;
+  background: #f8f7f4;
+  color: #1a1c1a;
+  box-shadow: 0 20px 50px rgba(26, 28, 26, 0.16);
+  overflow-y: auto;
 }
-.partner-onboarding::backdrop { background: #28282170; }
-.partner-onboarding > .error-text { color: var(--red); }
-.partner-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
-.partner-modes, .partner-actions, .partner-queue-tools { display: flex; gap: 9px; align-items: center; flex-wrap: wrap; }
-.partner-modes { padding: 10px 0; border-bottom: 1px solid var(--line); margin-bottom: 14px; }
-.partner-modes [aria-pressed='true'] { background: var(--surface-soft); border-color: var(--green); }
-.partner-count { font-weight: 700; }
-.partner-onboarding fieldset { border: 0; padding: 0; min-width: 0; }
-.partner-onboarding form { display: grid; gap: 13px; }
-.partner-review, .partner-result { display: grid; gap: 9px; overflow-wrap: anywhere; }
-.partner-review details > summary, .partner-result details > summary { cursor: pointer; }
-.partner-application-list { list-style: none; padding: 0; border-top: 1px solid var(--line); }
-.partner-application-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--line); }
-.partner-application-list p { margin: 5px 0; }
-.partner-application-list small { color: var(--muted); }
-@media (max-width: 550px) {
-  .partner-application-list li { display: grid; }
+
+dialog.partner-onboarding::backdrop {
+  background: rgba(26, 28, 26, 0.45);
+  backdrop-filter: blur(2px);
+}
+
+/* Header & mode switcher */
+.partner-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  background: #f8f7f4;
+  border-bottom: 1px solid #e8e6e1;
+}
+
+.partner-header h2 {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: #1a1c1a;
+}
+
+.partner-modes {
+  display: flex;
+  gap: 8px;
+  padding: 12px 20px 0;
+}
+
+.partner-modes button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border: 1px solid #e8e6e1;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #6b706c;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.partner-modes button[aria-pressed='true'] {
+  background: #e3f3e8;
+  border-color: #214e3a;
+  color: #214e3a;
+}
+
+.partner-count {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #214e3a;
+  color: #ffffff;
+  font-size: 0.75rem;
+}
+
+/* Form wrapper & card */
+.partner-onboarding form,
+.partner-onboarding .partner-review,
+.partner-onboarding .partner-result,
+.partner-onboarding .partner-queue {
+  padding: 16px 20px 20px;
+}
+
+.partner-onboarding fieldset {
+  margin: 0;
+  padding: 16px;
+  border: 1px solid #e8e6e1;
+  border-radius: 16px;
+  background: #ffffff;
+}
+
+.partner-onboarding fieldset:disabled {
+  opacity: 0.85;
+}
+
+/* Field grid */
+.action-field-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 14px;
+}
+
+.action-field-grid > label,
+.action-field-grid > .partner-map-pin {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #1a1c1a;
+}
+
+/* Keep City & Neighborhood side-by-side when paired */
+.action-field-grid > label:has(input[maxlength='128']) {
+  grid-column: span 1;
+}
+
+.action-field-grid input,
+.action-field-grid select,
+.action-field-grid textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid #d6d3cb;
+  border-radius: 12px;
+  background: #ffffff;
+  color: #1a1c1a;
+  font: inherit;
+  font-weight: 400;
+}
+
+.action-field-grid input:focus,
+.action-field-grid select:focus,
+.action-field-grid textarea:focus {
+  outline: none;
+  border-color: #214e3a;
+  box-shadow: 0 0 0 3px rgba(33, 78, 58, 0.12);
+}
+
+/* Read-only / database-backed fields */
+.action-field-grid input:read-only,
+.action-field-grid textarea:read-only,
+.action-field-grid input:disabled,
+.action-field-grid select:disabled,
+.action-field-grid textarea:disabled {
+  background: #f8f7f4;
+  color: #6b706c;
+  border-color: #e8e6e1;
+  cursor: default;
+}
+
+/* Map pin helper */
+.partner-map-pin .subtle {
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 400;
+  color: #6b706c;
+}
+
+.partner-map-pin a {
+  color: #214e3a;
+  font-weight: 600;
+}
+
+/* Actions */
+.partner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.partner-actions button {
+  padding: 10px 16px;
+  border: 1px solid #214e3a;
+  border-radius: 12px;
+  background: #214e3a;
+  color: #ffffff;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.partner-actions button.secondary {
+  background: #ffffff;
+  color: #214e3a;
+  border-color: #d6d3cb;
+}
+
+.partner-actions button:disabled,
+.partner-actions button[aria-disabled='true'] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Feedback messages */
+.partner-onboarding .error-text,
+.partner-onboarding .notice-text,
+.partner-onboarding .subtle {
+  margin: 10px 20px 0;
+}
+
+@media (max-width: 600px) {
+  .action-field-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .action-field-grid > label:has(input[maxlength='128']) {
+    grid-column: 1 / -1;
+  }
 }
 </style>

@@ -23,7 +23,7 @@ const missionField = computed<AdminControlField>(() => ({ name: 'missionId', lab
 const props = defineProps<{ request: Request; actorId: string; roles: readonly string[]; managedOnboarding?: boolean; operationsWorking?: boolean; refreshKey?: number }>()
 const canManageSite = computed(() => canManagePersonnel(props.roles))
 const canOperateHandoffs = computed(() => hasAdminRole(props.roles, 'ADMIN'))
-const emit = defineEmits<{ changed: []; openControl: [id: string, values: Record<string, unknown>]; openAccount: [userId: string] }>()
+const emit = defineEmits<{ changed: []; liveReadReady: []; openControl: [id: string, values: Record<string, unknown>]; openAccount: [userId: string] }>()
 const storageKey = `sequo_relay_admin_pending:${props.actorId}`
 const rows = ref<RelaySite[]>([]), selected = ref<RelaySetup | null>(null), siteId = ref(''), error = ref<(() => string) | null>(null), notice = ref(false), busy = ref(false), stale = ref(true)
 const lockerRefreshing = ref(false)
@@ -72,6 +72,7 @@ const siteControlIds = computed<readonly string[] | undefined>(() => {
   return [control]
 })
 const slotDialog = ref<HTMLDialogElement | null>(null)
+const slotEditorOpen = ref(false)
 type LockerEditor = { kind: 'add' } | { kind: 'grid'; grid: RelayGrid } | { kind: 'report' | 'restore'; slot: RelaySlot }
 const lockerEditor = ref<LockerEditor>({ kind: 'add' })
 const slotAddGridId = ref('')
@@ -332,8 +333,21 @@ watch(() => props.refreshKey, () => {
 })
 const showingLiveView = computed(() => !inSiteWorkspace.value || switcherOpen.value ||
   Boolean(selected.value && (operationsTab.value === tab.value || tab.value !== 'handoffs')))
+const liveReadBlocked = computed(() => Boolean(busy.value || pending.value || navigationLocked.value || slotEditorOpen.value ||
+  (tab.value === 'site' && siteEditorOpen.value) ||
+  (tab.value === 'receive' && (depositSlotId.value || physicalReceipt.value || receiptReason.value.trim()))))
+let deferredLiveRead = false
+watch(liveReadBlocked, blocked => {
+  if (blocked || !deferredLiveRead) return
+  deferredLiveRead = false
+  emit('liveReadReady')
+})
 function refreshLive(): 'parcel-summary' | 'parcel-controls' | undefined {
-  if (disposed || busy.value || pending.value || navigationLocked.value) return
+  if (disposed) return
+  if (liveReadBlocked.value) {
+    deferredLiveRead = true
+    return
+  }
   if (!inSiteWorkspace.value) {
     if (directoryView.value === 'parcels') return 'parcel-summary'
     if (directoryView.value === 'controls') return 'parcel-controls'
@@ -421,6 +435,7 @@ function openLockerEditor(editor: LockerEditor) {
     ? maintenanceReasons.find(reason => reason === editor.slot.availabilityReason) ?? '' : ''
   slotCode.value = ''; slotReason.value = ''
   slotDialog.value?.showModal()
+  slotEditorOpen.value = Boolean(slotDialog.value?.open)
 }
 async function submitLocker() {
   if (!canReviewLocker.value) return
@@ -755,7 +770,7 @@ defineExpose({ openSite, openLockers, showOperations, handoffWorking, refreshLiv
       <slot name="operations" :site-id="siteId" :control-ids="siteControlIds" />
     </div>
 
-    <dialog ref="slotDialog" class="relay-slot-dialog" aria-labelledby="relay-slot-dialog-title">
+    <dialog ref="slotDialog" class="relay-slot-dialog" @close="slotEditorOpen = false" aria-labelledby="relay-slot-dialog-title">
       <header class="relay-panel-heading">
         <div><h2 id="relay-slot-dialog-title">{{ slotDialogTitle }}</h2><p>{{ selected?.site.name }}</p></div>
         <button class="icon-button" type="button" :aria-label="t('Close dialog', 'Fermer la fenêtre')" @click="slotDialog?.close()">×</button>

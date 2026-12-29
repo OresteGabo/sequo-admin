@@ -6,6 +6,8 @@ import CatalogOptionsEditor from './CatalogOptionsEditor.vue'
 import OperationsControlPanel from './OperationsControlPanel.vue'
 import RiderPayHistory from './RiderPayHistory.vue'
 import { t } from './adminLocale'
+import { controlRefreshAreas } from './adminLiveCoverage'
+import type { AdminOperationsArea } from './adminOperationsRealtime'
 import { isOwner } from './adminPermissions'
 import type { AdminControlRequest } from './adminControls'
 import type { RiderRosterPane } from './riderRoster'
@@ -18,7 +20,7 @@ const props = defineProps<{
   actorId: string
   roles: readonly string[]
   request: AdminControlRequest
-  refreshKey: number
+  refreshKey?: number
   initialPane?: 'options' | RiderRosterPane
 }>()
 const emit = defineEmits<{ changed: []; openMission: [missionId: string]; openAccount: [userId: string] }>()
@@ -30,6 +32,7 @@ const panelId = (id: string) => `${tabGroupId}-panel-${id}`
 const controls = ref<InstanceType<typeof OperationsControlPanel>>()
 const media = ref<InstanceType<typeof AdminProductMediaPanel>>()
 const options = ref<InstanceType<typeof CatalogOptionsEditor>>()
+const payHistory = ref<InstanceType<typeof RiderPayHistory>>()
 const working = computed(() => Boolean(controls.value?.working || media.value?.working || options.value?.working))
 const isProduct = computed(() => props.category === 'catalog')
 const panes = computed(() => isProduct.value ? [
@@ -86,15 +89,16 @@ function openHistoryMission(row: Record<string, unknown>) {
   if (typeof row.id === 'string' && row.id) emit('openMission', row.id)
 }
 
-const liveRiderControls = ['courier-detail', 'courier-availability', 'rider-delivery-history']
-const showingLiveRiderData = computed(() => liveRiderControls.includes(controlId.value))
-function refreshRiderData() {
-  return controls.value?.refreshQuietly(liveRiderControls)
+function shouldRefresh(areas: ReadonlySet<AdminOperationsArea>) {
+  return controlRefreshAreas(controlId.value).some(area => areas.has(area))
 }
-function refreshVisible() {
-  return controls.value?.refreshQuietly()
+function refreshVisible(areas: ReadonlySet<AdminOperationsArea>) {
+  if (isProduct.value && pane.value === 'photos') return media.value?.refreshQuietly()
+  if (isProduct.value && pane.value === 'options') return options.value?.refreshQuietly()
+  if (!isProduct.value && pane.value === 'pay' && areas.has('PAYMENTS')) void payHistory.value?.refreshQuietly()
+  return controls.value?.refreshQuietly([controlId.value])
 }
-defineExpose({ working, refreshRiderData, refreshVisible, showingLiveRiderData })
+defineExpose({ working, shouldRefresh, refreshVisible })
 </script>
 
 <template>
@@ -135,7 +139,7 @@ defineExpose({ working, refreshRiderData, refreshVisible, showingLiveRiderData }
         :initial-values="isProduct ? { includeArchived: true } : undefined" :record-values="recordValues"
         :action-ids="isProduct ? ['edit', 'archive'] : undefined" :open-records="pane === 'deliveries'"
         tool-layer @changed="emit('changed')" @record-opened="openHistoryMission" />
-      <RiderPayHistory v-if="pane === 'pay'" :courier-id="recordId" :request="request" />
+      <RiderPayHistory v-if="pane === 'pay'" ref="payHistory" :courier-id="recordId" :request="request" />
     </template>
   </section>
 </template>

@@ -231,6 +231,8 @@ High-risk examples:
 
 Do not log or display raw access tokens, refresh tokens, plaintext PINs, FCM tokens, wallet secrets, webhook signatures, or private provider payloads.
 
+Use Admin-authored English and French messages for failures. Map approved API codes to operational guidance and use a task-specific fallback for unknown failures. Keep response messages, stack traces, test output and request IDs out of operator-visible error copy.
+
 ## Current Frontend Stack
 
 This project is currently a fresh Vue 3 + Vite + TypeScript app.

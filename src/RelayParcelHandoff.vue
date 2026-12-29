@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, shallowRef, useId, watch } from 'vue'
-import { AdminDisplayError, AdminRequestError, appendRequestId, displayAdminError, isTemporaryAdminFailure } from './adminErrors'
+import { AdminDisplayError, AdminRequestError, displayAdminError, isTemporaryAdminFailure } from './adminErrors'
 import { formatAdminDateTime, t } from './adminLocale'
 import { referenceSearchQuery, referenceText } from './adminReferences'
 import type { AdminControlRequest } from './adminControls'
@@ -127,7 +127,7 @@ function readMessage(cause: unknown) {
 }
 function writeMessage(cause: unknown) {
   const key = cause instanceof AdminRequestError ? cause.code : undefined
-  if (key && Object.hasOwn(actionErrors, key)) return appendRequestId(t(...actionErrors[key]!), cause)
+  if (key && Object.hasOwn(actionErrors, key)) return t(...actionErrors[key]!)
   return displayAdminError(cause, t('The action could not be confirmed. Refresh the parcel before trying again.', 'Impossible de confirmer l’action. Actualisez le colis avant de réessayer.'))
 }
 function matchesParcel(value: unknown, siteId: string): value is Parcel {

@@ -1,3 +1,4 @@
+import { businessMessages } from './adminBusinessErrors.ts'
 import { t } from './adminLocale.ts'
 
 /** Messages written by the Admin client for expected validation and workflow failures. */
@@ -93,27 +94,7 @@ export async function readAdminJson<T>(response: Response): Promise<T> {
   }
 }
 
-const businessMessages: Readonly<Record<string, readonly [string, string]>> = {
-  access_stale_revision: ['Account access changed. Refresh the record and review your action.', 'L’accès au compte a changé. Actualisez le dossier et vérifiez votre action.'],
-  account_deletion_access_blocked: ['A deletion request blocks this account’s access.', 'Une demande de suppression bloque l’accès à ce compte.'],
-  account_exists: ['An account already uses these contact details. Review it in Users.', 'Un compte utilise déjà ces coordonnées. Consultez-le dans Utilisateurs.'],
-  catalog_product_stale: ['This product changed. Refresh it before editing again.', 'Ce produit a changé. Actualisez-le avant de le modifier.'],
-  directory_stale_revision: ['This profile changed. Refresh it before making another change.', 'Ce profil a changé. Actualisez-le avant une nouvelle modification.'],
-  enrollment_stale_revision: ['The account changed. Refresh it before reviewing this enrollment.', 'Le compte a changé. Actualisez-le avant de vérifier l’inscription.'],
-  offer_unavailable: ['This delivery offer is no longer available.', 'Cette offre de livraison est expirée ou indisponible.'],
-  partner_account_changed: ['The applicant’s account changed. Refresh the application before reviewing it.', 'Le compte du demandeur a changé. Actualisez la candidature avant de l’examiner.'],
-  partner_application_changed: ['This application changed. Refresh its current review.', 'Cette candidature a changé. Actualisez le dossier.'],
-  partner_identity_conflict: ['These contact details belong to different accounts. Review them before continuing.', 'Ces coordonnées correspondent à des comptes différents. Vérifiez-les avant de poursuivre.'],
-  partner_retry_conflict: ['This retry differs from the saved action. Review its history before continuing.', 'Cette relance diffère de l’action enregistrée. Consultez son historique avant de poursuivre.'],
-  relay_locker_custody_active: ['This locker still has a parcel. Complete its recorded pickup before restoring it.', 'Ce casier contient encore un colis. Terminez son retrait enregistré avant de le remettre en service.'],
-  relay_locker_custody_unverified: ['Check this locker’s parcel records before changing its availability.', 'Vérifiez le registre des colis de ce casier avant de modifier sa disponibilité.'],
-}
-
-export function appendRequestId(message: string, cause: unknown): string {
-  const requestId = cause instanceof AdminRequestError ? validRequestId(cause.requestId) : undefined
-  return requestId ? `${message} ${t('Support reference', 'Référence pour l’assistance')} ${requestId}` : message
-}
-
+// Keep HTTP diagnostics on the request error. Render only copy owned by Admin.
 export function displayAdminError(cause: unknown, fallback: string): string {
   if (cause instanceof AdminDisplayError) return cause.displayMessage()
   if (cause instanceof AdminNetworkError) {
@@ -125,13 +106,13 @@ export function displayAdminError(cause: unknown, fallback: string): string {
   const { code, status } = cause
   const business = status !== undefined && status >= 400 && status < 500 && code &&
     Object.hasOwn(businessMessages, code) ? businessMessages[code] : undefined
-  const message = business ? t(...business)
+  return business ? t(...business)
     : status === 401 ? t('Your session ended. Please sign in again.', 'Votre session a expiré. Reconnectez-vous.')
     : status === 403 ? t('Your account does not have access to this action.', 'Votre compte ne permet pas cette action.')
+    : status === 408 ? t('The request took too long. Refresh and check the current status.', 'La demande a pris trop de temps. Actualisez pour vérifier son état.')
     : status === 429 ? t('Too many requests. Wait a moment and try again.', 'Trop de requêtes. Patientez avant de réessayer.')
     : status === 413 ? t('This file is too large to upload.', 'Ce fichier est trop volumineux pour être envoyé.')
     : fallback
-  return appendRequestId(message, cause)
 }
 
 export function isTemporaryAdminFailure(cause: unknown): boolean {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { appendRequestId } from './adminErrors'
+import { AdminRequestError, displayAdminError } from './adminErrors'
 import { adminLanguage, t } from "./adminLocale";
 import { computed, nextTick, onBeforeUnmount, ref } from "vue";
 
@@ -23,9 +23,11 @@ function displayMessage(key: keyof typeof messages): string {
 }
 const status = ref<keyof typeof messages | "">("");
 const error = ref<{ key: "signInRequired" | "generationFailed"; cause: unknown }>();
-const errorLabel = computed(() => error.value
-  ? appendRequestId(displayMessage(error.value.key), error.value.cause)
-  : "");
+const errorLabel = computed(() => {
+  if (!error.value) return "";
+  const fallback = displayMessage(error.value.key);
+  return error.value.key === "signInRequired" ? fallback : displayAdminError(error.value.cause, fallback);
+});
 const pending = ref(false);
 const expiresAt = ref(0);
 const expiryLabel = computed(() => new Date(expiresAt.value).toLocaleTimeString(
@@ -84,8 +86,7 @@ async function generateKey() {
     if (requestGeneration === generation) copyButton.value?.focus();
   } catch (failure) {
     if (requestGeneration === generation) {
-      const needsOwnerSignIn = failure instanceof Error && "code" in failure &&
-        failure.code === "apple_link_admin_session_required";
+      const needsOwnerSignIn = failure instanceof AdminRequestError && failure.code === "apple_link_admin_session_required";
       error.value = { key: needsOwnerSignIn ? "signInRequired" : "generationFailed", cause: failure };
     }
   } finally {

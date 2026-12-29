@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import AdminCatalogShopFilter from './AdminCatalogShopFilter.vue'
 import AdminIcon from './AdminIcon.vue'
 import CopyableReference from './CopyableReference.vue'
 import { catalogCategoryTitle, catalogShopPath, parseCatalogOverview, parseCatalogShopPage,
   type CatalogOverview, type CatalogShop, type CatalogShopFilters, type CatalogShopStatus } from './adminCatalog'
+import type { AdminOperationsArea } from './adminOperationsRealtime'
 import { formatAdminCode } from './adminControlCopy'
 import type { AdminControlRequest } from './adminControls'
 import { parseAdminDirectoryPage, readAdminDirectory, type AdminDirectoryPage } from './adminDirectory'
@@ -55,8 +56,10 @@ const overview = ref<CatalogOverview>()
 const categories = ref<{ key: string; title: string }[]>([])
 const detailedShops = ref(false)
 const loading = ref(false)
-const failure = ref<(() => string)>()
 const retry = ref(0)
+const failure = ref<(() => string)>()
+let requestVersion = 0
+let quietlyReading = false
 const shop = computed(() => view.value.kind === 'shop' ? view.value.shop : undefined)
 const browsing = computed(() => view.value.kind === 'shops')
 const library = computed(() => view.value.kind === 'library')
@@ -163,16 +166,17 @@ watch(() => props.request, async (request, _, onCleanup) => {
   }
 }, { immediate: true })
 
-watch([view, filters, includeArchived, retry, () => props.refreshKey, () => props.active], async (_, __, onCleanup) => {
+async function load(quiet = false) {
   const requestedView = view.value
   const requestedFilters = filters.value
   const requestedArchive = includeArchived.value
-  let activeRequest = true
-  const current = () => activeRequest && props.active &&
+  const version = ++requestVersion
+  const current = () => version === requestVersion && props.active &&
     view.value === requestedView && filters.value === requestedFilters && includeArchived.value === requestedArchive
-  onCleanup(() => { activeRequest = false })
-  loading.value = props.active && !needsSearch.value && !library.value
-  if (!loading.value) return
+  const shouldLoad = props.active && !needsSearch.value && !library.value
+  if (!quiet) loading.value = shouldLoad
+  if (!shouldLoad) return
+  if (quiet) quietlyReading = true
 
   const { query, page } = filters.value
   try {
@@ -218,9 +222,20 @@ watch([view, filters, includeArchived, retry, () => props.refreshKey, () => prop
     if (current()) failure.value = () => displayAdminError(error,
       t('Could not load these results. Try again.', 'Impossible de charger ces résultats. Réessayez.'))
   } finally {
-    if (current()) loading.value = false
+    if (quiet) quietlyReading = false
+    else if (current()) loading.value = false
   }
-}, { immediate: true })
+}
+watch([view, filters, includeArchived, retry, () => props.refreshKey, () => props.active], () => { void load() }, { immediate: true })
+onBeforeUnmount(() => { requestVersion++ })
+function shouldRefresh(areas: ReadonlySet<AdminOperationsArea>) {
+  return props.active && !needsSearch.value && (browsing.value
+    ? areas.has('MERCHANTS') || areas.has('USERS') : areas.has('CATALOG') || areas.has('MERCHANTS'))
+}
+function refreshVisible() {
+  if (!loading.value && !quietlyReading && props.active && !needsSearch.value) void load(Boolean(result.value))
+}
+defineExpose({ shouldRefresh, refreshVisible, library })
 </script>
 
 <template>

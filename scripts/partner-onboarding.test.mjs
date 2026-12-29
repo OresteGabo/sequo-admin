@@ -3,7 +3,10 @@ import assert from 'node:assert/strict'
 import { computed } from 'vue'
 import { displayAdminError } from '../src/adminErrors.ts'
 import { adminLanguage, setAdminLanguage } from '../src/adminLocale.ts'
-import { blankPartnerDraft, partnerDetails, partnerRejectionEmailMessage, preparePartnerIntent, restorePartnerIntent, sendPartnerIntent, verifyPartnerOperation } from '../src/partnerOnboarding.ts'
+import {
+ blankPartnerDraft, draftFromDetails, parsePartnerMapPin, partnerDetails, partnerMapPinUrl,
+ partnerRejectionEmailMessage, preparePartnerIntent, restorePartnerIntent, sendPartnerIntent, verifyPartnerOperation,
+} from '../src/partnerOnboarding.ts'
 const actor='reviewer',key='saved-partner-action',applicationId='ac04e3ad-81aa-45c0-85ed-792737042e40'
 const draft=()=>({...blankPartnerDraft(),displayName:'Partner',phoneNumber:'+22890123457',city:'Lomé',neighborhood:'Tokoin',vehicleType:'Moto'})
 const details=()=>partnerDetails('RIDER',draft())
@@ -14,6 +17,41 @@ test('one-step registration needs contact and profile details, not an account re
  assert.throws(()=>partnerDetails('HUB',{...draft(),businessName:'Hub'}))
  assert.throws(()=>partnerDetails('RIDER',{...draft(),vehicleType:'Boat'}))
 })
+test('merchant approval accepts an address without a pin and preserves a location the applicant supplied', () => {
+ const merchant = {...draft(), businessName:'Fixture shop'}
+ const noPin = partnerDetails('VENDOR', merchant)
+ assert.equal(noPin.latitude, null)
+ assert.equal(noPin.longitude, null)
+ const saved = {...noPin, latitude:6.131, longitude:1.221}
+ assert.deepEqual(partnerDetails('VENDOR', draftFromDetails(saved)), saved)
+})
+
+test('relay onboarding uses the marker in the map link and preserves an existing pin when the link is blank', () => {
+ const relay = {...draft(), businessName:'Fixture relay', latitude:'6.21', longitude:'-0.18'}
+ const link = 'https://www.openstreetmap.org/?mlat=6.131&mlon=1.221#map=17/6.13/1.22'
+ assert.deepEqual(parsePartnerMapPin(link), {latitude:6.131, longitude:1.221})
+ assert.equal(partnerDetails('HUB', relay).latitude, 6.21)
+ const moved = partnerDetails('HUB', relay, link)
+ assert.equal(moved.latitude, 6.131)
+ assert.equal(moved.longitude, 1.221)
+ assert.deepEqual(parsePartnerMapPin(partnerMapPinUrl(0, -180)), {latitude:0, longitude:-180})
+})
+
+test('relay onboarding rejects map views without an exact marker and invalid links even when a pin exists', () => {
+ const relay = {...draft(), businessName:'Fixture relay', latitude:'6.21', longitude:'-0.18'}
+ for (const link of [
+  'https://www.openstreetmap.org/#map=17/6.13/1.22',
+  'https://www.openstreetmap.org/?mlat=6.131',
+  'https://www.openstreetmap.org/?mlat=91&mlon=1.221',
+  'https://www.openstreetmap.org/?mlat=6.131&mlat=6.21&mlon=1.221',
+  'https://www.openstreetmap.org.example.test/?mlat=6.131&mlon=1.221',
+  'https://someone@www.openstreetmap.org/?mlat=6.131&mlon=1.221',
+ ]) {
+  assert.equal(parsePartnerMapPin(link), null)
+  assert.throws(() => partnerDetails('HUB', relay, link))
+ }
+})
+
 test('review binds the exact existing account and application revisions and freezes edited details',()=>{
  const p=preview(),app={id:applicationId,kind:'RIDER',state:'PENDING',details:details(),updatedAt:'2026-11-09T17:00:00.654321Z'}
  const intent=preparePartnerIntent(actor,'RIDER',p,'Verified applicant',key,'Freelancer',app)
