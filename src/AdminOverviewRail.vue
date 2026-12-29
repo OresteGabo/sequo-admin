@@ -1,7 +1,12 @@
 <script setup lang="ts">
-import { computed, useId } from 'vue'
+import { computed, ref, useId } from 'vue'
 import AdminIcon from './AdminIcon.vue'
+import AdminOrderQuickView from './AdminOrderQuickView.vue'
+import type { AdminControlRequest } from './adminControls'
+import type { describeOrderSignals, OrderQueueRow } from './orderQueues'
 import { t } from './adminLocale'
+
+type RailTab = 'attention' | 'quick-view'
 
 type AttentionQueue = 'merchant-preparation' | 'return-inspection' | 'merchant-payouts'
 
@@ -20,16 +25,51 @@ const props = defineProps<{
   online: boolean
   live: boolean
   lastSync: string
+  order?: OrderQueueRow
+  signals: ReturnType<typeof describeOrderSignals>
+  request: AdminControlRequest
+  quickViewId: string
 }>()
 
+const tab = defineModel<RailTab>('tab', { required: true })
 const emit = defineEmits<{
+  openOrder: [order: OrderQueueRow]
+  closeOrder: []
   queue: [queue: AttentionQueue]
   openOldest: []
   dispatch: []
   addMerchant: []
 }>()
 
-const headingId = useId()
+const id = useId()
+const attentionId = `${id}-attention`
+const tabFocus = ref<RailTab>()
+const tabs = computed(() => [
+  { id: 'attention', label: t('Needs attention', 'À traiter'), panel: attentionId },
+  { id: 'quick-view', label: t('Quick view', 'Aperçu'), panel: props.quickViewId },
+] as const)
+
+function tabId(value: RailTab) {
+  return `${id}-tab-${value}`
+}
+function moveTabFocus(event: KeyboardEvent, index: number) {
+  const count = tabs.value.length
+  const positions: Record<string, number> = {
+    ArrowLeft: (index + count - 1) % count,
+    ArrowRight: (index + 1) % count,
+    Home: 0,
+    End: count - 1,
+  }
+  if (!Object.hasOwn(positions, event.key)) return
+  const target = tabs.value[positions[event.key]!]
+  if (!target) return
+  event.preventDefault()
+  document.getElementById(tabId(target.id))?.focus({ preventScroll: true })
+}
+function resetTabFocus(event: FocusEvent) {
+  const tablist = event.currentTarget as HTMLElement
+  if (!(event.relatedTarget instanceof Node) || !tablist.contains(event.relatedTarget)) tabFocus.value = undefined
+}
 const actionsId = useId()
 const statusId = useId()
 
@@ -52,88 +92,134 @@ const taskLabel = computed(() => {
 </script>
 
 <template>
-  <aside class="panel attention-panel" :aria-labelledby="headingId">
-    <header class="overview-rail-heading">
-      <h2 :id="headingId">{{ t('Needs attention', 'À traiter') }}</h2>
-      <span v-if="taskLabel" class="overview-task-total" :class="{ 'has-tasks': taskTotal }">{{ taskLabel }}</span>
-    </header>
-
-    <ul class="overview-task-list">
-      <li v-for="item in items" :key="item.queue" class="overview-task-card"
-        :class="{ 'has-tasks': validCount(item.count) && item.count > 0 }">
-        <button type="button" class="attention-item overview-task-button" @click="emit('queue', item.queue)">
-          <span class="overview-task-copy">
-            <strong>{{ item.label }}</strong>
-            <small>{{ item.detail }}</small>
+  <aside class="overview-rail record-preview" tabindex="-1" :aria-label="t('Overview side panel', 'Panneau de la vue d’ensemble')">
+    <div class="overview-tabs" role="tablist" :aria-label="t('Overview panels', 'Panneaux de la vue d’ensemble')" @focusout="resetTabFocus">
+      <button v-for="(item, index) in tabs" :id="tabId(item.id)" :key="item.id" class="overview-tab" type="button" role="tab"
+        :aria-controls="item.panel" :aria-selected="tab === item.id" :tabindex="(tabFocus ?? tab) === item.id ? 0 : -1"
+        @focus="tabFocus = item.id" @keydown="moveTabFocus($event, index)" @click="tab = item.id">
+        {{ item.label }}
+        <template v-if="item.id === 'attention'">
+          <span class="overview-attention-badge" :class="{ 'has-tasks': taskTotal }" aria-hidden="true">
+            {{ taskTotal === undefined ? '—' : number(taskTotal) }}
           </span>
-          <b class="overview-task-count">
-            <template v-if="validCount(item.count)">{{ number(item.count) }}</template>
-            <template v-else><span aria-hidden="true">—</span><span class="sr-only">{{ t('Count unavailable', 'Nombre indisponible') }}</span></template>
-          </b>
-          <AdminIcon :name="item.icon" :size="15" />
-        </button>
-        <button v-if="item.queue === 'merchant-preparation' && hasOldestOrder" type="button" class="overview-task-link"
-          @click="emit('openOldest')">
-          {{ t('Open oldest order', 'Ouvrir la commande la plus ancienne') }}<AdminIcon name="arrow_forward" :size="14" />
-        </button>
-      </li>
-    </ul>
+          <span class="sr-only">{{ taskLabel || t('Count unavailable', 'Nombre indisponible') }}</span>
+        </template>
+      </button>
+    </div>
 
-    <section class="overview-rail-section" :aria-labelledby="actionsId">
-      <h3 :id="actionsId">{{ t('Quick actions', 'Raccourcis') }}</h3>
-      <ul class="overview-rail-actions">
-        <li>
-          <button type="button" class="overview-rail-action" @click="emit('dispatch')">
-            <AdminIcon name="local_shipping" :size="17" />{{ t('Dispatch queue', 'File de répartition') }}
+    <div v-show="tab === 'attention'" :id="attentionId" class="overview-rail-panel attention-panel" role="tabpanel"
+      :aria-labelledby="tabId('attention')" tabindex="0">
+      <ul class="overview-task-list">
+        <li v-for="item in items" :key="item.queue" class="overview-task-card"
+          :class="{ 'has-tasks': validCount(item.count) && item.count > 0 }">
+          <button type="button" class="attention-item overview-task-button" @click="emit('queue', item.queue)">
+            <span class="overview-task-copy">
+              <strong>{{ item.label }}</strong>
+              <small>{{ item.detail }}</small>
+            </span>
+            <b class="overview-task-count">
+              <template v-if="validCount(item.count)">{{ number(item.count) }}</template>
+              <template v-else><span aria-hidden="true">—</span><span class="sr-only">{{ t('Count unavailable', 'Nombre indisponible') }}</span></template>
+            </b>
+            <AdminIcon :name="item.icon" :size="15" />
           </button>
-        </li>
-        <li>
-          <button type="button" class="overview-rail-action" @click="emit('queue', 'return-inspection')">
-            <AdminIcon name="assignment_return" :size="17" />{{ t('Inspect returns', 'Inspecter les retours') }}
-          </button>
-        </li>
-        <li v-if="canAddMerchant">
-          <button type="button" class="overview-rail-action" @click="emit('addMerchant')">
-            <AdminIcon name="storefront" :size="17" />{{ t('Add merchant', 'Ajouter un commerçant') }}
+          <button v-if="item.queue === 'merchant-preparation' && hasOldestOrder" type="button" class="overview-task-link"
+            @click="emit('openOldest')">
+            {{ t('Open oldest order', 'Ouvrir la commande la plus ancienne') }}<AdminIcon name="arrow_forward" :size="14" />
           </button>
         </li>
       </ul>
-    </section>
 
-    <section class="overview-rail-section" :aria-labelledby="statusId">
-      <h3 :id="statusId">{{ t('Workspace status', 'État de l’espace de travail') }}</h3>
-      <div class="overview-rail-connectivity" role="status">
-        <span class="overview-connection" :class="{ 'is-online': online }">
-          <span aria-hidden="true" />
-          {{ online ? t('Online', 'En ligne') : t('Offline', 'Hors ligne') }}
-        </span>
-        <p v-if="online && live">{{ t('Live updates connected', 'Actualisation en direct connectée') }}</p>
-        <p v-if="lastSync">{{ lastSync }}</p>
+      <section class="overview-rail-section" :aria-labelledby="actionsId">
+        <h3 :id="actionsId">{{ t('Quick actions', 'Raccourcis') }}</h3>
+        <ul class="overview-rail-actions">
+          <li>
+            <button type="button" class="overview-rail-action" @click="emit('dispatch')">
+              <AdminIcon name="local_shipping" :size="17" />{{ t('Dispatch queue', 'File de répartition') }}
+            </button>
+          </li>
+          <li>
+            <button type="button" class="overview-rail-action" @click="emit('queue', 'return-inspection')">
+              <AdminIcon name="assignment_return" :size="17" />{{ t('Inspect returns', 'Inspecter les retours') }}
+            </button>
+          </li>
+          <li v-if="canAddMerchant">
+            <button type="button" class="overview-rail-action" @click="emit('addMerchant')">
+              <AdminIcon name="storefront" :size="17" />{{ t('Add merchant', 'Ajouter un commerçant') }}
+            </button>
+          </li>
+        </ul>
+      </section>
+
+      <section class="overview-rail-section" :aria-labelledby="statusId">
+        <h3 :id="statusId">{{ t('Workspace status', 'État de l’espace de travail') }}</h3>
+        <div class="overview-rail-connectivity" role="status">
+          <span class="overview-connection" :class="{ 'is-online': online }">
+            <span aria-hidden="true" />
+            {{ online ? t('Online', 'En ligne') : t('Offline', 'Hors ligne') }}
+          </span>
+          <p v-if="online && live">{{ t('Live updates connected', 'Actualisation en direct connectée') }}</p>
+          <p v-if="lastSync">{{ lastSync }}</p>
+        </div>
+      </section>
+    </div>
+
+    <div v-show="tab === 'quick-view'" :id="quickViewId" class="overview-rail-panel overview-quick-panel" role="tabpanel"
+      :aria-labelledby="tabId('quick-view')" :tabindex="order ? undefined : 0">
+      <AdminOrderQuickView v-if="order" :order="order" :signals="signals" :request="request" :active="true" :online="online"
+        @open="emit('openOrder', order)" @close="emit('closeOrder')" @keydown.esc.stop="emit('closeOrder')" />
+      <div v-else class="empty-state overview-quick-empty">
+        <span class="empty-icon"><AdminIcon name="receipt_long" :size="24" /></span>
+        <h3>{{ t('No order selected', 'Aucune commande sélectionnée') }}</h3>
+        <p>{{ t('Select a recent order to see its details here.', 'Sélectionnez une commande récente pour voir son détail ici.') }}</p>
       </div>
-    </section>
+    </div>
   </aside>
 </template>
 
 <style scoped>
-.overview-rail-heading {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px 12px;
-  margin-bottom: 12px;
+.overview-tabs {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  border-block-end: 1px solid var(--line);
 }
-.overview-rail-heading h2 { margin: 0; font-size: 17px; font-weight: 680; letter-spacing: -.2px; }
-.overview-task-total {
-  padding: 2px 8px;
+.overview-tabs .overview-tab {
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-height: 44px;
+  padding: 8px 6px 6px;
+  border: 0;
+  border-block-end: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 630;
+  text-align: center;
+}
+.overview-tabs .overview-tab:hover { background: var(--dispatch-tint); }
+.overview-tabs .overview-tab[aria-selected="true"] { border-block-end-color: var(--dispatch-row-marker); color: var(--ink); }
+.overview-tabs .overview-tab:focus-visible { outline-offset: -3px; }
+.overview-attention-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  padding: 1px 5px;
   border-radius: 12px;
   background: var(--dispatch-tint);
   color: var(--muted);
   font-size: 11px;
-  font-weight: 660;
+  font-weight: 670;
   font-variant-numeric: tabular-nums;
 }
-.overview-task-total.has-tasks { background: var(--dispatch-attention); color: var(--green-ink); }
+.overview-attention-badge.has-tasks { background: var(--dispatch-attention); color: var(--green-ink); }
+.overview-rail-panel:focus-visible { outline: 2px solid var(--dispatch-focus); outline-offset: -3px; }
+.attention-panel { padding: 13px; }
+.overview-quick-empty { padding: 24px 12px; }
+.overview-quick-empty p { text-align: center; }
 .overview-task-list, .overview-rail-actions { gap: 7px; margin: 0; padding: 0; list-style: none; }
 .overview-task-list { display: grid; }
 .overview-rail-actions { display: flex; flex-wrap: wrap; }

@@ -428,14 +428,42 @@
   gap: 16px;
 }
 .admin-shell .overview-main { grid-area: main; display: grid; min-width: 0; gap: 16px; }
-.admin-shell .overview-layout > :is(.attention-panel, .order-quick-view) { grid-area: rail; }
+.admin-shell .overview-layout > .overview-rail {
+  grid-area: rail;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 1px 2px #26261f09;
+}
+.admin-shell .overview-rail .overview-rail-panel { min-block-size: 0; }
+.admin-shell .overview-rail .overview-quick-panel { display: flex; flex-direction: column; }
+.admin-shell .overview-rail .order-quick-view {
+  position: static;
+  align-self: stretch;
+  min-block-size: 0;
+  max-block-size: none;
+  border: 0;
+  border-radius: 0 0 8px 8px;
+  box-shadow: none;
+}
+.admin-shell .overview-rail .order-quick-heading {
+  position: relative;
+  padding-block-start: 11px;
+  border-radius: 0;
+}
+.admin-shell .overview-rail .order-quick-caption { position: absolute; inset-block-start: 8px; inset-inline-end: 10px; }
+.admin-shell .overview-rail .order-quick-caption > span { display: none; }
+.admin-shell .overview-rail .order-quick-heading h2 { margin-inline-end: 28px; }
 .admin-shell .overview-layout .activity-panel { grid-area: activity; }
 .admin-shell .dispatch-overview .metrics-grid {
   grid-template-columns: repeat(auto-fit, minmax(min(126px, 100%), 1fr));
   gap: 11px;
   margin-bottom: 0;
 }
-.admin-shell .dispatch-overview :is(.metric-card, .recent-orders, .activity-panel, .attention-panel) {
+.admin-shell .dispatch-overview :is(.metric-card, .recent-orders, .activity-panel) {
   border-radius: 8px;
   box-shadow: 0 1px 2px #26261f09;
 }
@@ -508,15 +536,11 @@
   }
 }
 @media (min-width: 1120px) and (min-height: 480px) {
-  .admin-shell .overview-layout > .attention-panel {
+  .admin-shell .overview-layout > .overview-rail {
     position: sticky;
-    inset-block-start: var(--workspace-preview-top);
     max-block-size: var(--workspace-preview-height);
-    overflow-y: auto;
   }
-}
-@media (max-width: 1119px) {
-  .admin-shell .overview-layout > .order-quick-view { position: static; max-block-size: none; }
+  .admin-shell .overview-rail .attention-panel { overflow-y: auto; }
 }
 @media (max-width: 920px) {
   .admin-shell .page-actions .add-partner { min-height: 38px; }

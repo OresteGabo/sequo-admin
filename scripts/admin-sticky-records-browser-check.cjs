@@ -299,7 +299,7 @@ async function verifyOverviewSticky(page, origin) {
     return {
       scroll: window.scrollY,
       bar: rect('.topbar').bottom,
-      attention: rect('.attention-panel').top,
+      attention: rect('.overview-layout > .overview-rail').top,
       heading: rect('.recent-orders-heading').top,
       columns: rect('.recent-orders thead').top,
       headingBottom: rect('.recent-orders-heading').bottom,
@@ -316,6 +316,39 @@ async function verifyOverviewSticky(page, origin) {
     assert.ok(Math.abs(snapshot.columns - snapshot.headingBottom) <= 2, 'Column labels stay directly below the heading')
   }
   assert.ok(Math.abs(before.row - after.row - (after.scroll - before.scroll)) <= 2, 'Order rows continue scrolling under their labels')
+
+  const order = orders[overviewOrderIndex]
+  const rail = '.overview-layout > .overview-rail'
+  await page.focus(`.recent-orders button[aria-label="Preview order ${order.publicReference}"]`)
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(item => document.querySelector('.order-quick-body')?.textContent.includes(item), {}, overviewOrderItem)
+  await measure(start + 48)
+  const measureScroll = () => page.$eval(rail, element => {
+    const body = element.querySelector('.order-quick-body')
+    const tablist = element.querySelector('[role="tablist"]')
+    const badge = tablist.querySelector('.overview-attention-badge').getBoundingClientRect()
+    const badgeHit = document.elementFromPoint(badge.left + badge.width / 2, badge.top + badge.height / 2)
+    return {
+      tabTop: tablist.getBoundingClientRect().top,
+      bodyScroll: body.scrollTop,
+      bodyOverflow: body.scrollHeight - body.clientHeight,
+      viewportScroll: window.scrollY,
+      badgeVisible: tablist.contains(badgeHit),
+    }
+  })
+  const beforeQuickScroll = await measureScroll()
+  assert.ok(beforeQuickScroll.bodyOverflow > 1, 'The order recap overflows its body at a short desktop height')
+  assert.equal(beforeQuickScroll.badgeVisible, true, 'The attention badge remains visible in Quick view')
+  await hoverQuickViewBody(page)
+  await page.mouse.wheel({ deltaY: 120 })
+  await page.waitForFunction(previous => document.querySelector('.order-quick-body')?.scrollTop > previous,
+    {}, beforeQuickScroll.bodyScroll)
+  const afterQuickScroll = await measureScroll()
+  assert.ok(Math.abs(afterQuickScroll.viewportScroll - beforeQuickScroll.viewportScroll) <= 1,
+    'Scrolling the Overview recap preserves the dashboard scroll position')
+  assert.ok(Math.abs(afterQuickScroll.tabTop - beforeQuickScroll.tabTop) <= 2,
+    'The Overview tabs stay pinned while scrolling the recap')
+  assert.equal(afterQuickScroll.badgeVisible, true, 'The attention badge remains visible while scrolling the recap')
 }
 
 async function verifyOverviewQuickView(page, origin, compact = false) {
@@ -324,47 +357,83 @@ async function verifyOverviewQuickView(page, origin, compact = false) {
   const order = orders[overviewOrderIndex]
   const row = `.recent-orders tbody tr:nth-child(${overviewOrderIndex + 1})`
   const trigger = `${row} button[aria-label="Preview order ${order.publicReference}"]`
-  const preview = '.overview-layout > .order-quick-view'
-  const rail = '.overview-layout > .attention-panel'
+  const rail = '.overview-layout > .overview-rail'
   await page.waitForSelector(trigger, { visible: true })
-  await page.waitForSelector(rail, { visible: true })
-  assert.equal(page.url(), dashboardUrl)
-  assert.equal(await page.$(preview), null, 'Overview starts with the attention rail')
+  await page.waitForSelector(`${rail} [role="tablist"]`, { visible: true })
+  const tabs = await page.$$eval(`${rail} [role="tablist"] [role="tab"]`, buttons =>
+    buttons.map(button => ({
+      id: button.id,
+      name: button.getAttribute('aria-label') || button.textContent.trim(),
+      controls: button.getAttribute('aria-controls'),
+    })))
+  assert.equal(tabs.length, 2)
+  assert.match(tabs[0].name, /^Needs attention/)
+  assert.equal(tabs[1].name, 'Quick view')
+  assert.ok(tabs.every(tab => tab.id && tab.controls), 'Both tabs have stable IDs and an associated panel')
+  const [attentionTab, quickTab] = tabs.map(tab => `${rail} [role="tab"][id="${tab.id}"]`)
+  const [attentionPanel, quickPanel] = tabs.map(tab =>
+    `${rail} [role="tabpanel"][id="${tab.controls}"][aria-labelledby="${tab.id}"]`)
+  const preview = `${quickPanel} .order-quick-view`
+  const close = `${preview} button[aria-label="Close order quick view"]`
+
+  async function checkRailTab(activeTab, activePanel, inactiveTab, inactivePanel) {
+    await page.waitForSelector(activePanel, { visible: true })
+    await page.waitForSelector(inactivePanel, { hidden: true })
+    assert.equal(await page.$eval(activeTab, button => button.getAttribute('aria-selected')), 'true')
+    assert.equal(await page.$eval(inactiveTab, button => button.getAttribute('aria-selected')), 'false')
+    assert.equal(page.url(), dashboardUrl, 'Changing the rail tab keeps the dashboard route')
+  }
+
+  await checkRailTab(attentionTab, attentionPanel, quickTab, quickPanel)
+  await page.waitForFunction(selector => document.querySelector(selector)?.textContent.trim() === '1', {},
+    `${attentionTab} .overview-attention-badge`)
   const layout = await page.$eval('.overview-layout', element => {
     const orders = element.querySelector('.recent-orders').getBoundingClientRect()
-    const rail = element.querySelector('.attention-panel').getBoundingClientRect()
+    const rail = element.querySelector('.overview-rail').getBoundingClientRect()
     return { ordersRight: orders.right, ordersBottom: orders.bottom, railLeft: rail.left, railTop: rail.top }
   })
   if (compact) {
-    assert.ok(layout.railTop >= layout.ordersBottom - 1, 'The attention rail stacks below recent orders at compact widths')
+    assert.ok(layout.railTop >= layout.ordersBottom - 1, 'The rail stacks below recent orders at compact widths')
   } else {
-    assert.ok(layout.railLeft >= layout.ordersRight, 'The attention rail sits beside recent orders on desktop')
+    assert.ok(layout.railLeft >= layout.ordersRight, 'The rail sits beside recent orders on desktop')
     if (process.env.OVERVIEW_FIXTURE_SCREENSHOT) {
       await page.screenshot({ path: process.env.OVERVIEW_FIXTURE_SCREENSHOT })
     }
   }
 
   async function waitForPreview() {
+    await checkRailTab(quickTab, quickPanel, attentionTab, attentionPanel)
     await page.waitForFunction(({ preview, expected, reference }) => {
       const element = document.querySelector(preview)
       return element?.querySelector('h2')?.textContent.includes(reference) &&
         element.querySelector('.order-quick-body')?.textContent.includes(expected)
     }, {}, { preview, expected: overviewOrderItem, reference: order.publicReference })
-    assert.equal(page.url(), dashboardUrl, 'Opening a recent order preview keeps the dashboard route')
-    assert.equal(await page.$(rail), null, 'The quick view uses the same slot as the attention rail')
     assert.equal(await page.$eval(row, element => element.classList.contains('row-selected')), true)
     assert.equal(await page.$eval(trigger, button => button.getAttribute('aria-expanded')), 'true')
+    assert.equal(await page.$eval(trigger, button => button.getAttribute('aria-controls')), tabs[1].controls)
     const signals = await page.$eval(`${preview} .order-quick-signals`, element => element.innerText)
     assert.match(signals, /Merchant issue needs review/)
     assert.match(signals, /Preparation overdue/)
   }
 
-  const close = `${preview} button[aria-label="Close order quick view"]`
   if (!compact) {
+    await page.focus(attentionTab)
+    await page.keyboard.press('ArrowRight')
+    assert.equal(await page.$eval(quickTab, button => button === document.activeElement), true,
+      'ArrowRight moves focus to the next rail tab')
+    assert.equal(await page.$eval(attentionTab, button => button.getAttribute('aria-selected')), 'true',
+      'Focusing a rail tab leaves the current panel open until activation')
+    await page.keyboard.press('Enter')
+    await checkRailTab(quickTab, quickPanel, attentionTab, attentionPanel)
+    assert.match(await page.$eval(quickPanel, panel => panel.innerText), /No order selected/)
+    assert.match(await page.$eval(quickPanel, panel => panel.innerText),
+      /Select a recent order to see its details here\./)
+    await page.click(attentionTab)
+
     await page.click(`${row} td:first-child`)
     await waitForPreview()
     await page.click(close)
-    await page.waitForSelector(preview, { hidden: true })
+    await checkRailTab(attentionTab, attentionPanel, quickTab, quickPanel)
   }
 
   await page.focus(trigger)
@@ -377,21 +446,29 @@ async function verifyOverviewQuickView(page, origin, compact = false) {
       if (!element || !topbar) return false
       const top = element.getBoundingClientRect().top
       return top >= topbar.getBoundingClientRect().bottom - 1 && top < window.innerHeight
-    }, {}, preview)
-    assert.equal(await page.$eval(preview, element => getComputedStyle(element).position), 'static',
-      'A stacked quick view uses the page scroll')
-  } else if (process.env.OVERVIEW_QUICK_VIEW_SCREENSHOT) {
+    }, {}, rail)
+    assert.equal(await page.$eval(rail, element => getComputedStyle(element).position), 'static',
+      'A stacked rail uses the page scroll')
+  }
+
+  await page.click(attentionTab)
+  await checkRailTab(attentionTab, attentionPanel, quickTab, quickPanel)
+  assert.equal(await page.$eval(row, element => element.classList.contains('row-selected')), true,
+    'Switching to Needs attention retains the selected order')
+  assert.equal(await page.$eval(trigger, button => button.getAttribute('aria-expanded')), 'false',
+    'The order is collapsed while the attention panel is visible')
+  await page.click(quickTab)
+  await waitForPreview()
+  if (!compact && process.env.OVERVIEW_QUICK_VIEW_SCREENSHOT) {
     await page.screenshot({ path: process.env.OVERVIEW_QUICK_VIEW_SCREENSHOT })
   }
 
   await page.click(close)
-  await page.waitForSelector(preview, { hidden: true })
-  await page.waitForSelector(rail, { visible: true })
+  await checkRailTab(attentionTab, attentionPanel, quickTab, quickPanel)
   assert.equal(await page.$eval(trigger, button => button === document.activeElement), true,
     'Closing the quick view restores focus to the order arrow')
-  assert.notEqual(await page.$eval(trigger, button => button.getAttribute('aria-expanded')), 'true')
+  assert.equal(await page.$eval(trigger, button => button.getAttribute('aria-expanded')), 'false')
   assert.equal(await page.$eval(row, element => element.classList.contains('row-selected')), false)
-  assert.equal(page.url(), dashboardUrl)
 
   await page.keyboard.press('Enter')
   await waitForPreview()
@@ -399,7 +476,7 @@ async function verifyOverviewQuickView(page, origin, compact = false) {
   await page.waitForFunction(reference =>
     location.pathname === '/orders' && document.querySelector('.order-details .order-title-row')?.textContent.includes(reference),
   {}, order.publicReference)
-  assert.equal(await page.$(preview), null, 'Full detail is displayed in Orders')
+  await page.waitForSelector(rail, { hidden: true })
 
   if (!compact) {
     await page.locator('.sidebar a[href="/dashboard"]').click()
@@ -478,7 +555,7 @@ async function run() {
     }
     assert.deepEqual(errors, [])
     assert.deepEqual(writes, [])
-    console.log('PASS pinned Overview panels and labels, recent-order preview and navigation, pinned record titles and tools, short and long order recap scrolling, rider keyboard selection and compact record layouts')
+    console.log('PASS pinned Overview rail tabs and recent-order labels, order preview and navigation, pinned record titles and tools, short and long order recap scrolling, rider keyboard selection and compact record layouts')
   } finally {
     await browser?.close()
     server.close()

@@ -7,7 +7,6 @@ import AdminProfileMenu from "./AdminProfileMenu.vue";
 import { formatAdminCode } from "./adminControlCopy";
 import AdminOrdersWorkspace from "./AdminOrdersWorkspace.vue";
 import AdminOrderAttentionNotifications from "./AdminOrderAttentionNotifications.vue";
-import AdminOrderQuickView from "./AdminOrderQuickView.vue";
 import AdminOverviewRail from "./AdminOverviewRail.vue";
 import { describeOrderSignals, readOrderQueue, type OrderQueuePage, type OrderQueueRow, type OrderSummary } from "./orderQueues";
 import AdminErrorBoundary from "./AdminErrorBoundary.vue";
@@ -309,6 +308,8 @@ const dashboardOrders = ref<OrderQueuePage>();
 const overviewOrderDeadline = ref<string>();
 const adminOrders = computed(() => dashboardOrders.value?.rows ?? []);
 const overviewSelection = ref<OrderQueueRow>();
+const overviewRailTab = ref<"attention" | "quick-view">("attention");
+const overviewQuickViewId = "overview-order-quick-view";
 const overviewList = ref<HTMLElement>();
 const viewAllOrders = ref<HTMLButtonElement>();
 const sectionLoading = ref(false);
@@ -619,6 +620,7 @@ const selectedMerchant = computed(
 function selectSection(section: SectionId, updateLocation = true) {
   dashboardQueue.value = null;
   overviewSelection.value = undefined;
+  overviewRailTab.value = "attention";
   catalogShop.value = undefined;
   workspaceLayer.value = null;
   workspaceReturnFocus = null;
@@ -1636,6 +1638,7 @@ function clearSession() {
   dashboardOrders.value = undefined;
   overviewOrderDeadline.value = undefined;
   overviewSelection.value = undefined;
+  overviewRailTab.value = "attention";
   ordersLoaded.value = false;
   directoryLoaded.value = { users: false, merchants: false };
   selectedMerchantId.value = "";
@@ -2098,12 +2101,14 @@ useVisibleDeadline(() => [overviewOrderDeadline.value], () => void loadOrders(),
 
 function previewOverviewOrder(order: OrderQueueRow, event: Event) {
   overviewSelection.value = order;
+  overviewRailTab.value = "quick-view";
   void revealStackedRecord(event);
 }
 
 async function closeOverviewOrder() {
   const orderId = overviewSelection.value?.id;
   overviewSelection.value = undefined;
+  overviewRailTab.value = "attention";
   await nextTick();
   if (activeSection.value !== "dashboard" || overviewSelection.value) return;
   const trigger = Array.from(overviewList.value?.querySelectorAll<HTMLButtonElement>(".overview-order-trigger") ?? [])
@@ -3585,8 +3590,8 @@ function onWorkspaceLocation() {
                         <td class="overview-order-action">
                           <button type="button" class="icon-button overview-order-trigger" :value="order.id"
                             :aria-label="t(`Preview order ${referenceText(order)}`, `Aperçu de la commande ${referenceText(order)}`)"
-                            :aria-expanded="overviewOrder?.id === order.id"
-                            :aria-controls="overviewOrder ? 'overview-order-quick-view' : undefined"
+                            :aria-expanded="overviewRailTab === 'quick-view' && overviewOrder?.id === order.id"
+                            :aria-controls="overviewQuickViewId"
                             @click.stop="previewOverviewOrder(order, $event)"
                           >
                             <AdminIcon name="arrow_forward" :size="16" />
@@ -3598,13 +3603,11 @@ function onWorkspaceLocation() {
                 </div>
               </section>
             </div>
-            <AdminOrderQuickView v-if="overviewOrder" id="overview-order-quick-view"
+            <AdminOverviewRail v-model:tab="overviewRailTab" :quick-view-id="overviewQuickViewId"
               :order="overviewOrder" :signals="overviewOrderSignals" :request="apiRequest"
-              :active="true" :online="browserOnline" @open="openOrder(overviewOrder)" @close="closeOverviewOrder"
-              @keydown.esc.stop="closeOverviewOrder" />
-            <AdminOverviewRail v-else :items="priorityActions" :has-oldest-order="Boolean(oldestPreparationOrder)"
+              :items="priorityActions" :has-oldest-order="Boolean(oldestPreparationOrder)"
               :can-add-merchant="Boolean(partnerReviewerId)" :online="browserOnline" :live="liveConnected" :last-sync="lastSyncLabel"
-              @queue="openDashboardQueue"
+              @open-order="openOrder" @close-order="closeOverviewOrder" @queue="openDashboardQueue"
               @open-oldest="oldestPreparationOrder && openService('orders', 'order-detail', { orderId: oldestPreparationOrder })"
               @dispatch="selectSection('deliveries')" @add-merchant="openMerchantOnboarding" />
             <article class="panel activity-panel">
