@@ -11,6 +11,7 @@ const assetTypes = { '.js': 'text/javascript', '.css': 'text/css', '.svg': 'imag
 const shopPath = '/api/admin/web/merchants/search'
 const catalogShopPath = '/api/admin/web/catalog/shops'
 const listingPath = '/api/admin/web/catalog/listings'
+const exportPath = '/api/admin/web/catalog/export'
 const productPath = '/api/catalog/products'
 const libraryPath = '/api/admin/web/catalog/packaged-items'
 const token = 'fixture-catalog-operations'
@@ -123,6 +124,17 @@ const server = http.createServer(async (req, res) => {
       activeListingCount: active.length,
       availableListingCount: active.filter(product => !product.outOfStock).length,
     })
+  }
+  if (pathname === exportPath) {
+    assert.deepEqual(query, {}, 'The export ignores active filters')
+    return json(catalogueListings().map(product => ({
+      reference: product.publicReference,
+      name: product.name,
+      category: product.category ?? null,
+      subcategory: product.subcategory ?? null,
+      status: product.status,
+      shopName: product.merchantName ?? null,
+    })))
   }
   if (pathname === catalogShopPath) {
     const rows = shops.map(shop => {
@@ -445,6 +457,29 @@ async function verify() {
       page.select('select[aria-label="Product category"]', 'grocery'),
     ])
     await waitForText(page, 'No shops found.')
+    await page.evaluate(() => {
+      const click = HTMLAnchorElement.prototype.click
+      HTMLAnchorElement.prototype.click = function () {
+        if (!this.download.endsWith('.svg')) return click.call(this)
+        window.catalogDownload = fetch(this.href).then(async response => ({
+          mime: response.headers.get('content-type'), name: this.download, source: await response.text(),
+        }))
+      }
+    })
+    await button(page, 'Export all listings (SVG)').click()
+    await waitForText(page, 'SVG generated for 7 listings.')
+    const downloaded = await page.evaluate(async () => {
+      const file = await window.catalogDownload
+      const svg = new DOMParser().parseFromString(file.source, 'image/svg+xml')
+      return { mime: file.mime, name: file.name, parsed: !svg.querySelector('parsererror'),
+        rows: [...svg.querySelectorAll('g[data-reference]')].map(row => [row.dataset.reference, row.textContent]) }
+    })
+    assert.match(downloaded.name, /^sequo-catalog-\d{4}-\d{2}-\d{2}\.svg$/)
+    assert.match(downloaded.mime, /^image\/svg\+xml/)
+    assert.equal(downloaded.parsed, true)
+    assert.equal(downloaded.rows.length, products.length)
+    assert.match(downloaded.rows.find(([id]) => id === unassignedActive.publicReference)[1], /Boîte Sequo/)
+    assert.match(downloaded.rows.find(([id]) => id === products[2].publicReference)[1], /ARCHIVED/)
     await button(page, 'Clear filters').click()
     await visibleRow(page, north.name)
 

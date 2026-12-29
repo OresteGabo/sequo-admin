@@ -3,6 +3,8 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch }
 import AdminCatalogShopFilter from './AdminCatalogShopFilter.vue'
 import AdminIcon from './AdminIcon.vue'
 import CopyableReference from './CopyableReference.vue'
+import { hasAdminAccess } from './adminPermissions'
+import { catalogSvg, readCatalogExport } from './catalogSvgExport'
 import { catalogCategoryTitle, catalogShopPath, parseCatalogOverview, parseCatalogShopPage,
   type CatalogOverview, type CatalogShop, type CatalogShopFilters, type CatalogShopStatus } from './adminCatalog'
 import type { AdminOperationsArea } from './adminOperationsRealtime'
@@ -56,6 +58,10 @@ const overview = ref<CatalogOverview>()
 const categories = ref<{ key: string; title: string }[]>([])
 const detailedShops = ref(false)
 const loading = ref(false)
+const exporting = ref(false)
+const exportedCount = ref<number>()
+const exportFailure = ref<() => string>()
+let mounted = true
 const retry = ref(0)
 const failure = ref<(() => string)>()
 let requestVersion = 0
@@ -92,6 +98,35 @@ const availability = computed(() => overview.value?.activeListingCount
   : '—')
 const categoryNames = computed(() => new Map(categories.value.map(entry => [entry.key, entry.title])))
 const formatCount = (value: number) => new Intl.NumberFormat(adminLanguage.value).format(value)
+
+async function exportCatalog() {
+  if (exporting.value || !hasAdminAccess(props.roles)) return
+  exporting.value = true
+  exportedCount.value = undefined
+  exportFailure.value = undefined
+  try {
+    const entries = readCatalogExport(await props.request<unknown>('/api/admin/web/catalog/export'))
+    if (!mounted || !props.active || !hasAdminAccess(props.roles)) return
+    const blob = new Blob([catalogSvg(entries, adminLanguage.value)], { type: 'image/svg+xml;charset=utf-8' })
+    const link = document.createElement('a')
+    const url = URL.createObjectURL(blob)
+    link.href = url
+    link.download = `sequo-catalog-${new Date().toISOString().slice(0, 10)}.svg`
+    document.body.append(link)
+    try {
+      link.click()
+      exportedCount.value = entries.length
+    } finally {
+      link.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    }
+  } catch (error) {
+    if (mounted) exportFailure.value = () => displayAdminError(error,
+      t('Could not export the catalog. Try again.', 'Impossible d’exporter le catalogue. Réessayez.'))
+  } finally {
+    if (mounted) exporting.value = false
+  }
+}
 
 function categoryName(key: string) {
   return catalogCategoryTitle(key, categoryNames.value.get(key))
@@ -227,7 +262,7 @@ async function load(quiet = false) {
   }
 }
 watch([view, filters, includeArchived, retry, () => props.refreshKey, () => props.active], () => { void load() }, { immediate: true })
-onBeforeUnmount(() => { requestVersion++ })
+onBeforeUnmount(() => { mounted = false; requestVersion++ })
 function shouldRefresh(areas: ReadonlySet<AdminOperationsArea>) {
   return props.active && !needsSearch.value && (browsing.value
     ? areas.has('MERCHANTS') || areas.has('USERS') : areas.has('CATALOG') || areas.has('MERCHANTS'))
@@ -263,20 +298,31 @@ defineExpose({ shouldRefresh, refreshVisible, library })
       </div>
     </dl>
 
-    <nav class="catalog-views" :aria-label="t('Catalog views', 'Vues du catalogue')">
-      <button type="button" class="text-button" :aria-current="browsing || shop ? 'page' : undefined"
-        @click="openView({ kind: 'shops' })">
-        {{ t('Shops', 'Boutiques') }}<span v-if="overview" aria-hidden="true">({{ formatCount(overview.shopCount) }})</span>
+    <div class="catalog-toolbar">
+      <nav class="catalog-views" :aria-label="t('Catalog views', 'Vues du catalogue')">
+        <button type="button" class="text-button" :aria-current="browsing || shop ? 'page' : undefined"
+          @click="openView({ kind: 'shops' })">
+          {{ t('Shops', 'Boutiques') }}<span v-if="overview" aria-hidden="true">({{ formatCount(overview.shopCount) }})</span>
+        </button>
+        <button type="button" class="text-button" :aria-current="finding ? 'page' : undefined"
+          @click="openView({ kind: 'search' })">{{ t('Find a product', 'Trouver un produit') }}</button>
+        <button type="button" class="text-button" :aria-current="unassigned ? 'page' : undefined"
+          @click="openView({ kind: 'unassigned' })">
+          {{ t('Listings without a shop', 'Produits sans boutique') }}<span v-if="overview" aria-hidden="true">({{ formatCount(overview.unassignedListingCount) }})</span>
+        </button>
+        <button type="button" class="text-button" :aria-current="library ? 'page' : undefined"
+          @click="openView({ kind: 'library' })">{{ t('Product Library', 'Bibliothèque de produits') }}</button>
+      </nav>
+      <button v-if="hasAdminAccess(roles)" type="button" class="secondary catalog-export" :disabled="exporting"
+        @click="exportCatalog">
+        <AdminIcon name="download" :size="16" />
+        {{ exporting ? t('Preparing SVG…', 'Préparation du SVG…') : t('Export all listings (SVG)', 'Exporter toutes les offres (SVG)') }}
       </button>
-      <button type="button" class="text-button" :aria-current="finding ? 'page' : undefined"
-        @click="openView({ kind: 'search' })">{{ t('Find a product', 'Trouver un produit') }}</button>
-      <button type="button" class="text-button" :aria-current="unassigned ? 'page' : undefined"
-        @click="openView({ kind: 'unassigned' })">
-        {{ t('Listings without a shop', 'Produits sans boutique') }}<span v-if="overview" aria-hidden="true">({{ formatCount(overview.unassignedListingCount) }})</span>
-      </button>
-      <button type="button" class="text-button" :aria-current="library ? 'page' : undefined"
-        @click="openView({ kind: 'library' })">{{ t('Product Library', 'Bibliothèque de produits') }}</button>
-    </nav>
+    </div>
+    <p v-if="exportFailure" class="error-text catalog-export-status" role="alert">{{ exportFailure() }}</p>
+    <p v-else-if="exportedCount !== undefined" class="subtle catalog-export-status" role="status">
+      {{ t(`SVG generated for ${formatCount(exportedCount)} listings.`, `SVG généré pour ${formatCount(exportedCount)} offres.`) }}
+    </p>
 
     <ProductLibraryWorkspace v-if="libraryVisited" v-show="library" :request="request" :request-photo="requestLibraryPhoto"
       :roles="roles" :active="active && library" :refresh-key="refreshKey" />
@@ -475,6 +521,10 @@ defineExpose({ shouldRefresh, refreshVisible, library })
   font-variant-numeric: tabular-nums;
 }
 .catalog-metric-note { flex-basis: 100%; margin: 0; color: var(--muted); font-size: .75rem; }
+.catalog-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; min-width: 0; }
+.catalog-toolbar .catalog-views { flex: 1 1 33rem; min-width: 0; }
+.catalog-export { margin-inline-start: auto; }
+.catalog-export-status { margin: 0; }
 .catalog-views {
   display: flex;
   align-items: stretch;
