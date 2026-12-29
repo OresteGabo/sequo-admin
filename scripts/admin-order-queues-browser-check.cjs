@@ -15,6 +15,9 @@ assert.ok(['both', 'chromium', 'webkit'].includes(mode), `Unrecognized browser e
 const base = 'http://127.0.0.1:39188'
 const token = 'fixture-order-queue-operator'
 const topic = '/topic/admin/operations/changes'
+const cancellationId = 'fixture-cancellation'
+const cancellationReason = 'The merchant cannot prepare this parcel.'
+const fixtureProduct = 'Fixture cotton shirt'
 const mimeTypes = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png' }
 const ids = {
   delivered: 'C00-000-1TV',
@@ -52,14 +55,19 @@ function isAttention({ queueSignals }) {
   return queueSignals.some(signal => signal.reason === 'DELIVERY_PROBLEM' || (signal.dueAt && Date.parse(signal.dueAt) <= Date.now()))
 }
 async function installFixture(page, { deadline = false } = {}) {
+  const preparationOrder = order('preparation', [{ reason: 'PREPARATION', since: ago(100), dueAt: ago(75) }], 100)
+  const cancellationAt = ago(5)
   const orders = [
     order('delivered', [], 10),
     order('awaiting', [{ reason: 'MERCHANT_RESPONSE', since: ago(9), dueAt: deadline ? new Date(Date.now() + 4000).toISOString() : readyBy(120) }], 20),
     order('delivery', [{ reason: 'DELIVERY_PROBLEM', since: ago(40), dueAt: null }], 40),
-    order('preparation', [{ reason: 'PREPARATION', since: ago(100), dueAt: ago(75) }], 100),
+    preparationOrder,
   ]
   const requests = []
   const writes = []
+  const detailReads = []
+  let reviewStatus = 'OPEN'
+  let reviewReads = 0
   let connection
   let gate
   let messageId = 0
@@ -124,14 +132,49 @@ async function installFixture(page, { deadline = false } = {}) {
       })
     }
     if (pathname === '/api/admin/web/orders') return json(orders)
+    if (pathname === `/api/merchant/sub-orders/cancellation-operations/${cancellationId}`) {
+      reviewReads++
+      const open = reviewStatus === 'OPEN'
+      return json({
+        id: cancellationId,
+        orderId: preparationOrder.id,
+        orderReference: ids.preparation,
+        outcome: 'REVIEW_REQUESTED',
+        requestedReason: cancellationReason,
+        createdAt: cancellationAt,
+        reviewStatus,
+        availableReviewDecisions: open ? ['CONTINUE_FULFILLMENT'] : [],
+        reviewResolution: open ? null : { decision: reviewStatus, reason: 'Stock confirmed.', reviewedAt: ago(1) },
+      })
+    }
+    if (pathname === '/api/merchant/sub-orders' || pathname === '/api/merchant/sub-orders/cancellation-operations') {
+      return json([])
+    }
     if (pathname.startsWith('/api/admin/web/orders/')) {
       const selected = orders.find(item => pathname.endsWith(`/${item.id}`))
-      return selected ? json({ order: selected, lines: [], history: [], snapshotState: 'RECORDED' }) : json({}, 404)
+      if (!selected) return json({}, 404)
+      detailReads.push(selected.id)
+      const preparation = selected === preparationOrder
+      return json({
+        order: selected,
+        lines: preparation ? [{
+          id: 'fixture-line', productName: fixtureProduct, sellerName: 'Fixture shop',
+          quantity: 1, unitPriceCfa: 1600, lineTotalCfa: 1600, category: 'GENERAL_GOODS',
+        }] : [],
+        history: preparation ? [{
+          id: 'fixture-cancellation-event', eventType: 'MERCHANT_CANCELLATION_REVIEW_REQUESTED',
+          sourceType: 'MERCHANT_CANCELLATION', sourceId: cancellationId, createdAt: cancellationAt,
+        }] : [],
+        snapshotState: 'RECORDED',
+      })
     }
     return json({}, 404)
   })
   return {
-    requests, writes, orders,
+    requests, writes, orders, detailReads,
+    get reviewReads() { return reviewReads },
+    recordReviewDecision() { reviewStatus = 'CONTINUE_FULFILLMENT' },
+    reopenReview() { reviewStatus = 'OPEN' },
     connected: () => Boolean(connection),
     failNextRead() { failNextRead = true },
     send(areas) {
@@ -224,13 +267,89 @@ async function exerciseOrders(page) {
   await viewDetails.press('Enter')
   const detail = page.getByRole('region', { name: /order information/i })
   await detail.getByText(ids.preparation).waitFor()
+  const tools = page.getByRole('combobox', { name: 'Order tools', exact: true })
+  const orderTools = [
+    ['order-detail', 'Order lines, destination and history'],
+    ['orders', 'Customer orders'],
+    ['merchant-orders', 'Merchant preparation'],
+    ['merchant-order-detail', 'Merchant order detail'],
+    ['merchant-handoff-status', 'Merchant handoff status'],
+    ['merchant-cancellation-operations', 'Merchant cancellations and reviews'],
+    ['merchant-cancellation-case', 'Merchant cancellation case'],
+    ['merchant-escalations', 'Preparation escalations'],
+  ]
+  assert.deepEqual(await tools.locator('option:not([disabled])').evaluateAll(options =>
+    options.map(option => [option.value, option.textContent.trim()])), orderTools)
+  for (const [id, label] of orderTools.slice(1)) {
+    await tools.selectOption(id)
+    await page.locator('.control-workspace').getByRole('heading', { name: label, exact: true }).waitFor()
+  }
+  await tools.selectOption('order-detail')
+  await detail.getByText(ids.preparation).waitFor()
+
+  const lookup = page.getByText('Look up another order', { exact: true })
+  const referenceInput = page.getByRole('textbox', { name: 'Order reference', exact: true })
+  const loadOrder = page.getByRole('button', { name: 'Load order', exact: true })
+  await lookup.click()
+  await referenceInput.fill(ids.awaiting)
+  await until(() => loadOrder.isEnabled(), 'Another order should be loadable by its public reference')
+  const beforeRefresh = fx.detailReads.length
+  await detail.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await until(() => fx.detailReads.length > beforeRefresh, 'Refresh should reload the displayed order')
+  assert.equal(fx.detailReads.at(-1), fx.orders[3].id, 'A draft lookup does not change the order being refreshed')
+  await loadOrder.click()
+  await detail.getByText(ids.awaiting).waitFor()
+  await lookup.click()
+  await page.getByRole('checkbox', { name: 'Look up by an older identifier' }).check()
+  await referenceInput.fill(fx.orders[3].id)
+  await loadOrder.click()
+  await detail.getByText(ids.preparation).waitFor()
+  await detail.getByText('Cancellation review', { exact: true }).waitFor()
+  const review = detail.getByRole('button', { name: 'Review cancellation', exact: true })
+  await review.waitFor()
+
+  assert.equal(await page.getByText('Load records', { exact: true }).count(), 0, 'Loaded order details do not repeat the lookup')
+  const overview = detail.getByRole('tab', { name: 'Overview', exact: true })
+  const items = detail.getByRole('tab', { name: /^Items\s*\(1\)$/i })
+  await overview.focus()
+  await page.keyboard.press('ArrowRight')
+  assert.ok(await selected(items), 'Order detail tabs support the arrow keys')
+  await detail.getByText(fixtureProduct, { exact: true }).waitFor()
+  const itemSearch = detail.getByRole('searchbox', { name: 'Find an item or event' })
+  await itemSearch.fill('not a matching item')
+  await detail.getByText('No items match your search.', { exact: true }).waitFor()
+  await itemSearch.fill('')
+  await detail.getByText(fixtureProduct, { exact: true }).waitFor()
+  await overview.click()
+
+  await review.click()
+  await page.getByText('Reason for request', { exact: true }).waitFor()
+  await page.getByText(cancellationReason, { exact: true }).waitFor()
+
+  const previousReviewReads = fx.reviewReads
+  fx.recordReviewDecision()
+  await page.getByRole('button', { name: /^back to order$/i }).click()
+  await detail.getByText(ids.preparation).waitFor()
+  await until(() => fx.reviewReads > previousReviewReads, 'The order should reload the review after returning from the case')
+  await review.waitFor({ state: 'hidden' })
   await page.getByRole('button', { name: /back to orders/i }).click()
   await row(page, 'preparation').waitFor()
   assert.equal(await row(page, 'preparation').getAttribute('aria-current'), 'true', 'Returning from details preserves the selected row')
   assert.ok(await selected(all), 'Returning from details preserves the selected tab')
   assert.match(await page.getByRole('navigation', { name: /order pages/i }).innerText(), /page 2/i, 'Returning from details preserves the page')
   assert.equal(await viewDetails.evaluate(node => node === document.activeElement), true, 'Returning from details restores focus to the opener')
-  assert.deepEqual(fx.writes, [], 'Queue reads never change business records')
+
+  fx.reopenReview()
+  await page.getByRole('button', { name: 'Order tools', exact: true }).click()
+  await tools.selectOption('order-detail')
+  await referenceInput.fill(ids.preparation)
+  await until(() => loadOrder.isEnabled(), 'Direct order lookup works when reached only through the tool chooser')
+  await loadOrder.click()
+  await review.click()
+  await page.getByText(cancellationReason, { exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Back to order', exact: true }).click()
+  await detail.getByText(ids.preparation).waitFor()
+  assert.deepEqual(fx.writes, [], 'Order navigation and review reads never change business records')
 }
 
 async function exerciseDeadline(page) {
@@ -289,7 +408,7 @@ async function run(engine) {
         throw new Error(`${engine.name()} ${test.name}: ${error.message}\n${(await page.locator('body').innerText()).slice(0, 3300)}`, { cause: error })
       } finally { await page.close() }
     }
-    console.log(`PASS ${engine.name() === 'chromium' ? 'Chrome' : 'WebKit'}: Orders queues, keyboard tabs, reference search, details, live changes, elapsed deadlines, safe refresh errors, and French copy`)
+    console.log(`PASS ${engine.name() === 'chromium' ? 'Chrome' : 'WebKit'}: Orders queues, keyboard tabs, reference search, details, cancellation review, live changes, elapsed deadlines, safe refresh errors, and French copy`)
   } finally { await browser.close() }
 }
 

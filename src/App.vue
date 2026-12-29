@@ -74,7 +74,7 @@ type Section = {
 };
 
 type WorkspaceLayer =
-  | { kind: "controls"; control?: string; values?: Record<string, unknown>; deliveryMission?: string }
+  | { kind: "controls"; control?: string; values?: Record<string, unknown>; deliveryMission?: string; returnOrderId?: string }
   | { kind: "user-account"; userId: string; pane: "access" | "profile" }
   | { kind: "merchant-support-offer"; mode: "library" | "custom"; shop: MerchantShopSummary & { reference: string } }
   | { kind: "catalog-rider-record"; category: "catalog" | "riders"; id: string; name: string; userId?: string; merchantName?: string; initialPane?: RiderRosterPane | "options" }
@@ -2248,7 +2248,19 @@ const workspaceToolsLabel = computed(() => {
   }
 });
 
+const orderDetailLayer = computed(() => workspaceLayer.value?.kind === "controls" && workspaceLayer.value.control === "order-detail");
+
+function openOrderCancellationReview(operationId: string, orderId: string) {
+  if (activeSection.value !== "orders" || workspaceLayer.value?.kind !== "controls" ||
+      serviceControls.value?.activeControlId !== "order-detail") return;
+  showWorkspaceLayer({
+    kind: "controls", control: "merchant-cancellation-case", values: { operationId }, returnOrderId: orderId,
+  });
+}
+
 const workspaceBackLabel = computed(() => {
+  if (workspaceLayer.value?.kind === "controls" && workspaceLayer.value.returnOrderId)
+    return t("Back to order", "Retour à la commande");
   if (activeSection.value === "deliveries") return t("Back to deliveries", "Retour aux livraisons");
   return t(`Back to ${active.value.label.toLowerCase()}`, `Retour · ${w(active.value.label)}`);
 });
@@ -2279,6 +2291,8 @@ const workspaceLayerTitle = computed(() => {
     return t("Payment provider status", "État des prestataires de paiement");
   if (layer?.kind === "controls" && layer.deliveryMission) return t("Delivery details", "Détail de la livraison");
   if (layer?.kind === "controls" && layer.control === "order-detail") return t("Order details", "Détail de la commande");
+  if (layer?.kind === "controls" && layer.control === "merchant-cancellation-case")
+    return t("Merchant cancellation case", "Dossier d’annulation du commerçant");
   if (layer?.kind === "controls" && layer.control === "delivery-price-management") return t("Manage delivery pricing", "Gérer les tarifs de livraison");
   return workspaceToolsLabel.value;
 });
@@ -2363,7 +2377,12 @@ function openPaymentSession(checkoutId: string) {
 }
 
 function closeWorkspaceLayer() {
-  if (!workspaceLayer.value || workspaceWorking.value) return;
+  const layer = workspaceLayer.value;
+  if (!layer || workspaceWorking.value) return;
+  if (layer.kind === "controls" && layer.returnOrderId) {
+    showWorkspaceLayer({ kind: "controls", control: "order-detail", values: { orderId: layer.returnOrderId } });
+    return;
+  }
   const trigger = workspaceReturnFocus;
   const section = activeSection.value;
   workspaceLayer.value = null;
@@ -4035,7 +4054,7 @@ function onWorkspaceLocation() {
               <button type="button" class="secondary" :disabled="workspaceWorking" @click="closeWorkspaceLayer">
                 <AdminIcon class="workspace-back-icon" name="chevron_right" :size="16" />{{ workspaceBackLabel }}
               </button>
-              <h1 id="workspace-layer-title" ref="workspaceLayerHeading" tabindex="-1">{{ workspaceLayerTitle }}</h1>
+              <h1 id="workspace-layer-title" ref="workspaceLayerHeading" tabindex="-1" :class="{ 'sr-only': orderDetailLayer }">{{ workspaceLayerTitle }}</h1>
             </header>
             <AdminErrorBoundary :reset-key="workspaceLayerKey" @retry="refreshWorkspace">
             <OperationsControlPanel
@@ -4052,6 +4071,7 @@ function onWorkspaceLocation() {
               :delivery-mission="workspaceLayer.deliveryMission"
               tool-layer
               @changed="onControlChanged"
+              @order-cancellation-opened="openOrderCancellationReview"
             />
             <template v-else-if="workspaceLayer.kind === 'merchant-support-offer' && currentUser">
               <MerchantSupportLibraryOffer v-if="workspaceLayer.mode === 'library'"

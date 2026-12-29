@@ -59,7 +59,11 @@ const props = defineProps<{
   recordValues?: AdminControlValues;
   openRecords?: boolean;
 }>();
-const emit = defineEmits<{ changed: []; recordOpened: [row: Record<string, unknown>] }>();
+const emit = defineEmits<{
+  changed: [];
+  recordOpened: [row: Record<string, unknown>];
+  orderCancellationOpened: [operationId: string, orderId: string];
+}>();
 const scopedServices = computed(() => adminControlCatalog.filter(control =>
   control.group === props.category && (!props.controlIds || props.controlIds.includes(control.id))));
 const services = computed(() => scopedServices.value.filter(control => permitsControlRole(control, props.roles)));
@@ -94,6 +98,17 @@ const notice = computed(() => noticeMessage.value?.() ?? "");
 const search = ref("");
 const isRecordView = computed(() => scopedRecord.value || selected.value?.read?.shape === "record");
 const isOrderDetail = computed(() => selected.value?.id === "order-detail");
+const showOrderRecord = computed(() => isOrderDetail.value && Boolean(selectedRecord.value));
+const cancellationCase = adminControlCatalog.find(item => item.id === "merchant-cancellation-case");
+const canReadCancellation = computed(() => Boolean(cancellationCase && permitsControlRole(cancellationCase, props.roles)));
+const canDecideCancellation = computed(() => cancellationCase?.actions.some(
+  item => item.id === "resolve-cancellation" && permitsControlRole(item, props.roles),
+) ?? false);
+function openOrderCancellation(operationId: string) {
+  if (!selectedRecord.value || !canReadCancellation.value || working.value) return;
+  const orderId = readAt(selectedRecord.value, "order.id");
+  if (typeof orderId === "string" && orderId) emit("orderCancellationOpened", operationId, orderId);
+}
 const isNegotiationOverview = computed(() => selected.value?.id === "negotiation-oversight");
 const isActivityHistory = computed(() => selected.value?.id === "activity-journal");
 const isNotificationInbox = computed(() => selected.value?.id === "notification-inbox");
@@ -188,9 +203,12 @@ const needsActionReason = computed(() => reasonSuggestions.value.length > 0 && !
 const readFields = computed(() => props.recordId ? [] : selected.value?.read?.fields?.filter((field) => !boundField(field.name)) ?? []);
 const orderInputId = useId();
 const orderReferenceInput = ref<InstanceType<typeof AdminReferenceInput> | null>(null);
+const draftOrderId = ref("");
 const orderLookup = computed(() => isOrderDetail.value ? readFields.value.find(field => field.name === "orderId") : undefined);
 function submitOrderLookup() {
-  if (orderReferenceInput.value?.referenceReady && readValues.orderId) void refresh();
+  if (!orderReferenceInput.value?.referenceReady || !draftOrderId.value || loading.value || working.value) return;
+  readValues.orderId = draftOrderId.value;
+  void refresh();
 }
 const negotiationMerchantId = useId();
 const negotiationLimitId = useId();
@@ -1008,6 +1026,7 @@ function activateService(service?: AdminControlDescriptor) {
   clearReadSnapshot();
   requestedPath = undefined;
   search.value = "";
+  draftOrderId.value = "";
   readErrorMessage.value = null;
   errorMessage.value = null;
   noticeMessage.value = null;
@@ -1168,8 +1187,9 @@ defineExpose({ refresh, refreshQuietly, openControl, working, activeControlId })
         {{ services.length === 1 ? t('workspace', 'espace de gestion') : t('workspaces', 'espaces de gestion') }}</span
       >
     </div>
-    <label v-if="toolLayer && !deliveryMission && services.length > 1" class="workspace-tool-picker">
-      {{ t('Choose a tool', 'Choisir un outil') }}
+    <label v-if="toolLayer && !deliveryMission && services.length > 1" class="workspace-tool-picker"
+      :class="{ 'workspace-tool-picker--orders': category === 'orders' }">
+      <span>{{ category === 'orders' ? t('Order tools', 'Outils de commande') : t('Choose a tool', 'Choisir un outil') }}</span>
       <select :value="selected?.id ?? ''" :disabled="working"
         @change="selectedId = ($event.target as HTMLSelectElement).value">
         <option value="" disabled>{{ t('Select a tool…', 'Sélectionner un outil…') }}</option>
@@ -1203,8 +1223,8 @@ defineExpose({ refresh, refreshQuietly, openControl, working, activeControlId })
         ><AdminIcon name="chevron_right" :size="16" />
       </button>
     </div>
-    <article v-if="selected" ref="workspacePanel" class="panel control-workspace">
-      <div v-if="!actionOnly" class="panel-heading">
+    <article v-if="selected" ref="workspacePanel" class="control-workspace" :class="showOrderRecord ? 'order-control-workspace' : 'panel'">
+      <div v-if="!actionOnly && !showOrderRecord" class="panel-heading">
         <div>
           <h3>
             <CopyableReference v-if="deliveryMission && selectedRecord" plain :reference="referenceText(selectedRecord, 'id', '')"
@@ -1238,20 +1258,23 @@ defineExpose({ refresh, refreshQuietly, openControl, working, activeControlId })
         </p>
       </div>
       <template v-else>
-        <form v-if="orderLookup" class="control-filter-grid order-lookup" @submit.prevent="submitOrderLookup">
-          <label :for="orderInputId">{{ t('Order reference', 'Référence de la commande') }}</label>
-          <AdminReferenceInput
-            ref="orderReferenceInput"
-            v-model="readValues[orderLookup.name]"
-            class="order-lookup-reference"
-            :input-id="orderInputId"
-            :field="orderLookup"
-            :request="request"
-          />
-          <button type="submit" class="secondary" :disabled="loading || !readValues.orderId || !orderReferenceInput?.referenceReady">
-            <AdminIcon name="search" :size="16" />{{ t('Load order', 'Charger la commande') }}
-          </button>
-        </form>
+        <details v-if="orderLookup" class="order-lookup-disclosure" :open="!showOrderRecord">
+          <summary v-show="showOrderRecord">{{ t('Look up another order', 'Rechercher une autre commande') }}</summary>
+          <form class="control-filter-grid order-lookup" @submit.prevent="submitOrderLookup">
+            <label :for="orderInputId">{{ t('Order reference', 'Référence de la commande') }}</label>
+            <AdminReferenceInput
+              ref="orderReferenceInput"
+              v-model="draftOrderId"
+              class="order-lookup-reference"
+              :input-id="orderInputId"
+              :field="orderLookup"
+              :request="request"
+            />
+            <button type="submit" class="secondary" :disabled="loading || working || !draftOrderId || !orderReferenceInput?.referenceReady">
+              <AdminIcon name="search" :size="16" />{{ t('Load order', 'Charger la commande') }}
+            </button>
+          </form>
+        </details>
         <form v-else-if="negotiationLookup && !actionOnly" class="control-filter-grid negotiation-lookup" @submit.prevent="refresh">
           <label :for="negotiationMerchantId" class="negotiation-merchant-label">
             {{ t('Merchant reference (optional)', 'Référence du commerçant (facultative)') }}
@@ -1280,7 +1303,7 @@ defineExpose({ refresh, refreshQuietly, openControl, working, activeControlId })
           </button>
         </form>
         <form
-          v-else-if="!actionOnly && !deliveryMission && !isActivityHistory && readFields.length"
+          v-else-if="!actionOnly && !showOrderRecord && !deliveryMission && !isActivityHistory && readFields.length"
           v-show="!isNotificationInbox || inboxFiltersOpen"
           :id="isNotificationInbox ? 'notification-inbox-filters' : undefined"
           class="control-filter-grid"
@@ -1405,7 +1428,10 @@ defineExpose({ refresh, refreshQuietly, openControl, working, activeControlId })
           <span class="loader" />{{ t('Loading current records…', 'Chargement des dossiers actuels…') }}
         </div>
         <template v-else-if="isOrderDetail">
-          <AdminOrderDetails v-if="selectedRecord" :record="selectedRecord" />
+          <AdminOrderDetails v-if="selectedRecord" :record="selectedRecord" :request="request"
+            :can-read-cancellation="canReadCancellation" :can-decide-cancellation="canDecideCancellation"
+            :refreshing="refreshing" :refresh-failed="refreshFailed" :last-read-time="lastReadTime"
+            @refresh="refresh" @review-cancellation="openOrderCancellation" />
           <p v-else-if="!error" class="subtle">
             {{ t('Enter an order reference to see its details.', 'Saisissez une référence pour voir le détail de la commande.') }}
           </p>
@@ -1824,6 +1850,7 @@ defineExpose({ refresh, refreshQuietly, openControl, working, activeControlId })
 </template>
 
 <style scoped>
+.order-control-workspace { padding: 0; }
 .record-refresh { display: flex; gap: .6rem; align-items: center; }
 .catalog-delivery-inline { grid-column: 1 / -1; }
 .record-entry-list { margin: 0; padding-inline-start: 1.15rem; }
@@ -1834,6 +1861,21 @@ defineExpose({ refresh, refreshQuietly, openControl, working, activeControlId })
 .workspace-tool-picker {
   width: min(100%, 420px);
   margin-bottom: 12px;
+}
+.workspace-tool-picker--orders {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  width: 100%;
+}
+.workspace-tool-picker--orders select { min-width: 0; width: min(100%, 290px); }
+.order-lookup-disclosure > summary {
+  width: fit-content;
+  margin-bottom: 8px;
+  color: var(--ink-soft);
+  font-size: 12px;
+  cursor: pointer;
 }
 .activity-pagination {
   display: flex;
