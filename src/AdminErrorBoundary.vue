@@ -53,6 +53,7 @@ function retry() {
     <button ref="retryButton" class="secondary" type="button" @click="retry">
       <AdminIcon name="refresh" :size="16" />{{ t('Try again', 'Réessayer') }}
     </button>
+    <slot name="error-actions" />
   </section>
   <BoundaryContent v-else><slot /></BoundaryContent>
 </template>

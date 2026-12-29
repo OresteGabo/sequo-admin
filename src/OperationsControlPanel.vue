@@ -14,6 +14,7 @@ import { adminLanguage, formatAdminDateTime, t } from "./adminLocale";
 import { formatAdminCode, formatAdminNotification, translateAdminControlCopy } from "./adminControlCopy";
 import AdminReferenceInput from "./AdminReferenceInput.vue";
 import AdminOrderDetails from "./AdminOrderDetails.vue";
+import AdminOrderLookup from "./AdminOrderLookup.vue";
 import AdminDeliveryJourney from "./AdminDeliveryJourney.vue";
 import AdminRecordSections from "./AdminRecordSections.vue";
 import { actionResultDetails, adminRecordDetails, type DisplayFact, type DisplaySection, type RecordFormat, type RecordSection } from "./adminRecordDetails";
@@ -201,13 +202,10 @@ const permissionNotice = computed(() => {
 const reasonSuggestions = computed(() => adminReasonSuggestions(selected.value?.id, action.value?.id));
 const needsActionReason = computed(() => reasonSuggestions.value.length > 0 && !String(actionValues.reason ?? '').trim());
 const readFields = computed(() => props.recordId ? [] : selected.value?.read?.fields?.filter((field) => !boundField(field.name)) ?? []);
-const orderInputId = useId();
-const orderReferenceInput = ref<InstanceType<typeof AdminReferenceInput> | null>(null);
-const draftOrderId = ref("");
 const orderLookup = computed(() => isOrderDetail.value ? readFields.value.find(field => field.name === "orderId") : undefined);
-function submitOrderLookup() {
-  if (!orderReferenceInput.value?.referenceReady || !draftOrderId.value || loading.value || working.value) return;
-  readValues.orderId = draftOrderId.value;
+function submitOrderLookup(orderId: string) {
+  if (!orderId || loading.value || working.value) return;
+  readValues.orderId = orderId;
   void refresh();
 }
 const negotiationMerchantId = useId();
@@ -1026,7 +1024,6 @@ function activateService(service?: AdminControlDescriptor) {
   clearReadSnapshot();
   requestedPath = undefined;
   search.value = "";
-  draftOrderId.value = "";
   readErrorMessage.value = null;
   errorMessage.value = null;
   noticeMessage.value = null;
@@ -1170,7 +1167,7 @@ defineExpose({ refresh, refreshQuietly, openControl, working, activeControlId })
 
 <template>
   <section
-    v-if="services.length || toolPermissionBlocked"
+    v-if="services.length || toolPermissionBlocked || $slots['order-navigation']"
     class="operations-controls"
     :aria-label="t('Service controls', 'Commandes opérationnelles')"
   >
@@ -1187,17 +1184,21 @@ defineExpose({ refresh, refreshQuietly, openControl, working, activeControlId })
         {{ services.length === 1 ? t('workspace', 'espace de gestion') : t('workspaces', 'espaces de gestion') }}</span
       >
     </div>
-    <label v-if="toolLayer && !deliveryMission && services.length > 1" class="workspace-tool-picker"
-      :class="{ 'workspace-tool-picker--orders': category === 'orders' }">
-      <span>{{ category === 'orders' ? t('Order tools', 'Outils de commande') : t('Choose a tool', 'Choisir un outil') }}</span>
-      <select :value="selected?.id ?? ''" :disabled="working"
-        @change="selectedId = ($event.target as HTMLSelectElement).value">
-        <option value="" disabled>{{ t('Select a tool…', 'Sélectionner un outil…') }}</option>
-        <option v-for="service in services" :key="service.id" :value="service.id">
-          {{ controlCopy(service.label) }}{{ service.supported ? '' : t(' · unavailable', ' · indisponible') }}
-        </option>
-      </select>
-    </label>
+    <div v-if="$slots['order-navigation'] || (toolLayer && !deliveryMission && services.length > 1)"
+      :class="{ 'order-workspace-navigation': $slots['order-navigation'] }">
+      <slot name="order-navigation" />
+      <label v-if="toolLayer && !deliveryMission && services.length > 1" class="workspace-tool-picker"
+        :class="{ 'workspace-tool-picker--orders': category === 'orders' }">
+        <span>{{ category === 'orders' ? t('Order tools', 'Outils de commande') : t('Choose a tool', 'Choisir un outil') }}</span>
+        <select :value="selected?.id ?? ''" :disabled="working"
+          @change="selectedId = ($event.target as HTMLSelectElement).value">
+          <option value="" disabled>{{ t('Select a tool…', 'Sélectionner un outil…') }}</option>
+          <option v-for="service in services" :key="service.id" :value="service.id">
+            {{ controlCopy(service.label) }}{{ service.supported ? '' : t(' · unavailable', ' · indisponible') }}
+          </option>
+        </select>
+      </label>
+    </div>
     <div
       v-else-if="services.length && !toolLayer && !deliveryMission"
       class="control-services"
@@ -1258,23 +1259,8 @@ defineExpose({ refresh, refreshQuietly, openControl, working, activeControlId })
         </p>
       </div>
       <template v-else>
-        <details v-if="orderLookup" class="order-lookup-disclosure" :open="!showOrderRecord">
-          <summary v-show="showOrderRecord">{{ t('Look up another order', 'Rechercher une autre commande') }}</summary>
-          <form class="control-filter-grid order-lookup" @submit.prevent="submitOrderLookup">
-            <label :for="orderInputId">{{ t('Order reference', 'Référence de la commande') }}</label>
-            <AdminReferenceInput
-              ref="orderReferenceInput"
-              v-model="draftOrderId"
-              class="order-lookup-reference"
-              :input-id="orderInputId"
-              :field="orderLookup"
-              :request="request"
-            />
-            <button type="submit" class="secondary" :disabled="loading || working || !draftOrderId || !orderReferenceInput?.referenceReady">
-              <AdminIcon name="search" :size="16" />{{ t('Load order', 'Charger la commande') }}
-            </button>
-          </form>
-        </details>
+        <AdminOrderLookup v-if="orderLookup && !showOrderRecord" :field="orderLookup" :request="request"
+          :disabled="loading || working" @submit="submitOrderLookup" />
         <form v-else-if="negotiationLookup && !actionOnly" class="control-filter-grid negotiation-lookup" @submit.prevent="refresh">
           <label :for="negotiationMerchantId" class="negotiation-merchant-label">
             {{ t('Merchant reference (optional)', 'Référence du commerçant (facultative)') }}
@@ -1431,7 +1417,12 @@ defineExpose({ refresh, refreshQuietly, openControl, working, activeControlId })
           <AdminOrderDetails v-if="selectedRecord" :record="selectedRecord" :request="request"
             :can-read-cancellation="canReadCancellation" :can-decide-cancellation="canDecideCancellation"
             :refreshing="refreshing" :refresh-failed="refreshFailed" :last-read-time="lastReadTime"
-            @refresh="refresh" @review-cancellation="openOrderCancellation" />
+            @refresh="refresh" @review-cancellation="openOrderCancellation">
+            <template v-if="orderLookup" #lookup>
+              <AdminOrderLookup :field="orderLookup" :request="request" :disabled="loading || working"
+                compact @submit="submitOrderLookup" />
+            </template>
+          </AdminOrderDetails>
           <p v-else-if="!error" class="subtle">
             {{ t('Enter an order reference to see its details.', 'Saisissez une référence pour voir le détail de la commande.') }}
           </p>
@@ -1862,20 +1853,34 @@ defineExpose({ refresh, refreshQuietly, openControl, working, activeControlId })
   width: min(100%, 420px);
   margin-bottom: 12px;
 }
+.order-workspace-navigation {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 18px;
+  margin-bottom: 12px;
+}
+.order-workspace-navigation :slotted(.order-workspace-back) {
+  min-height: 34px;
+  padding: 5px 9px;
+}
 .workspace-tool-picker--orders {
   display: flex;
+  flex: 0 1 auto;
   align-items: center;
-  justify-content: flex-end;
   gap: 8px;
-  width: 100%;
-}
-.workspace-tool-picker--orders select { min-width: 0; width: min(100%, 290px); }
-.order-lookup-disclosure > summary {
-  width: fit-content;
-  margin-bottom: 8px;
-  color: var(--ink-soft);
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
   font-size: 12px;
-  cursor: pointer;
+}
+.workspace-tool-picker--orders select { min-width: 0; width: min(290px, 100%); min-height: 34px; }
+.workspace-tool-picker--orders span { flex: 0 0 auto; }
+@media (max-width: 640px) {
+  .workspace-tool-picker--orders { flex: 1 0 100%; }
+  .workspace-tool-picker--orders select { flex: 1; }
 }
 .activity-pagination {
   display: flex;

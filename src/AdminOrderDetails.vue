@@ -7,7 +7,7 @@ import type { AdminControlRequest } from './adminControls'
 import { adminLanguage, formatAdminDateTime, t } from './adminLocale'
 import { referenceText } from './adminReferences'
 import { formatAdminCode } from './adminControlCopy'
-import { orderStatusMessage } from './orderStatusCopy'
+import { merchantCancellationReviewMessage, orderStatusMessage } from './orderStatusCopy'
 
 type RecordData = Record<string, unknown>
 type Label = readonly [english: string, french: string]
@@ -141,7 +141,12 @@ const history = computed(() => records(props.record.history).reverse())
 const home = computed(() => object(props.record.homeDestination))
 const relay = computed(() => object(props.record.relayDestination))
 const snapshotUnavailable = computed(() => props.record.snapshotState === 'UNAVAILABLE_LEGACY')
-const orderNote = computed(() => orderStatusMessage(order.value.customerFacingStatus, order.value.orderStatus))
+const cancellationReviews = ref<InstanceType<typeof OrderCancellationReviews>>()
+const orderNote = computed(() => {
+  if (props.canReadCancellation && cancellationReviews.value?.hasOpenReviews &&
+      string(order.value.customerFacingStatus) === merchantCancellationReviewMessage) return ''
+  return orderStatusMessage(order.value.customerFacingStatus, order.value.orderStatus)
+})
 const orderId = computed(() => string(order.value.id))
 const orderStatusKey = computed(() => string(order.value.orderStatus).toUpperCase())
 const paymentVerified = computed(() => string(order.value.paymentStatus).toUpperCase() === 'VALIDATED')
@@ -204,32 +209,39 @@ function moveTabs(event: KeyboardEvent) {
 <template>
   <section class="order-details" :aria-label="t('Order information', 'Informations de la commande')">
     <header class="order-heading">
-      <div class="order-heading-main">
-        <div class="order-title-row">
-          <h2>
-            {{ t('Order', 'Commande') }}
-            <CopyableReference v-if="orderReference && orderReference !== '—'" plain :reference="orderReference"
-              :label="t('Copy order reference', 'Copier la référence de la commande')" />
-          </h2>
-          <span class="order-state" :class="{ 'order-state--positive': orderComplete, 'order-state--cancelled': orderStatusKey === 'CANCELLED' }">
-            <AdminIcon v-if="orderComplete" name="check_circle" :size="13" />
-            {{ label(order.orderStatus, orderStatuses) }}
-          </span>
-          <time v-if="order.createdAt" class="order-created" :datetime="string(order.createdAt)">{{ date(order.createdAt) }}</time>
+      <div class="order-heading-row">
+        <div class="order-heading-main">
+          <div class="order-title-row">
+            <h2>
+              {{ t('Order', 'Commande') }}
+              <CopyableReference v-if="orderReference && orderReference !== '—'" plain :reference="orderReference"
+                :label="t('Copy order reference', 'Copier la référence de la commande')" />
+            </h2>
+            <span class="order-state" :class="{ 'order-state--positive': orderComplete, 'order-state--cancelled': orderStatusKey === 'CANCELLED' }">
+              <AdminIcon v-if="orderComplete" name="check_circle" :size="13" />
+              {{ label(order.orderStatus, orderStatuses) }}
+            </span>
+          </div>
+          <div class="order-heading-meta">
+            <span v-if="order.createdAt" class="order-created">
+              {{ t('Placed', 'Passée le') }} <time :datetime="string(order.createdAt)">{{ date(order.createdAt) }}</time>
+            </span>
+            <span v-if="refreshFailed" role="status">
+              {{ t('Refresh failed. Showing last loaded data.', 'Échec de l’actualisation. Affichage des dernières données chargées.') }}
+            </span>
+            <span v-else-if="lastReadTime">{{ t('Updated', 'Mis à jour à') }} {{ lastReadTime }}</span>
+          </div>
+          <p v-if="orderNote" class="order-note">{{ orderNote }}</p>
         </div>
-        <p v-if="orderNote" class="order-note">{{ orderNote }}</p>
-        <div class="order-refresh">
+        <div class="order-heading-actions">
           <button class="secondary order-refresh-button" type="button" :disabled="refreshing" @click="emit('refresh')">
-            <AdminIcon name="refresh" :size="14" :class="{ spinning: refreshing }" />{{ t('Refresh', 'Actualiser') }}
+            <AdminIcon name="refresh" :size="15" :class="{ spinning: refreshing }" />{{ t('Refresh', 'Actualiser') }}
           </button>
-          <span v-if="refreshFailed" role="status">
-            {{ t('Refresh failed. Showing last loaded data.', 'Échec de l’actualisation. Affichage des dernières données chargées.') }}
-          </span>
-          <span v-else-if="lastReadTime">{{ t('Updated', 'Mis à jour à') }} {{ lastReadTime }}</span>
+          <slot name="lookup" />
         </div>
       </div>
-      <OrderCancellationReviews v-if="canReadCancellation" :order-id="orderId" :events="history" :request="request"
-        :can-decide="canDecideCancellation" @review="emit('reviewCancellation', $event)" />
+      <OrderCancellationReviews v-if="canReadCancellation" ref="cancellationReviews" :order-id="orderId"
+        :events="history" :request="request" :can-decide="canDecideCancellation" @review="emit('reviewCancellation', $event)" />
     </header>
 
     <div class="order-toolbar">
@@ -378,24 +390,36 @@ function moveTabs(event: KeyboardEvent) {
 
 <style scoped>
 .order-details { min-width: 0; container-type: inline-size; }
-.order-heading { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 14px 20px; }
-.order-heading-main { display: grid; align-content: start; gap: 6px; flex: 1 1 370px; min-width: 0; }
-.order-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 11px; }
-.order-title-row h2 { margin: 0; color: var(--ink); font-size: clamp(20px, 3cqw, 25px); letter-spacing: -.025em; font-weight: 720; }
+.order-heading {
+  position: relative;
+  padding: clamp(12px, 2cqw, 18px);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.order-heading-row { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 18px; }
+.order-heading-main { display: grid; gap: 5px; flex: 1 1 335px; min-width: 0; }
+.order-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 12px; }
+.order-title-row h2 { margin: 0; color: var(--ink); font-size: clamp(20px, 3cqw, 27px); letter-spacing: -.025em; font-weight: 720; }
 .order-state {
   display: inline-flex; align-items: center; gap: 4px;
   padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px;
   background: var(--surface-soft); color: var(--ink-soft); font-size: 11px; font-weight: 660;
 }
 .order-state--positive { background: #e8f1e9; border-color: #d3e2d5; color: #355b42; }
-.order-state--cancelled { color: #8d3430; }
-.order-created, .order-refresh span { color: var(--muted); font-size: 12px; }
-.order-note { margin: 0; color: var(--ink-soft); font-size: 13px; overflow-wrap: anywhere; }
-.order-refresh { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 9px; }
-.order-refresh-button.secondary { min-height: 28px; padding: 3px 8px; font-size: 11px; }
+.order-state--cancelled { background: #fbefed; border-color: #efdbd8; color: #8d3430; }
+.order-heading-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 9px; color: var(--muted); font-size: 12px; }
+.order-heading-meta > :not(:first-child)::before { content: "·"; margin-inline-end: 9px; }
+.order-note { margin: 1px 0 0; color: var(--ink-soft); font-size: 13px; overflow-wrap: anywhere; }
+.order-heading-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 7px; }
+.order-refresh-button.secondary { min-height: 34px; padding: 5px 9px; font-size: 12px; }
+@container (max-width: 640px) {
+  .order-heading-main, .order-heading-actions { flex: 1 0 100%; }
+  .order-heading-actions { max-width: 100%; }
+}
 .order-toolbar {
   display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 7px 16px;
-  margin-top: 15px; border-bottom: 1px solid var(--line-strong);
+  margin-top: 10px; border-bottom: 1px solid var(--line-strong);
 }
 .order-tabs { display: flex; min-width: 0; max-width: 100%; gap: 3px 7px; overflow-x: auto; }
 .order-tabs button {

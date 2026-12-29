@@ -2256,7 +2256,7 @@ const workspaceToolsLabel = computed(() => {
   }
 });
 
-const orderDetailLayer = computed(() => workspaceLayer.value?.kind === "controls" && workspaceLayer.value.control === "order-detail");
+const orderToolsLayer = computed(() => activeSection.value === "orders" && workspaceLayer.value?.kind === "controls");
 
 function openOrderCancellationReview(operationId: string, orderId: string) {
   if (activeSection.value !== "orders" || workspaceLayer.value?.kind !== "controls" ||
@@ -2298,9 +2298,12 @@ const workspaceLayerTitle = computed(() => {
   if (layer?.kind === "controls" && layer.control === "payment-providers")
     return t("Payment provider status", "État des prestataires de paiement");
   if (layer?.kind === "controls" && layer.deliveryMission) return t("Delivery details", "Détail de la livraison");
-  if (layer?.kind === "controls" && layer.control === "order-detail") return t("Order details", "Détail de la commande");
-  if (layer?.kind === "controls" && layer.control === "merchant-cancellation-case")
-    return t("Merchant cancellation case", "Dossier d’annulation du commerçant");
+  if (layer?.kind === "controls") {
+    const control = (orderToolsLayer.value && serviceControls.value?.activeControlId) || layer.control;
+    if (control === "order-detail") return t("Order details", "Détail de la commande");
+    if (control === "merchant-cancellation-case")
+      return t("Merchant cancellation case", "Dossier d’annulation du commerçant");
+  }
   if (layer?.kind === "controls" && layer.control === "delivery-price-management") return t("Manage delivery pricing", "Gérer les tarifs de livraison");
   return workspaceToolsLabel.value;
 });
@@ -4068,13 +4071,19 @@ function onWorkspaceLocation() {
           </div>
 
           <section v-if="workspaceLayer" class="workspace-layer" aria-labelledby="workspace-layer-title">
-            <header class="workspace-layer-header">
+            <header v-if="!orderToolsLayer" class="workspace-layer-header">
               <button type="button" class="secondary" :disabled="workspaceWorking" @click="closeWorkspaceLayer">
                 <AdminIcon class="workspace-back-icon" name="chevron_right" :size="16" />{{ workspaceBackLabel }}
               </button>
-              <h1 id="workspace-layer-title" ref="workspaceLayerHeading" tabindex="-1" :class="{ 'sr-only': orderDetailLayer }">{{ workspaceLayerTitle }}</h1>
+              <h1 id="workspace-layer-title" ref="workspaceLayerHeading" tabindex="-1">{{ workspaceLayerTitle }}</h1>
             </header>
+            <h1 v-else id="workspace-layer-title" ref="workspaceLayerHeading" class="sr-only" tabindex="-1">{{ workspaceLayerTitle }}</h1>
             <AdminErrorBoundary :reset-key="workspaceLayerKey" @retry="refreshWorkspace">
+            <template v-if="orderToolsLayer" #error-actions>
+              <button type="button" class="secondary" :disabled="workspaceWorking" @click="closeWorkspaceLayer">
+                <AdminIcon class="workspace-back-icon" name="chevron_right" :size="16" />{{ workspaceBackLabel }}
+              </button>
+            </template>
             <OperationsControlPanel
               v-if="workspaceLayer.kind === 'controls'"
               ref="serviceControls"
@@ -4090,7 +4099,13 @@ function onWorkspaceLocation() {
               tool-layer
               @changed="onControlChanged"
               @order-cancellation-opened="openOrderCancellationReview"
-            />
+            >
+              <template v-if="orderToolsLayer" #order-navigation>
+                <button type="button" class="secondary order-workspace-back" :disabled="workspaceWorking" @click="closeWorkspaceLayer">
+                  <AdminIcon class="workspace-back-icon" name="chevron_right" :size="16" />{{ workspaceBackLabel }}
+                </button>
+              </template>
+            </OperationsControlPanel>
             <template v-else-if="workspaceLayer.kind === 'merchant-support-offer' && currentUser">
               <MerchantSupportLibraryOffer v-if="workspaceLayer.mode === 'library'"
                 ref="merchantLibraryOffer" :key="workspaceLayerKey" :shop="workspaceLayer.shop"

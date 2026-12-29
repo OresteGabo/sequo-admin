@@ -17,6 +17,7 @@ const token = 'fixture-order-queue-operator'
 const topic = '/topic/admin/operations/changes'
 const cancellationId = 'fixture-cancellation'
 const cancellationReason = 'The merchant cannot prepare this parcel.'
+const cancellationNotice = 'Sequo is reviewing a merchant cancellation request.'
 const fixtureProduct = 'Fixture cotton shirt'
 const mimeTypes = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png' }
 const ids = {
@@ -56,6 +57,7 @@ function isAttention({ queueSignals }) {
 }
 async function installFixture(page, { deadline = false } = {}) {
   const preparationOrder = order('preparation', [{ reason: 'PREPARATION', since: ago(100), dueAt: ago(75) }], 100)
+  preparationOrder.customerFacingStatus = 'SEQUO is reviewing a merchant cancellation request.'
   const cancellationAt = ago(5)
   const orders = [
     order('delivered', [], 10),
@@ -267,7 +269,9 @@ async function exerciseOrders(page) {
   await viewDetails.press('Enter')
   const detail = page.getByRole('region', { name: /order information/i })
   await detail.getByText(ids.preparation).waitFor()
-  const tools = page.getByRole('combobox', { name: 'Order tools', exact: true })
+  const nav = page.locator('.order-workspace-navigation')
+  await nav.getByRole('button', { name: 'Back to orders', exact: true }).waitFor()
+  const tools = nav.getByRole('combobox', { name: 'Order tools', exact: true })
   const orderTools = [
     ['order-detail', 'Order lines, destination and history'],
     ['orders', 'Customer orders'],
@@ -307,6 +311,19 @@ async function exerciseOrders(page) {
   await detail.getByText('Cancellation review', { exact: true }).waitFor()
   const review = detail.getByRole('button', { name: 'Review cancellation', exact: true })
   await review.waitFor()
+  assert.equal(await page.getByRole('button', { name: 'Review cancellation', exact: true }).count(), 1)
+  assert.equal(await detail.getByText(cancellationNotice, { exact: true }).count(), 0, 'The verified task replaces the generic cancellation notice')
+  if (process.env.ORDER_HEADER_SCREENSHOT && page.context().browser().browserType().name() === 'chromium') {
+    await page.screenshot({ path: process.env.ORDER_HEADER_SCREENSHOT })
+  }
+  await page.setViewportSize({ width: 390, height: 844 })
+  const header = detail.locator('.order-heading')
+  assert.equal(await header.evaluate(element => element.scrollWidth <= element.clientWidth), true, 'Header content fits the narrow viewport')
+  await lookup.click()
+  await referenceInput.waitFor({ state: 'visible' })
+  assert.equal(await header.evaluate(element => element.scrollWidth <= element.clientWidth), true, 'An open lookup fits the narrow viewport')
+  await lookup.click()
+  await page.setViewportSize({ width: 1440, height: 900 })
 
   assert.equal(await page.getByText('Load records', { exact: true }).count(), 0, 'Loaded order details do not repeat the lookup')
   const overview = detail.getByRole('tab', { name: 'Overview', exact: true })
@@ -332,6 +349,7 @@ async function exerciseOrders(page) {
   await detail.getByText(ids.preparation).waitFor()
   await until(() => fx.reviewReads > previousReviewReads, 'The order should reload the review after returning from the case')
   await review.waitFor({ state: 'hidden' })
+  await detail.getByText(cancellationNotice, { exact: true }).waitFor()
   await page.getByRole('button', { name: /back to orders/i }).click()
   await row(page, 'preparation').waitFor()
   assert.equal(await row(page, 'preparation').getAttribute('aria-current'), 'true', 'Returning from details preserves the selected row')
