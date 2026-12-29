@@ -2151,7 +2151,9 @@ const exportRows = computed<Record<string, unknown>[]>(() =>
       ? (merchantsLoading.value || merchantsError.value ? [] : adminMerchants.value)
       : activeSection.value === "orders"
         ? ordersWorkspace.value?.exportRows ?? []
-        : activeSection.value === "dashboard" ? adminOrders.value : [],
+        : activeSection.value === "returns"
+          ? returnOperations.value?.exportRows ?? []
+          : activeSection.value === "dashboard" ? adminOrders.value : [],
 );
 const isLoopback = (hostname: string) =>
   ["localhost", "127.0.0.1", "[::1]", "::1"].includes(hostname.toLowerCase());
@@ -3414,8 +3416,17 @@ function onWorkspaceLocation() {
               type="button"
               @click="exportVisibleRows"
             >
-              <AdminIcon name="download" :size="16" />{{ w("Export") }}</button
-            ><button
+              <AdminIcon name="download" :size="16" />{{ active.id === 'returns' ? t('Export CSV', 'Exporter en CSV') : w("Export") }}
+            </button>
+            <template v-if="active.id === 'returns'">
+              <button v-if="!returnOperations?.showingCase" type="button" class="secondary"
+                :disabled="!returnOperations || returnOperations.busy || !browserOnline" @click="returnOperations?.refresh()">
+                <AdminIcon name="refresh" :size="16" :class="{ spinning: returnOperations?.busy }" />
+                {{ t('Refresh returns', 'Actualiser les retours') }}
+              </button>
+            </template>
+            <button
+              v-else
               type="button"
               class="secondary icon-button"
               :aria-label="w('Refresh workspace')"

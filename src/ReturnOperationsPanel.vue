@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { AdminDisplayError, displayAdminError } from './adminErrors'
 import { formatAdminDateTime, t } from "./adminLocale";
-import { referenceText, referenceField } from "./adminReferences";
+import { referenceText, referenceField, referenceSearchQuery } from "./adminReferences";
 import CopyableReference from "./CopyableReference.vue";
+import AdminIcon from "./AdminIcon.vue";
 import { hasAdminRole } from './adminPermissions'
 import AdminReferenceInput from './AdminReferenceInput.vue'
 import AdminRecordHistory, { type AdminHistoryEntry } from './AdminRecordHistory.vue'
@@ -25,9 +26,17 @@ type ReturnRecord = {
 type Intent = { returnId: string; action: ReturnAction; body: Record<string, string | number>; acknowledged: boolean }
 const props = defineProps<{ request: Request; actorId: string; roles: readonly string[]; initialReturnId?: string; initialQueue?: 'inspection' }>()
 const storageKey = `sequo_return_pending:${props.actorId}`
-const statuses = ['Requested', 'AwaitingRelayDropoff', 'DroppedAtRelay', 'CollectedBySequo', 'ReceivedBySequo', 'RefundPending', 'Rejected']
-const filter = ref<string>(props.initialQueue ?? 'ALL')
-const loadedFilter = ref<string | null>(null)
+const mainStages = ['ALL', 'Requested', 'inspection', 'RefundPending'] as const
+const moreStages = ['active', 'transit', 'AwaitingRelayDropoff', 'DroppedAtRelay', 'CollectedBySequo', 'ReceivedBySequo', 'Rejected'] as const
+type QueueStage = typeof mainStages[number] | typeof moreStages[number]
+const filter = ref<QueueStage>(props.initialQueue ?? 'ALL')
+const loaded = ref(false)
+const loadedAt = ref(0)
+const search = ref('')
+const relay = ref('')
+const dateRange = ref(0)
+const page = ref(1)
+const pageSize = 10
 const rows = ref<ReturnRecord[]>([])
 const selected = ref<ReturnRecord | null>(null)
 const lookupId = ref('')
@@ -40,6 +49,7 @@ const inspectionResponsibility = ref('')
 const refundAmount = ref('')
 const busy = ref(false)
 const stale = ref(true)
+const quietRefreshFailed = ref(false)
 const error = ref<(() => string) | null>(null)
 const notice = ref<(() => string) | null>(null)
 const failedReturnId = ref('')
@@ -51,15 +61,16 @@ const actionOpen = ref(false)
 const caseHeading = ref<HTMLElement | null>(null)
 const queueHeading = ref<HTMLElement | null>(null)
 watch(nextAction, () => { actionOpen.value = false })
-let refreshQueueAfterLoad = false
-watch(() => props.initialQueue, value => {
-  filter.value = value ?? 'ALL'
-  if (busy.value) refreshQueueAfterLoad = true
-  else refresh()
-})
+watch(() => props.initialQueue, value => { filter.value = value ?? 'ALL' })
+watch([filter, search, relay, dateRange], () => { page.value = 1 }, { flush: 'sync' })
 let disposed = false
 onUnmounted(() => { disposed = true })
 const timestamp = (value: string | null | undefined) => value ? formatAdminDateTime(value) : '—'
+const queueDateFormat = computed(() => new Intl.DateTimeFormat(t('en-US', 'fr-FR'), { dateStyle: 'medium', timeStyle: 'short' }))
+function queueDate(value: string) {
+  const instant = Date.parse(value)
+  return Number.isFinite(instant) ? queueDateFormat.value.format(instant) : '—'
+}
 const money = (value: number) => `${value.toLocaleString(t('en-US', 'fr-FR'))} CFA`
 const returnLabels: Record<string, readonly [string, string]> = {
   Requested: ['Requested', 'Demandé'], REQUESTED: ['Requested', 'Demandé'],
@@ -76,6 +87,90 @@ const returnLabels: Record<string, readonly [string, string]> = {
 const frenchActions: Record<ReturnAction, string> = { collection: 'de collecte', receipt: 'de réception', inspection: 'd’inspection', refund: 'de remboursement' }
 function label(value: string) {
   return Object.hasOwn(returnLabels, value) ? t(...returnLabels[value]!) : t('Unavailable', 'Indisponible')
+}
+function stageLabel(stage: QueueStage) {
+  switch (stage) {
+    case 'ALL': return t('All returns', 'Tous les retours')
+    case 'active': return t('Active returns', 'Retours actifs')
+    case 'inspection': return t('Awaiting inspection', 'En attente d’inspection')
+    case 'transit': return t('In transit', 'En transit')
+    default: return label(stage)
+  }
+}
+function matchesStage(row: ReturnRecord, stage: QueueStage): boolean {
+  switch (stage) {
+    case 'ALL': return true
+    case 'active': return row.status !== 'Rejected' && !['PAID', 'CONFIRMED'].includes(row.refundInstruction?.paymentStatus ?? '')
+    case 'inspection': return awaitsReturnInspection(row)
+    case 'transit': return row.status === 'DroppedAtRelay' || row.status === 'CollectedBySequo'
+    default: return row.status === stage
+  }
+}
+function statusLabel(row: ReturnRecord) {
+  return awaitsReturnInspection(row) ? stageLabel('inspection') : label(row.status)
+}
+function statusTone(row: ReturnRecord) {
+  if (row.status === 'Rejected') return 'negative'
+  if (row.status === 'RefundPending') return 'refund'
+  if (awaitsReturnInspection(row) || row.status === 'Requested') return 'warning'
+  if (row.status === 'ReceivedBySequo') return 'positive'
+  return matchesStage(row, 'transit') ? 'neutral' : ''
+}
+const metrics = [
+  { stage: 'active', icon: 'assignment_return', description: ['Open cases', 'Dossiers ouverts'] },
+  { stage: 'inspection', icon: 'inventory_2', description: ['Physical check needed', 'Contrôle physique à faire'] },
+  { stage: 'RefundPending', icon: 'payments', description: ['Cases in the refund stage', 'Dossiers à l’étape du remboursement'] },
+  { stage: 'transit', icon: 'local_shipping', description: ['At a relay or collected by Sequo', 'Au relais ou collectés par Sequo'] },
+] as const
+const queueTotals = computed(() => Object.fromEntries([...mainStages, ...moreStages].map(stage =>
+  [stage, rows.value.filter(row => matchesStage(row, stage)).length],
+)))
+const relayOptions = computed(() => [...new Set(rows.value.filter(row => row.relayPointId).map(row => referenceText(row, 'relayPointId', '')).filter(Boolean))].sort())
+const scopedRows = computed(() => {
+  const query = referenceSearchQuery(search.value)
+  const cutoff = loadedAt.value - dateRange.value * 86_400_000
+  return rows.value.filter(row =>
+    matchesStage(row, filter.value)
+    && (!relay.value || referenceText(row, 'relayPointId', '') === relay.value)
+    && (!dateRange.value || Date.parse(row.requestedAt) >= cutoff)
+    && (!query || ['id', 'orderId', 'customerId', 'relayPointId'].some(field =>
+      referenceText(row, field, '').toLowerCase().includes(query),
+    )),
+  ).sort((left, right) => Date.parse(right.requestedAt) - Date.parse(left.requestedAt))
+})
+const pageCount = computed(() => Math.max(1, Math.ceil(scopedRows.value.length / pageSize)))
+watch(pageCount, value => { page.value = Math.min(page.value, value) }, { flush: 'sync' })
+const firstIndex = computed(() => (page.value - 1) * pageSize)
+const displayedRows = computed(() => scopedRows.value.slice(firstIndex.value, firstIndex.value + pageSize))
+const filtersApplied = computed(() => !!search.value.trim() || !!relay.value || !!dateRange.value)
+const exportRows = computed(() => !selected.value && loaded.value && !busy.value && !stale.value && !quietRefreshFailed.value
+  ? scopedRows.value.map(row => ({
+      [t('Return reference', 'Référence du retour')]: referenceText(row, 'id', ''),
+      [t('Requested at', 'Demandé le')]: timestamp(row.requestedAt),
+      [t('Order reference', 'Référence de la commande')]: referenceText(row, 'orderId', ''),
+      [t('Customer reference', 'Référence du client')]: referenceText(row, 'customerId', ''),
+      [t('Relay point reference', 'Référence du point relais')]: referenceText(row, 'relayPointId', ''),
+      [t('Stage', 'Étape')]: statusLabel(row),
+      [t('Requested refund (CFA)', 'Remboursement demandé (CFA)')]: row.requestedRefundCfa,
+    }))
+  : [],
+)
+const number = (value: number) => value.toLocaleString(t('en-US', 'fr-FR'))
+function resetQueueFilters() {
+  filter.value = 'ALL'
+  search.value = ''
+  relay.value = ''
+  dateRange.value = 0
+  page.value = 1
+}
+function rowActionLabel(row: ReturnRecord) {
+  switch (nextReturnAction(row, canOperate.value)) {
+    case 'collection': return t('Record collection', 'Enregistrer la collecte')
+    case 'receipt': return t('Confirm receipt', 'Confirmer la réception')
+    case 'inspection': return t('Inspect', 'Inspecter')
+    case 'refund': return t('Refund instruction', 'Instruction de remboursement')
+    default: return row.status === 'Rejected' ? t('View reason', 'Voir le motif') : t('View details', 'Voir le dossier')
+  }
 }
 function actionLabel(action: ReturnAction) {
   switch (action) {
@@ -145,7 +240,6 @@ function applied(record: ReturnRecord, action: ReturnAction, body: Intent['body'
 }
 let foregroundVersion = 0
 let quietReading = false
-const quietRefreshFailed = ref(false)
 
 async function run(operation: () => Promise<void>, reading = false) {
   if (busy.value) return
@@ -170,23 +264,17 @@ async function run(operation: () => Promise<void>, reading = false) {
   } finally {
     if (!disposed) {
       busy.value = false
-      if (refreshQueueAfterLoad) {
-        refreshQueueAfterLoad = false
-        if (loadedFilter.value !== filter.value) refresh()
-      }
     }
   }
 }
 async function readback(id = selected.value?.id ?? pending.value?.returnId, quiet = false) {
-  const queue = filter.value
   const version = foregroundVersion
-  const status = queue === 'inspection' ? 'ReceivedBySequo' : queue
   if (!quiet) failedReturnId.value = id && id !== selected.value?.id ? id : ''
   const [records, detail] = await Promise.all([
-    props.request<ReturnRecord[]>(`/api/returns${status === 'ALL' ? '' : `?status=${encoded(status)}`}`),
+    props.request<ReturnRecord[]>('/api/returns'),
     id ? props.request<ReturnRecord>(`/api/returns/${encoded(id)}`) : Promise.resolve(null),
   ])
-  if (disposed || (quiet && (version !== foregroundVersion || queue !== filter.value || id !== selected.value?.id || actionOpen.value))) return
+  if (disposed || (quiet && (version !== foregroundVersion || id !== selected.value?.id || actionOpen.value))) return
   if (detail && detail.id !== id) throw new AdminDisplayError('A different return was loaded. Check the reference.', 'Un autre retour a été chargé. Vérifiez la référence.')
   const changedCase = detail?.id !== selected.value?.id
   if (changedCase) {
@@ -194,8 +282,9 @@ async function readback(id = selected.value?.id ?? pending.value?.returnId, quie
     inspectionDecision.value = ''; inspectionAssessment.value = ''; inspectionResponsibility.value = ''
     refundAmount.value = ''; actionOpen.value = false
   }
-  rows.value = queue === 'inspection' ? records.filter(awaitsReturnInspection) : records
-  loadedFilter.value = queue
+  rows.value = records
+  loaded.value = true
+  loadedAt.value = Date.now()
   failedReturnId.value = ''
   selected.value = detail; stale.value = false
   if (detail) {
@@ -222,8 +311,16 @@ async function refreshQuietly() {
     quietReading = false
   }
 }
-defineExpose({ refreshQuietly })
-function open(id: string) { void run(() => readback(id), true) }
+const showingCase = computed(() => Boolean(selected.value))
+defineExpose({ busy, showingCase, exportRows, refresh, refreshQuietly })
+function open(id: string, action?: ReturnAction | null) {
+  void run(async () => {
+    await readback(id)
+    if (action && selected.value?.id === id && nextAction.value === action && !pending.value && !stale.value) {
+      actionOpen.value = true
+    }
+  }, true)
+}
 function closeCase() {
   if (busy.value || pending.value) return
   foregroundVersion++
@@ -281,7 +378,7 @@ onMounted(() => { void run(() => readback(pending.value?.returnId ?? props.initi
       <p class="error-text" role="alert">
         {{ error() }}
         <template v-if="selected">{{ t('Showing the last loaded case.', 'Le dernier dossier chargé reste affiché.') }}</template>
-        <template v-else-if="loadedFilter === filter && rows.length">{{ t('Showing the last loaded queue.', 'La dernière file chargée reste affichée.') }}</template>
+        <template v-else-if="loaded && rows.length">{{ t('Showing the last loaded queue.', 'La dernière file chargée reste affichée.') }}</template>
       </p>
       <button v-if="failedReturnId && !pending" type="button" class="secondary" :disabled="busy" @click="open(failedReturnId)">
         {{ t('Retry loading the case', 'Réessayer d’ouvrir le dossier') }}
@@ -294,47 +391,124 @@ onMounted(() => { void run(() => readback(pending.value?.returnId ?? props.initi
       <button v-if="canOperate" type="button" :disabled="busy" @click="mutate(pending.action)">{{ t('Retry saved action', 'Relancer l’action enregistrée') }}</button>
       <button v-if="canOperate && mayRevise" class="secondary" type="button" :disabled="busy || stale" @click="revise">{{ t('Edit after refreshing', 'Modifier après actualisation') }}</button>
     </aside>
-    <div v-if="!selected">
-      <div class="panel-heading">
-        <h3 ref="queueHeading" tabindex="-1">{{ t('Return queue', 'File des retours') }}</h3>
-        <button class="secondary" type="button" :disabled="busy" @click="refresh">{{ t('Refresh returns', 'Actualiser les retours') }}</button>
+    <div v-if="!selected" class="return-queue">
+      <h2 ref="queueHeading" class="sr-only" tabindex="-1">{{ t('Return queue', 'File des retours') }}</h2>
+      <div class="return-metrics" role="group" :aria-label="t('Return totals', 'Totaux des retours')">
+        <button v-for="metric in metrics" :key="metric.stage" type="button" class="return-metric"
+          :aria-pressed="filter === metric.stage" @click="filter = metric.stage">
+          <span class="return-metric-label">{{ metric.stage === 'inspection' ? t('Needs inspection', 'À inspecter') : stageLabel(metric.stage) }}</span>
+          <AdminIcon :name="metric.icon" :size="17" />
+          <strong>{{ loaded ? number(queueTotals[metric.stage] ?? 0) : '—' }}</strong>
+          <small>{{ t(metric.description[0], metric.description[1]) }}</small>
+        </button>
+      </div>
+      <div class="return-queue-tabs">
+        <div class="record-tablist" role="group" :aria-label="t('Return stages', 'Étapes des retours')">
+          <button v-for="stage in mainStages" :key="stage" class="record-tab" type="button"
+            :aria-pressed="filter === stage" @click="filter = stage">
+            {{ stageLabel(stage) }}
+            <span v-if="loaded" class="return-stage-count" :data-stage="stage">{{ number(queueTotals[stage] ?? 0) }}</span>
+          </button>
+        </div>
+        <select class="return-more-stages" :value="moreStages.find(stage => stage === filter) ?? ''"
+          :aria-label="t('More stages', 'Autres étapes')"
+          @change="filter = ($event.target as HTMLSelectElement).value as QueueStage">
+          <option value="" disabled>{{ t('More stages', 'Autres étapes') }}</option>
+          <option v-for="stage in moreStages" :key="stage" :value="stage">{{ stageLabel(stage) }}</option>
+        </select>
       </div>
       <div class="return-queue-controls">
-        <label>{{ t('Return stage', 'Étape du retour') }}
-          <select v-model="filter" :disabled="busy" @change="refresh">
-            <option value="ALL">{{ t('All returns', 'Tous les retours') }}</option>
-            <option value="inspection">{{ t('Awaiting inspection', 'En attente d’inspection') }}</option>
-            <option v-for="status in statuses" :key="status" :value="status">{{ label(status) }}</option>
-          </select>
+        <label class="return-search">
+          <AdminIcon name="search" :size="16" />
+          <input v-model="search" type="search" maxlength="128"
+            :aria-label="t('Search returns by reference', 'Rechercher des retours par référence')"
+            :placeholder="t('Search return, order, customer or relay reference…', 'Rechercher par référence de retour, commande, client ou relais…')" />
         </label>
-        <details>
-          <summary>{{ t('Find by reference', 'Rechercher par référence') }}</summary>
-          <form class="filter-row" @submit.prevent="open(lookupId.trim())">
-            <label>{{ t('Return reference', 'Référence du retour') }}
-              <AdminReferenceInput v-model="lookupId" :field="referenceField('returnId', t('Return reference', 'Référence du retour'))" :request="request" :disabled="busy || Boolean(pending)" />
-            </label>
-            <button class="secondary" type="submit" :disabled="busy || !lookupId.trim() || Boolean(pending)">{{ t('Load return', 'Ouvrir le retour') }}</button>
-          </form>
-        </details>
+        <div class="return-filters">
+          <label>{{ t('Relay point', 'Point relais') }}
+            <select v-model="relay">
+              <option value="">{{ t('All relay points', 'Tous les points relais') }}</option>
+              <option v-if="relay && !relayOptions.includes(relay)" :value="relay">{{ relay }}</option>
+              <option v-for="reference in relayOptions" :key="reference" :value="reference">{{ reference }}</option>
+            </select>
+          </label>
+          <label>{{ t('Requested date', 'Date de la demande') }}
+            <select v-model.number="dateRange">
+              <option :value="0">{{ t('All dates', 'Toutes les dates') }}</option>
+              <option :value="7">{{ t('Last 7 days', '7 derniers jours') }}</option>
+              <option :value="30">{{ t('Last 30 days', '30 derniers jours') }}</option>
+              <option :value="90">{{ t('Last 90 days', '90 derniers jours') }}</option>
+            </select>
+          </label>
+          <button v-if="filtersApplied" class="text-button" type="button"
+            @click="search = ''; relay = ''; dateRange = 0">{{ t('Clear filters', 'Effacer les filtres') }}</button>
+          <details class="return-lookup">
+            <summary><AdminIcon name="search" :size="14" />{{ t('Find by reference', 'Rechercher par référence') }}</summary>
+            <form class="return-lookup-form" @submit.prevent="open(lookupId.trim())">
+              <label>{{ t('Return reference', 'Référence du retour') }}
+                <AdminReferenceInput v-model="lookupId" :field="referenceField('returnId', t('Return reference', 'Référence du retour'))" :request="request" :disabled="busy || Boolean(pending)" />
+              </label>
+              <button class="secondary" type="submit" :disabled="busy || !lookupId.trim() || Boolean(pending)">{{ t('Load return', 'Ouvrir le retour') }}</button>
+            </form>
+          </details>
+        </div>
       </div>
-      <p v-if="loadedFilter === filter && !busy && !rows.length && !error" role="status">{{ t('No returns in this queue.', 'Aucun retour dans cette file.') }}</p>
-      <div v-if="loadedFilter === filter && rows.length" class="table" role="table" :aria-label="t('Return queue', 'File des retours')">
-        <div class="table-row table-head" role="row">
-          <span role="columnheader">{{ t('Return / order', 'Retour / commande') }}</span>
-          <span role="columnheader">{{ t('Stage', 'Étape') }}</span>
-          <span role="columnheader">{{ t('Requested refund', 'Remboursement demandé') }}</span>
+      <div v-if="loaded && displayedRows.length" class="return-results">
+        <div class="return-table-wrap" role="region" tabindex="0" :aria-label="t('Return results', 'Résultats des retours')">
+          <table class="resource-table return-queue-table" :aria-label="t('Return queue', 'File des retours')">
+            <thead>
+              <tr>
+                <th scope="col">{{ t('Return reference', 'Référence du retour') }}</th>
+                <th scope="col">{{ t('Requested at', 'Demandé le') }}</th>
+                <th scope="col">{{ t('Order', 'Commande') }}</th>
+                <th scope="col">{{ t('Customer', 'Client') }}</th>
+                <th scope="col">{{ t('Relay point', 'Point relais') }}</th>
+                <th scope="col" class="return-amount">{{ t('Requested refund', 'Remboursement demandé') }}</th>
+                <th scope="col">{{ t('Stage', 'Étape') }}</th>
+                <th scope="col"><span class="sr-only">{{ t('Action', 'Action') }}</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in displayedRows" :key="row.id">
+                <th scope="row">
+                  <button class="text-button return-reference-button" type="button" :disabled="busy || Boolean(pending && pending.returnId !== row.id)" @click="open(row.id)">
+                    {{ referenceText(row) }}
+                  </button>
+                </th>
+                <td>{{ queueDate(row.requestedAt) }}</td>
+                <td><strong>{{ referenceText(row, 'orderId') }}</strong></td>
+                <td>{{ referenceText(row, 'customerId') }}</td>
+                <td>{{ referenceText(row, 'relayPointId') }}</td>
+                <td class="return-amount">{{ money(row.requestedRefundCfa) }}</td>
+                <td><span class="status-pill" :class="statusTone(row)">{{ statusLabel(row) }}</span></td>
+                <td class="return-row-action">
+                  <button class="secondary" type="button" :disabled="busy || Boolean(pending && pending.returnId !== row.id)"
+                    @click="open(row.id, nextReturnAction(row, canOperate))">{{ rowActionLabel(row) }}</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </div>
-        <div v-for="row in rows" :key="row.id" class="table-row" role="row">
-          <span role="cell">
-            <button class="secondary" type="button" :disabled="busy || Boolean(pending && pending.returnId !== row.id)" @click="open(row.id)">{{ referenceText(row) }}</button>
-            <small>{{ t('Order', 'Commande') }} {{ referenceText(row, 'orderId') }}</small>
-          </span>
-          <span role="cell">{{ label(row.status) }}</span>
-          <span role="cell">{{ money(row.requestedRefundCfa) }}</span>
-        </div>
+        <footer class="return-pagination">
+          <span role="status">{{ t(
+            `Showing ${number(firstIndex + 1)}–${number(firstIndex + displayedRows.length)} of ${number(scopedRows.length)} returns`,
+            `Retours ${number(firstIndex + 1)} à ${number(firstIndex + displayedRows.length)} sur ${number(scopedRows.length)}`,
+          ) }}</span>
+          <nav v-if="pageCount > 1" :aria-label="t('Return pages', 'Pages de retours')">
+            <button type="button" class="secondary" :disabled="page === 1" @click="page--">{{ t('Previous', 'Précédent') }}</button>
+            <span>{{ t('Page', 'Page') }} {{ number(page) }} / {{ number(pageCount) }}</span>
+            <button type="button" class="secondary" :disabled="page === pageCount" @click="page++">{{ t('Next', 'Suivant') }}</button>
+          </nav>
+        </footer>
+      </div>
+      <div v-else-if="loaded && !busy" class="return-queue-empty">
+        <AdminIcon name="assignment_return" :size="24" />
+        <p role="status">{{ t('No returns in this queue.', 'Aucun retour dans cette file.') }}</p>
+        <button v-if="filtersApplied || filter !== 'ALL'" class="secondary" type="button"
+          @click="resetQueueFilters">{{ t('Show all returns', 'Afficher tous les retours') }}</button>
       </div>
     </div>
-    <article v-if="selected" class="return-card">
+    <article v-if="selected" class="return-card return-case">
       <div class="panel-heading">
         <div>
           <button class="secondary" type="button" :disabled="busy || Boolean(pending)" @click="closeCase">{{ t('Back to return queue', 'Retour à la file des retours') }}</button>
@@ -356,7 +530,10 @@ onMounted(() => { void run(() => readback(pending.value?.returnId ?? props.initi
             </CopyableReference>
           </dd>
         </div>
+        <div><dt>{{ t('Requested at', 'Demandé le') }}</dt><dd>{{ timestamp(selected.requestedAt) }}</dd></div>
         <div><dt>{{ t('Requested refund', 'Remboursement demandé') }}</dt><dd>{{ money(selected.requestedRefundCfa) }}</dd></div>
+        <div><dt>{{ t('Customer', 'Client') }}</dt><dd>{{ referenceText(selected, 'customerId') }}</dd></div>
+        <div><dt>{{ t('Relay point', 'Point relais') }}</dt><dd>{{ referenceText(selected, 'relayPointId') }}</dd></div>
       </dl>
       <p v-if="selected.reason"><strong>{{ t('Return reason', 'Motif du retour') }}</strong> {{ selected.reason }}</p>
       <div v-if="nextAction && !pending" class="return-next-action">
@@ -409,8 +586,118 @@ onMounted(() => { void run(() => readback(pending.value?.returnId ?? props.initi
 
 <style scoped>
 .return-card { border: 1px solid var(--line, #d7dedb); border-radius: .5rem; padding: 1rem; margin: .75rem 0; }
-.return-queue-controls { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .75rem 1.5rem; }
-.return-queue-controls details { margin-top: .75rem; }
+.return-queue { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.return-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.return-operations .return-metric {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: start;
+  gap: 5px 8px;
+  min-height: 92px;
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  text-align: start;
+}
+.return-operations .return-metric:hover, .return-operations .return-metric[aria-pressed="true"] {
+  border-color: var(--line-strong);
+  background: var(--dispatch-row-hover);
+}
+.return-metric-label { font-size: 13px; font-weight: 580; }
+.return-metric svg { color: var(--muted); }
+.return-metric strong {
+  grid-column: 1 / -1;
+  font-size: 24px;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+}
+.return-metric small { grid-column: 1 / -1; color: var(--muted); font-size: 12px; font-weight: 400; }
+.return-queue-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  border-block-end: 1px solid var(--line);
+}
+.return-queue-tabs .record-tablist { display: flex; flex-wrap: wrap; gap: 3px; }
+.return-queue-tabs .record-tab {
+  min-height: 37px;
+  padding: 5px 9px;
+  gap: 4px;
+  border: 0;
+  border-block-end: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+}
+.return-queue-tabs .record-tab:hover { background: var(--dispatch-tint); }
+.return-queue-tabs .record-tab[aria-pressed="true"] { border-block-end-color: var(--ink); color: var(--ink); font-weight: 700; }
+.return-queue-tabs .record-tab:focus-visible { outline-offset: -3px; }
+.return-stage-count {
+  display: inline-block;
+  margin-inline-start: 4px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--dispatch-tint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.return-stage-count[data-stage="inspection"] { background: #faedce; color: #765c26; }
+.return-stage-count[data-stage="RefundPending"], .return-queue-table .status-pill.refund { background: #f3edf9; color: #624580; border-color: #e8ddf1; }
+.return-queue-tabs .return-more-stages { width: auto; margin-block: 4px; }
+.return-queue-controls, .return-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.return-queue-controls .return-search { position: relative; flex-basis: 100%; margin: 0; }
+.return-search svg { position: absolute; inset-inline-start: 10px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+.return-search input { padding-inline-start: 33px; }
+.return-filters { width: 100%; }
+.return-filters > label { display: flex; align-items: center; gap: 7px; margin: 0; color: var(--ink-soft); font-size: 12px; }
+.return-filters > label select { width: auto; }
+.return-lookup { margin-inline-start: auto; position: relative; }
+.return-lookup > summary { display: flex; gap: 5px; align-items: center; border: 1px solid var(--line); border-radius: 5px; padding: 6px 9px; font-size: 12px; }
+.return-lookup-form {
+  position: absolute;
+  z-index: 3;
+  inset-inline-end: 0;
+  top: calc(100% + 5px);
+  width: min(330px, 85vw);
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  box-shadow: var(--shadow);
+}
+.return-operations .return-lookup-form, .return-lookup-form label { margin: 0; }
+.return-results, .return-queue-empty { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
+.return-table-wrap { overflow-x: auto; border-radius: 6px 6px 0 0; }
+.return-queue-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.return-queue-table th { text-align: start; }
+.return-queue-table th, .return-queue-table td { border-bottom: 1px solid var(--line); padding: 8px; }
+.return-queue-table tbody tr:last-child > * { border-bottom: 0; }
+.return-queue-table .return-amount { text-align: end; font-variant-numeric: tabular-nums; }
+.return-reference-button, .return-row-action button { white-space: nowrap; }
+.return-operations .return-reference-button { padding: 2px 0; color: var(--ink); font-weight: 640; }
+.return-row-action { text-align: end; }
+.return-operations .return-row-action button { padding: 4px 8px; font-size: 12px; }
+.return-pagination, .return-pagination nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.return-pagination { border-block-start: 1px solid var(--line); padding: 10px; justify-content: space-between; color: var(--muted); font-size: 12px; }
+.return-pagination button { padding: 4px 8px; }
+.return-queue-empty { display: grid; place-items: center; text-align: center; padding: 24px 12px; gap: 8px; color: var(--muted); }
+.return-case { background: var(--surface); }
+.return-case h3 { margin-top: 9px; }
+.return-case h4 { border-block-start: 1px solid var(--line); padding-block-start: 12px; }
+.return-case form { max-width: 580px; }
+@media (max-width: 960px) {
+  .return-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 600px) {
+  .return-lookup { margin-inline-start: 0; flex-basis: 100%; }
+  .return-lookup-form { position: static; box-shadow: none; width: auto; }
+}
 .return-next-action { margin-block: 1rem; }
 .return-history { border-block-start: 1px solid var(--line, #d7dedb); padding-block-start: .75rem; }
 summary { cursor: pointer; font-weight: 600; }
