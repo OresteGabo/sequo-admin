@@ -53,6 +53,8 @@ import RiderRoster from "./RiderRoster.vue";
 import type { RiderRosterPane } from "./riderRoster";
 import AccountProviderCard from "./AccountProviderCard.vue";
 import AdminUsersDirectory from "./AdminUsersDirectory.vue";
+import AdminAccountTools from "./AdminAccountTools.vue";
+import { adminControlCatalog, permitsControlRole } from "./adminControls";
 import { revealStackedRecord } from "./recordPreview";
 import OwnerAppleLinkDialog from "./OwnerAppleLinkDialog.vue";
 import { canManagePersonnel, hasAdminRole, isOwner } from "./adminPermissions";
@@ -76,7 +78,8 @@ type Section = {
 };
 
 type WorkspaceLayer =
-  | { kind: "controls"; control?: string; values?: Record<string, unknown>; deliveryMission?: string; returnOrderId?: string }
+  | { kind: "controls"; control?: string; values?: Record<string, unknown>; deliveryMission?: string; returnOrderId?: string; returnToAccountTools?: boolean }
+  | { kind: "account-tools" }
   | { kind: "user-account"; userId: string; pane: "access" | "profile" }
   | { kind: "merchant-support-offer"; mode: "library" | "custom"; shop: MerchantShopSummary & { reference: string } }
   | { kind: "catalog-rider-record"; category: "catalog" | "riders"; id: string; name: string; userId?: string; merchantName?: string; initialPane?: RiderRosterPane | "options" }
@@ -318,8 +321,14 @@ const paymentInvestigation = ref<InstanceType<typeof PaymentInvestigationPanel> 
 const returnOperations = ref<InstanceType<typeof ReturnOperationsPanel>>();
 const financeLedger = ref<InstanceType<typeof FinanceLedgerPanel>>();
 const workspaceLayer = ref<WorkspaceLayer | null>(null);
+const accountToolsGroup = ref<"all" | "provisioning" | "access" | "privacy" | "activity">("all");
+const accountToolsRefreshKey = ref(0);
+const accountAuditLayer = computed(() => workspaceLayer.value?.kind === "controls" &&
+  workspaceLayer.value.returnToAccountTools === true && workspaceLayer.value.control === "activity-journal");
+const accountAuditScope = { accountOnly: true };
 const workspaceLayerKey = ref(0);
 const workspaceHeading = ref<HTMLElement>();
+const workspaceToolsButton = ref<HTMLButtonElement>();
 const pageHeadingBar = ref<HTMLElement>();
 const pageHeadingHeight = ref(0);
 const recentOrdersHeading = ref<HTMLElement>();
@@ -2285,6 +2294,8 @@ function openOrderCancellationReview(operationId: string, orderId: string) {
 const workspaceBackLabel = computed(() => {
   if (workspaceLayer.value?.kind === "controls" && workspaceLayer.value.returnOrderId)
     return t("Back to order", "Retour à la commande");
+  if (workspaceLayer.value?.kind === "controls" && workspaceLayer.value.returnToAccountTools)
+    return t("Back to account tools", "Retour aux outils de gestion des comptes");
   if (activeSection.value === "deliveries") return t("Back to deliveries", "Retour aux livraisons");
   return t(`Back to ${active.value.label.toLowerCase()}`, `Retour · ${w(active.value.label)}`);
 });
@@ -2292,7 +2303,8 @@ const workspaceBackLabel = computed(() => {
 const workspaceLayerTitle = computed(() => {
   const layer = workspaceLayer.value;
   if (layer?.kind === "user-account") return t("User account details", "Détails du compte utilisateur");
-  if (layer?.kind === "controls" && layer.control === "merchant-memberships") return t("Merchant team", "Équipe du commerçant");
+  if (accountAuditLayer.value) return t("Account activity history", "Historique des comptes");
+  if (layer?.kind === "controls" && !layer.returnToAccountTools && layer.control === "merchant-memberships") return t("Merchant team", "Équipe du commerçant");
   if (layer?.kind === "merchant-support-offer") return layer.mode === "library"
     ? t("Add from the Sequo catalog", "Ajouter depuis le catalogue Sequo")
     : t("Create an offer", "Créer une offre");
@@ -2351,7 +2363,17 @@ function openMerchantSupportOffer(shop: MerchantShopSummary, mode: "library" | "
 }
 
 function openWorkspaceTools() {
-  showWorkspaceLayer({ kind: "controls" });
+  if (activeSection.value === "users") {
+    accountToolsGroup.value = "all";
+    showWorkspaceLayer({ kind: "account-tools" });
+  } else showWorkspaceLayer({ kind: "controls" });
+}
+
+function openAccountTool(controlId: string) {
+  if (activeSection.value !== "users" || workspaceLayer.value?.kind !== "account-tools" || !currentUser.value) return;
+  const tool = adminControlCatalog.find(item => item.id === controlId && (item.group === "users" || item.id === "activity-journal"));
+  if (!tool?.supported || !permitsControlRole(tool, currentUser.value.roles)) return;
+  showWorkspaceLayer({ kind: "controls", control: tool.id, returnToAccountTools: true });
 }
 
 function openCommissionSettings() {
@@ -2410,6 +2432,10 @@ function closeWorkspaceLayer() {
     showWorkspaceLayer({ kind: "controls", control: "order-detail", values: { orderId: layer.returnOrderId } });
     return;
   }
+  if (layer.kind === "controls" && layer.returnToAccountTools && activeSection.value === "users") {
+    showWorkspaceLayer({ kind: "account-tools" });
+    return;
+  }
   const trigger = workspaceReturnFocus;
   const section = activeSection.value;
   workspaceLayer.value = null;
@@ -2417,6 +2443,7 @@ function closeWorkspaceLayer() {
   void nextTick(() => {
     if (workspaceLayer.value || section !== activeSection.value) return;
     if (trigger?.isConnected) trigger.focus();
+    else if (layer.kind === "account-tools" && workspaceToolsButton.value) workspaceToolsButton.value.focus();
     else workspaceHeading.value?.focus();
     if (section !== "catalog") visibleOperationsRefresh(liveAreas)?.();
   });
@@ -2656,6 +2683,9 @@ function visibleOperationsRefresh(areas: ReadonlySet<AdminOperationsArea>): (() 
 
   if (layer) {
     switch (layer.kind) {
+      case "account-tools":
+        if (changed("USERS", "AUDIT", "MERCHANTS")) return () => { accountToolsRefreshKey.value++; };
+        return;
       case "controls":
       case "user-account":
       case "rider-directory":
@@ -3383,7 +3413,8 @@ function onWorkspaceLocation() {
             </div>
           </div>
           <div class="page-actions">
-            <button v-if="layeredSections.has(active.id) && active.id !== 'notifications' && active.id !== 'audit' && active.id !== 'returns' && active.id !== 'payments'" type="button" class="secondary" @click="openWorkspaceTools">
+            <button v-if="layeredSections.has(active.id) && active.id !== 'notifications' && active.id !== 'audit' && active.id !== 'returns' && active.id !== 'payments'"
+              ref="workspaceToolsButton" type="button" class="secondary" @click="openWorkspaceTools">
               {{ workspaceToolsLabel }}
               <AdminIcon v-if="active.id === 'users'" name="expand_more" :size="14" />
             </button>
@@ -4034,11 +4065,12 @@ function onWorkspaceLocation() {
           </div>
 
           <section v-if="workspaceLayer" class="workspace-layer" aria-labelledby="workspace-layer-title">
-            <header v-if="!orderToolsLayer" class="workspace-layer-header">
+            <header v-if="!orderToolsLayer" class="workspace-layer-header"
+              :class="{ 'account-tools-back-row': workspaceLayer.kind === 'account-tools' }">
               <button type="button" class="secondary" :disabled="workspaceWorking" @click="closeWorkspaceLayer">
                 <AdminIcon class="workspace-back-icon" name="chevron_right" :size="16" />{{ workspaceBackLabel }}
               </button>
-              <h1 id="workspace-layer-title" ref="workspaceLayerHeading" tabindex="-1">{{ workspaceLayerTitle }}</h1>
+              <h1 v-if="workspaceLayer.kind !== 'account-tools'" id="workspace-layer-title" ref="workspaceLayerHeading" tabindex="-1">{{ workspaceLayerTitle }}</h1>
             </header>
             <h1 v-else id="workspace-layer-title" ref="workspaceLayerHeading" class="sr-only" tabindex="-1">{{ workspaceLayerTitle }}</h1>
             <AdminErrorBoundary :reset-key="workspaceLayerKey" @retry="refreshWorkspace">
@@ -4051,13 +4083,14 @@ function onWorkspaceLocation() {
               v-if="workspaceLayer.kind === 'controls'"
               ref="serviceControls"
               :key="workspaceLayerKey"
-              :category="workspaceLayer.deliveryMission ? 'deliveries' : activeSection"
+              :category="accountAuditLayer ? 'audit' : workspaceLayer.deliveryMission ? 'deliveries' : activeSection"
               :request="apiRequest"
               :actor-id="currentUser?.id || ''"
               :roles="currentUser?.roles || []"
               :initial-control="workspaceLayer.control"
               :initial-values="workspaceLayer.values"
-              :control-ids="(active.id === 'notifications' || active.id === 'audit' || active.id === 'settings') && workspaceLayer.control ? [workspaceLayer.control] : undefined"
+              :control-ids="(accountAuditLayer || active.id === 'notifications' || active.id === 'audit' || active.id === 'settings') && workspaceLayer.control ? [workspaceLayer.control] : undefined"
+              :record-values="accountAuditLayer ? accountAuditScope : undefined"
               :delivery-mission="workspaceLayer.deliveryMission"
               tool-layer
               @changed="onControlChanged"
@@ -4069,6 +4102,15 @@ function onWorkspaceLocation() {
                 </button>
               </template>
             </OperationsControlPanel>
+            <AdminAccountTools v-else-if="workspaceLayer.kind === 'account-tools' && currentUser"
+              :roles="currentUser.roles" :actor-id="currentUser.id" :request="apiRequest"
+              :online="browserOnline" :refresh-key="accountToolsRefreshKey"
+              v-model:group="accountToolsGroup" @open="openAccountTool"
+            >
+              <template #heading>
+                <h1 id="workspace-layer-title" ref="workspaceLayerHeading" tabindex="-1">{{ workspaceLayerTitle }}</h1>
+              </template>
+            </AdminAccountTools>
             <template v-else-if="workspaceLayer.kind === 'merchant-support-offer' && currentUser">
               <MerchantSupportLibraryOffer v-if="workspaceLayer.mode === 'library'"
                 ref="merchantLibraryOffer" :key="workspaceLayerKey" :shop="workspaceLayer.shop"

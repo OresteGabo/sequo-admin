@@ -249,6 +249,8 @@
 }
 .admin-shell .workspace-layer-header h1 { margin: 0; font-size: 30px; letter-spacing: -.8px }
 .admin-shell .workspace-back-icon { transform: scaleX(-1) }
+.admin-shell .workspace-layer-header.account-tools-back-row { margin-bottom: 10px; }
+.admin-shell .account-tools-back-row button { min-height: 31px; padding: 3px 7px; }
 .admin-shell .workspace-history-menu { position: relative; }
 .admin-shell .workspace-history-menu summary {
   padding: 5px 9px;

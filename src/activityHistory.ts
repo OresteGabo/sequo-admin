@@ -1,3 +1,5 @@
+import { referenceText } from './adminReferences.ts'
+
 type Language = 'en' | 'fr'
 type Labels = readonly [english: string, french: string]
 
@@ -78,6 +80,7 @@ const operationActions: Readonly<Record<string, Labels>> = {
   'DELETE /api/admin/web/users/{}/roles/{}': ['Remove account role', 'Retirer un rôle au compte'],
   'POST /api/admin/web/account-deletion-requests/{}/review': ['Review account deletion request', 'Examiner une demande de suppression de compte'],
   'POST /api/admin/web/directory/accounts': ['Create personnel account', 'Créer un compte de personnel'],
+  'PATCH /api/admin/web/directory/accounts/{}': ['Edit personnel profile', 'Modifier le profil du personnel'],
   'PUT /api/admin/web/merchant-memberships/{}/{}/{}': ['Change merchant membership', 'Modifier l’accès à un commerçant'],
   'POST /api/admin/web/partner-applications/{}/approve': ['Approve partner application', 'Approuver une candidature partenaire'],
   'POST /api/admin/web/partner-applications/{}/reject': ['Reject partner application', 'Refuser une candidature partenaire'],
@@ -166,4 +169,38 @@ export function activityResultLabel(phase: unknown, language: Language, action?:
 
 export function isOperationalActivity(row: Record<string, unknown>): boolean {
   return row.action !== 'POST /api/references/resolve'
+}
+
+const accountToolActions = new Set([
+  'PUT /api/admin/web/users/{}/access',
+  'PUT /api/admin/web/users/{}/roles/{}',
+  'DELETE /api/admin/web/users/{}/roles/{}',
+  'POST /api/admin/web/account-deletion-requests/{}/review',
+  'POST /api/admin/web/directory/accounts',
+  'PATCH /api/admin/web/directory/accounts/{}',
+  'PUT /api/admin/web/merchant-memberships/{}/{}/{}',
+])
+
+export function isAccountToolActivity(row: Record<string, unknown>): boolean {
+  const action = row.action
+  if (typeof action !== 'string') return false
+  if (action.startsWith(signInPrefix)) return row.phase === 'AUTH_EVENT'
+  return accountToolActions.has(action.replace(/\/$/, '').replace(/\{[^/{}]+\}/g, '{}'))
+}
+
+export function activityActorLabel(row: Record<string, unknown>, language: Language): string {
+  const reference = referenceText(row, 'actorUserId', '')
+  if (reference && reference !== '—') return reference
+  const roles = typeof row.actorRoles === 'string'
+    ? row.actorRoles.split(',').map(role => role.trim().replace(/^ROLE_/, ''))
+    : []
+  if (roles.includes('SUPER_ADMIN')) return localize(['Owner', 'Propriétaire'], language)
+  if (roles.includes('STAFF_MANAGER')) return localize(['Staff manager', 'Responsable du personnel'], language)
+  if (roles.includes('ADMIN')) return localize(['Operations', 'Opérations'], language)
+  if (roles.includes('SUPPORT_AGENT')) return localize(['Support', 'Assistance'], language)
+  if (row.phase === 'AUTH_EVENT' && (row.actorRecorded === true ||
+      (typeof row.actorUserId === 'string' && row.actorUserId.trim()))) {
+    return localize(['Account recorded', 'Compte identifié'], language)
+  }
+  return localize(['Actor unavailable', 'Intervenant indisponible'], language)
 }

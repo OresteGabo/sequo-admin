@@ -8,7 +8,7 @@ import AdminActionReasonField from "./AdminActionReasonField.vue";
 import AdminPermissionNotice from "./AdminPermissionNotice.vue";
 import { adminReasonSuggestions } from "./adminActionReasons";
 import ActivityHistorySearch from "./ActivityHistorySearch.vue";
-import { activityActionLabel, activityResultLabel, isOperationalActivity } from "./activityHistory";
+import { activityActionLabel, activityActorLabel, activityResultLabel, isAccountToolActivity, isOperationalActivity } from "./activityHistory";
 import AdminIcon from "./AdminIcon.vue";
 import { adminLanguage, formatAdminDateTime, t } from "./adminLocale";
 import { formatAdminCode, formatAdminNotification, translateAdminControlCopy } from "./adminControlCopy";
@@ -27,6 +27,7 @@ import PaymentTechnicalDetails from "./PaymentTechnicalDetails.vue";
 import { formatPaymentCfa, paymentMode, paymentModeLabel, paymentReconciliationLabel, paymentReconciliationReason } from "./paymentDisplay";
 import {
   adminControlCatalog,
+  adminControlPendingKey,
   availableDeletionReviewStatuses,
   availableMerchantCancellationDecisions,
   permitsControlRole,
@@ -309,7 +310,7 @@ const relatedControls = computed(() => {
 const visibleRecords = computed(() => {
   const query = referenceSearchQuery(search.value);
   if (isActivityHistory.value) {
-    const activity = records.value.filter(isOperationalActivity);
+    const activity = records.value.filter(readValues.accountOnly ? isAccountToolActivity : isOperationalActivity);
     return query
       ? activity.filter((row) => selected.value?.read?.columns.some(
         (column) => activityCell(row, column).toLowerCase().includes(query),
@@ -329,7 +330,7 @@ const visibleRecords = computed(() => {
 function applyActivitySearch(filters: AdminControlValues, query: string) {
   if (!isActivityHistory.value || loading.value || busy.value) return;
   reset(readValues, selected.value?.read?.fields);
-  Object.assign(readValues, filters, { page: 0 });
+  Object.assign(readValues, filters, { page: 0 }, props.recordValues);
   search.value = query;
   void refresh();
 }
@@ -363,21 +364,7 @@ function controlCopy(value: string): string {
 function activityCell(row: Record<string, unknown>, column: AdminControlColumn): string {
   if (column.key === 'action') return activityActionLabel(row.action, adminLanguage.value);
   if (column.key === 'phase') return activityResultLabel(row.phase, adminLanguage.value, row.action);
-  if (column.key === 'actorUserId') {
-    const reference = referenceText(row, 'actorUserId', '');
-    if (reference && reference !== '—') return reference;
-    const roles = typeof row.actorRoles === 'string'
-      ? row.actorRoles.split(',').map(role => role.trim().replace(/^ROLE_/, ''))
-      : [];
-    if (roles.includes('SUPER_ADMIN')) return t('Owner', 'Propriétaire');
-    if (roles.includes('STAFF_MANAGER')) return t('Staff manager', 'Responsable du personnel');
-    if (roles.includes('ADMIN')) return t('Operations', 'Opérations');
-    if (roles.includes('SUPPORT_AGENT')) return t('Support', 'Assistance');
-    if (row.phase === 'AUTH_EVENT' && typeof row.actorUserId === 'string' && row.actorUserId.trim()) {
-      return t('Account recorded', 'Compte identifié');
-    }
-    return t('Actor unavailable', 'Intervenant indisponible');
-  }
+  if (column.key === 'actorUserId') return activityActorLabel(row, adminLanguage.value);
   return format(row[column.key], column.key, column.format);
 }
 function enumLabel(value: string): string {
@@ -895,7 +882,7 @@ async function prepareAction() {
 }
 function storageKey(controlId = selected.value?.id, record = recordScope.value) {
   const missionScope = props.deliveryMission ? `:${props.deliveryMission}` : "";
-  return `sequo_admin_control_pending:${props.actorId}:${controlId}${missionScope}${record}`;
+  return adminControlPendingKey(props.actorId, controlId ?? "") + missionScope + record;
 }
 function initialTool(): string {
   if (props.initialControl) return props.initialControl;

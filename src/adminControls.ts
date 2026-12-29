@@ -10,6 +10,7 @@ export type AdminControlGroup = 'users' | 'merchants' | 'catalog' | 'riders' | '
 export type AdminControlMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
 export type AdminControlRequest = <T>(path: string, retryAfterRefresh?: boolean, method?: AdminControlMethod, body?: unknown) => Promise<T>
 export type AdminControlValues = Record<string, unknown>
+export const adminControlPendingKey = (actorId: string, controlId: string) => `sequo_admin_control_pending:${actorId}:${controlId}`
 export const hiddenAdminActionFields = ['idempotencyKey', 'eventId', 'expectedUpdatedAt', 'expectedRevision', 'expectedRelayPointId', 'expectedStatus']
 export type AdminControlField = {
   name: string; label: string; type: 'string' | 'number' | 'boolean' | 'enum' | 'datetime'
@@ -343,6 +344,7 @@ export const adminControlCatalog: readonly AdminControlDescriptor[] = [
         { name: 'page', label: 'Page (starts at 0)', location: 'query', type: 'number', integer: true, min: 0, max: 100000, defaultValue: 0 },
         { name: 'limit', label: 'Rows per page', location: 'query', type: 'number', integer: true, min: 1, max: 100, defaultValue: 50 },
         { name: 'operationalOnly', label: 'Operational activity', location: 'query', type: 'boolean', defaultValue: true },
+        { name: 'accountOnly', label: 'Account activity', location: 'query', type: 'boolean' },
       ], columns: [
         { key: 'createdAt', label: 'When', format: 'date' },
         { key: 'action', label: 'Activity' },

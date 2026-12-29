@@ -56,6 +56,7 @@ const frenchControlCopy = new Map<string, string>([
   ['from', 'Du'],
   ['until', 'Au'],
   ['rows per page', 'Lignes par page'],
+  ['account activity', 'Activité des comptes'],
   ['operational activity', 'Activité opérationnelle'],
   ['action', 'Action'],
   ['requested at', 'Date de la demande'],
