@@ -135,9 +135,19 @@
     background: var(--paper);
     padding-block-start: 10px;
   }
-  .admin-shell :is(.merchants-split-panel, .orders-split-panel) > .record-preview {
+  .admin-shell .merchants-split-panel > .record-preview {
     position: sticky;
     max-height: var(--workspace-preview-height);
+    overflow-y: auto;
+  }
+  .admin-shell .record-preview--body-scroll {
+    position: sticky;
+    display: flex;
+    flex-direction: column;
+    max-block-size: var(--workspace-preview-height);
+  }
+  .admin-shell .record-preview--body-scroll > .record-preview-body {
+    min-block-size: 0;
     overflow-y: auto;
   }
 }
@@ -267,7 +277,7 @@
   border-radius: 4px;
 }
 .admin-shell .workspace-history-links button { justify-content: space-between; }
-.admin-shell .orders-split-panel { gap: 14px; margin-top: 12px }
+.admin-shell .orders-split-panel { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 14px; }
 .admin-shell .users-split-panel { grid-template-columns: minmax(0, 1fr); align-items: start; gap: 16px; }
 .admin-shell .users-table table { min-width: 470px; }
 .admin-shell .users-table tbody tr { cursor: pointer; }
@@ -277,9 +287,14 @@
 @media (min-width: 1140px) {
   .admin-shell .users-split-panel { grid-template-columns: minmax(0, 1fr) minmax(245px, 30%); }
 }
+@media (min-width: 921px) {
+  .admin-shell .orders-split-panel--preview {
+    grid-template-columns: minmax(0, 1fr) minmax(260px, 30%);
+  }
+}
 @media (min-width: 1080px) {
-  .admin-shell .orders-split-panel {
-    grid-template-columns: minmax(0, 1fr) minmax(250px, 310px);
+  .admin-shell .orders-split-panel--preview {
+    grid-template-columns: minmax(0, 1fr) clamp(270px, 26vw, 345px);
   }
 }
 .admin-shell .detail-card {
@@ -287,11 +302,6 @@
   border: 1px solid var(--line);
   border-radius: 3px;
   padding: 13px 15px;
-}
-.admin-shell .orders-split-panel .detail-card {
-  align-self: start;
-  background: var(--dispatch-attention);
-  border-top: 3px solid #9a6b27;
 }
 .admin-shell .detail-card h3 { margin-bottom: 8px }
 .admin-shell .detail-card dl > div { padding: 6px 0; border-color: var(--line) }

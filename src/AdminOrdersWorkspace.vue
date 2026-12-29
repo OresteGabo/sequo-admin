@@ -1,14 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, useId, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from 'vue'
 import AdminIcon from './AdminIcon.vue'
-import CopyableReference from './CopyableReference.vue'
+import AdminOrderQuickView from './AdminOrderQuickView.vue'
 import { formatAdminCode } from './adminControlCopy'
 import type { AdminControlRequest } from './adminControls'
 import { displayAdminError } from './adminErrors'
 import { adminLanguage, t } from './adminLocale'
 import { referenceText } from './adminReferences'
 import { localDeadline, useVisibleDeadline } from './adminVisibleDeadline'
-import { orderStatusMessage } from './orderStatusCopy'
 import { describeOrderSignals, type OrderQueuePage, type OrderQueueRow, type OrderQueueView } from './orderQueues'
 import { revealStackedRecord } from './recordPreview'
 import { workspaceText as w } from './workspaceFrench'
@@ -22,6 +21,8 @@ const criteria = ref({ view: 'all' as OrderQueueView, page: 0, query: '' })
 const search = ref('')
 const tabFocus = ref<OrderQueueView>()
 const selectedId = ref('')
+const previewDismissed = ref(false)
+const orderList = ref<HTMLElement>()
 const data = ref<OrderQueuePage>()
 const loadedCriteria = ref<typeof criteria.value>()
 const loading = ref(false)
@@ -42,6 +43,7 @@ const showingPage = computed(() => loadedCriteria.value?.view === currentView.va
   loadedCriteria.value.page === criteria.value.page)
 const rows = computed(() => showingPage.value ? data.value?.rows ?? [] : [])
 const selectedOrder = computed(() => rows.value.find(order => order.id === selectedId.value) ?? rows.value[0])
+const showQuickView = computed(() => Boolean(selectedOrder.value && !previewDismissed.value))
 const rowSignals = computed(() => new Map(rows.value.map(order =>
   [order.id, describeOrderSignals(order.queueSignals, data.value?.evaluatedAt)])))
 const selectedSignals = computed(() => selectedOrder.value ? rowSignals.value.get(selectedOrder.value.id) ?? [] : [])
@@ -56,6 +58,18 @@ const emptyMessage = computed(() => {
   if (currentView.value === 'attention') return t('No orders need attention.', 'Aucune commande à traiter.')
   return w('No orders to display.')
 })
+
+function selectOrder(order: OrderQueueRow, event: Event) {
+  selectedId.value = order.id
+  previewDismissed.value = false
+  void revealStackedRecord(event)
+}
+
+async function closeQuickView() {
+  previewDismissed.value = true
+  await nextTick()
+  orderList.value?.querySelector<HTMLButtonElement>('[aria-current="true"]')?.focus({ preventScroll: true })
+}
 
 function changeView(view: OrderQueueView) {
   if (view === currentView.value) return
@@ -148,42 +162,42 @@ defineExpose({ loading, stale, exportRows, refreshQuietly: () => loadOrders(true
 </script>
 
 <template>
-  <article class="panel order-workspace">
-    <div class="record-tablist" role="tablist" :aria-label="t('Order queues', 'Files de commandes')" @focusout="resetTabFocus">
-      <button v-for="(tab, index) in queueTabs" :id="tabId(tab.view)" :key="tab.view" class="record-tab" type="button" role="tab"
-        :aria-controls="panelId(tab.view)" :aria-selected="currentView === tab.view" :tabindex="(tabFocus ?? currentView) === tab.view ? 0 : -1"
-        @focus="tabFocus = tab.view" @keydown="moveTabFocus($event, index)" @click="changeView(tab.view)">
-        {{ tab.label }}
-        <span v-if="'count' in tab && tab.count !== undefined" class="order-tab-count" :class="{ 'order-tab-alert': tab.view === 'attention' && tab.count > 0 }">
-          {{ number(tab.count) }}
-        </span>
-      </button>
-    </div>
-
-    <div v-for="tab in inactiveTabs" :id="panelId(tab.view)" :key="tab.view" role="tabpanel" :aria-labelledby="tabId(tab.view)" hidden />
-    <section :id="panelId(currentView)" role="tabpanel" :aria-labelledby="tabId(currentView)">
-      <div class="order-queue-toolbar">
-        <p v-if="currentView === 'pending'" class="subtle">
-          {{ t('Orders in progress with no open issue.', 'Commandes en cours sans incident ouvert.') }}
-        </p>
-        <p v-else-if="currentView === 'attention'" class="subtle">
-          {{ t('Overdue orders and open issues that need follow-up.', 'Commandes en retard et incidents à traiter.') }}
-        </p>
-        <input v-model="search" type="search" maxlength="128"
-          :aria-label="t('Search orders by reference', 'Rechercher des commandes par référence')"
-          :placeholder="t('Order or customer reference', 'Référence de commande ou de client')" />
+  <div class="orders-split-panel record-split-view" :class="{ 'orders-split-panel--preview': showQuickView }">
+    <article class="panel order-workspace">
+      <div class="record-tablist" role="tablist" :aria-label="t('Order queues', 'Files de commandes')" @focusout="resetTabFocus">
+        <button v-for="(tab, index) in queueTabs" :id="tabId(tab.view)" :key="tab.view" class="record-tab" type="button" role="tab"
+          :aria-controls="panelId(tab.view)" :aria-selected="currentView === tab.view" :tabindex="(tabFocus ?? currentView) === tab.view ? 0 : -1"
+          @focus="tabFocus = tab.view" @keydown="moveTabFocus($event, index)" @click="changeView(tab.view)">
+          {{ tab.label }}
+          <span v-if="'count' in tab && tab.count !== undefined" class="order-tab-count" :class="{ 'order-tab-alert': tab.view === 'attention' && tab.count > 0 }">
+            {{ number(tab.count) }}
+          </span>
+        </button>
       </div>
 
-      <p v-if="failure && !showingPage" class="error-text" role="alert">
-        {{ displayAdminError(failure, t('Could not load orders. Refresh to try again.', 'Impossible de charger les commandes. Actualisez pour réessayer.')) }}
-      </p>
-      <p v-else-if="!showingPage" class="order-queue-state subtle" role="status">
-        {{ online ? w('Loading orders…') : t('Reconnect to load orders.', 'Reconnectez-vous pour charger les commandes.') }}
-      </p>
-      <p v-else-if="!rows.length" class="order-queue-state subtle" role="status">{{ emptyMessage }}</p>
+      <div v-for="tab in inactiveTabs" :id="panelId(tab.view)" :key="tab.view" role="tabpanel" :aria-labelledby="tabId(tab.view)" hidden />
+      <section :id="panelId(currentView)" role="tabpanel" :aria-labelledby="tabId(currentView)">
+        <div class="order-queue-toolbar">
+          <p v-if="currentView === 'pending'" class="subtle">
+            {{ t('Orders in progress with no open issue.', 'Commandes en cours sans incident ouvert.') }}
+          </p>
+          <p v-else-if="currentView === 'attention'" class="subtle">
+            {{ t('Overdue orders and open issues that need follow-up.', 'Commandes en retard et incidents à traiter.') }}
+          </p>
+          <input v-model="search" type="search" maxlength="128"
+            :aria-label="t('Search orders by reference', 'Rechercher des commandes par référence')"
+            :placeholder="t('Order or customer reference', 'Référence de commande ou de client')" />
+        </div>
 
-      <div v-if="rows.length" class="split-panel orders-split-panel record-split-view">
-        <div class="table" role="table" :aria-label="w('Order list')">
+        <p v-if="failure && !showingPage" class="error-text" role="alert">
+          {{ displayAdminError(failure, t('Could not load orders. Refresh to try again.', 'Impossible de charger les commandes. Actualisez pour réessayer.')) }}
+        </p>
+        <p v-else-if="!showingPage" class="order-queue-state subtle" role="status">
+          {{ online ? w('Loading orders…') : t('Reconnect to load orders.', 'Reconnectez-vous pour charger les commandes.') }}
+        </p>
+        <p v-else-if="!rows.length" class="order-queue-state subtle" role="status">{{ emptyMessage }}</p>
+
+        <div v-if="rows.length" ref="orderList" class="table" role="table" :aria-label="w('Order list')">
           <div class="table-row order-row table-head" role="row">
             <span role="columnheader">{{ w('Order') }}</span>
             <span role="columnheader">{{ w('Payment') }}</span>
@@ -192,7 +206,7 @@ defineExpose({ loading, stale, exportRows, refreshQuietly: () => loadOrders(true
           </div>
           <button v-for="order in rows" :key="order.id" class="table-row order-row selectable-row"
             :class="{ 'row-selected': selectedOrder?.id === order.id }" :aria-current="selectedOrder?.id === order.id ? 'true' : undefined"
-            type="button" @click="selectedId = order.id; revealStackedRecord($event)">
+            type="button" @click="selectOrder(order, $event)">
             <span>
               <strong>{{ referenceText(order) }}</strong>
               <small>{{ referenceText(order, 'customerId') }} · {{ formatAdminCode(order.route, adminLanguage) }}</small>
@@ -219,42 +233,15 @@ defineExpose({ loading, stale, exportRows, refreshQuietly: () => loadOrders(true
             </button>
           </nav>
         </div>
-
-        <aside v-if="selectedOrder" class="detail-card record-preview" tabindex="-1" :aria-label="w('Order detail')">
-          <p class="eyebrow">{{ w('Order detail') }}</p>
-          <h3>{{ formatAdminCode(selectedOrder.orderStatus, adminLanguage) }}</h3>
-          <p v-if="referenceText(selectedOrder, 'id', '')" class="subtle">
-            <CopyableReference plain :reference="referenceText(selectedOrder, 'id', '')"
-              :label="t('Copy order reference', 'Copier la référence de la commande')" />
-          </p>
-          <ul v-if="selectedSignals.length" class="order-preview-signals">
-            <li v-for="signal in selectedSignals" :key="signal.key">
-              <strong :class="{ 'order-queue-alert': signal.attention }">{{ signal.label }}</strong>
-              <time v-if="signal.dateTime" :datetime="signal.dateTime">{{ signal.detailTiming }}</time>
-            </li>
-          </ul>
-          <p v-else-if="orderStatusMessage(selectedOrder.customerFacingStatus, selectedOrder.orderStatus)" class="subtle">
-            {{ orderStatusMessage(selectedOrder.customerFacingStatus, selectedOrder.orderStatus) }}
-          </p>
-          <button class="text-button" type="button" @click="emit('openOrder', selectedOrder)">
-            {{ t('View order details', 'Voir le détail de la commande') }}<AdminIcon name="chevron_right" :size="14" />
-          </button>
-          <dl>
-            <div>
-              <dt>{{ t('Service', 'Service') }}</dt>
-              <dd>{{ formatAdminCode(selectedOrder.serviceLevel, adminLanguage) }} · {{ formatAdminCode(selectedOrder.fulfillmentPriority, adminLanguage) }}</dd>
-            </div>
-            <div><dt>{{ w('Items') }}</dt><dd>{{ number(selectedOrder.itemSubtotalCfa) }} CFA</dd></div>
-            <div><dt>{{ w('Delivery') }}</dt><dd>{{ number(selectedOrder.deliveryFeeCfa) }} CFA</dd></div>
-            <div><dt>{{ w('Provider') }}</dt><dd>{{ formatAdminCode(selectedOrder.paymentProvider, adminLanguage) }}</dd></div>
-          </dl>
-        </aside>
-      </div>
-    </section>
-  </article>
+      </section>
+    </article>
+    <AdminOrderQuickView v-if="selectedOrder && showQuickView" :order="selectedOrder" :signals="selectedSignals"
+      :request="request" :active="active" :online="online" @open="emit('openOrder', selectedOrder)" @close="closeQuickView" />
+  </div>
 </template>
 
 <style scoped>
+.order-workspace { min-width: 0; }
 .record-tablist {
   display: flex;
   max-width: 100%;
@@ -301,18 +288,7 @@ defineExpose({ loading, stale, exportRows, refreshQuietly: () => loadOrders(true
 .order-queue-toolbar p + input { margin-inline-start: auto; }
 .order-queue-state { padding: .8rem 0; }
 .order-row .order-queue-reason { display: grid; gap: .15rem; }
-.order-row .order-queue-alert, .order-preview-signals .order-queue-alert { color: var(--green-dark); font-weight: 700; }
-.order-preview-signals {
-  display: grid;
-  gap: .6rem;
-  margin: .8rem 0;
-  padding: .65rem .75rem;
-  list-style: none;
-  border-inline-start: 2px solid var(--dispatch-row-marker);
-  background: var(--surface);
-}
-.order-preview-signals li { display: grid; gap: .15rem; }
-.order-preview-signals time { color: var(--muted); font-size: .86em; }
+.order-row .order-queue-alert { color: var(--green-dark); font-weight: 700; }
 .order-queue-pages {
   display: flex;
   align-items: center;

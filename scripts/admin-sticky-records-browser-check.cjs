@@ -10,6 +10,9 @@ const dist = fs.realpathSync(process.env.ADMIN_FIXTURE_DIST || path.join(process
 const assetTypes = { '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png' }
 const token = 'sticky-fixture-operations'
 const target = 44
+const longOrderIndex = 42
+const shortOrderItem = 'Fixture cotton shirt'
+const longOrderItem = index => `Fixture item ${index + 1} of 28`
 const sequence = index => String(101 + index).padStart(6, '0')
 const time = '2026-03-05T13:00:00Z'
 
@@ -21,9 +24,9 @@ const merchants = Array.from({ length: 50 }, (_, index) => ({
 const orders = Array.from({ length: 50 }, (_, index) => ({
   id: `order-${index}`, publicReference: encodeReference('ORDER', sequence(index)),
   customerId: `person-${index}`, customerReference: encodeReference('USER', sequence(index)),
-  route: 'DOMICILE', serviceLevel: 'Regular', fulfillmentPriority: 'Standard',
+  route: index === longOrderIndex ? 'FAST_DELIVERY' : 'POINT_DE_RELAI', serviceLevel: 'REGULAR', fulfillmentPriority: 'STANDARD',
   itemSubtotalCfa: 3100 + index, deliveryFeeCfa: 500, totalCfa: 3600 + index,
-  paymentProvider: 'yas_togo', paymentStatus: 'Validated', orderStatus: 'DELIVERED', createdAt: time,
+  paymentProvider: 'YAS_TOGO', paymentStatus: 'VALIDATED', orderStatus: 'DELIVERED', createdAt: time,
 }))
 const users = Array.from({ length: 50 }, (_, index) => ({
   id: `person-${index}`, displayName: `Fixture user ${index}`, provider: 'Google',
@@ -39,6 +42,32 @@ const riders = Array.from({ length: 50 }, (_, index) => ({
     status: 'CREATED', deliveryMode: 'STANDARD', destinationType: 'CUSTOMER_ADDRESS', updatedAt: time,
   })) : [],
 }))
+
+function detailForOrder(order, index) {
+  const longOrder = index === longOrderIndex
+  const lineCount = longOrder ? 28 : 1
+  const unitAmount = Math.floor(order.itemSubtotalCfa / lineCount)
+  return {
+    order,
+    lines: Array.from({ length: lineCount }, (_, line) => {
+      const amount = line === lineCount - 1 ? order.itemSubtotalCfa - line * unitAmount : unitAmount
+      return {
+        id: `line-${order.id}-${line}`,
+        productName: longOrder ? longOrderItem(line) : shortOrderItem,
+        sellerName: 'Fixture merchant',
+        quantity: 1,
+        optionLabel: longOrder ? null : 'Blue · M',
+        unitPriceCfa: amount,
+        effectiveUnitPriceCfa: amount,
+        lineTotalCfa: amount,
+      }
+    }),
+    homeDestination: longOrder ? { label: 'Fixture address', recipientName: 'Fixture recipient', city: 'Lomé', area: 'Tokoin' } : null,
+    relayDestination: longOrder ? null : { name: 'Fixture relay', city: 'Lomé', neighborhood: 'Tokoin' },
+    snapshotState: 'RECORDED',
+    history: [],
+  }
+}
 
 const writes = []
 const server = http.createServer((request, response) => {
@@ -67,6 +96,10 @@ const server = http.createServer((request, response) => {
       page: 0, pageSize: 50, total: orders.length, pendingCount: 0, attentionCount: 0,
       evaluatedAt: time, nextDeadlineAt: null,
     })
+    if (pathname.startsWith('/api/admin/web/orders/')) {
+      const index = orders.findIndex(order => pathname.endsWith('/' + order.id))
+      return index < 0 ? json({}, 404) : json(detailForOrder(orders[index], index))
+    }
     if (pathname === '/api/admin/web/rider-roster') return json({ riders })
     if (pathname === '/api/admin/web/merchants/search' || pathname === '/api/admin/web/users/search') {
       const page = Number(searchParams.get('page') ?? 0)
@@ -158,6 +191,81 @@ async function verifySticky(page, testCase, before) {
   }
 }
 
+async function measureQuickView(page) {
+  return page.$eval('.orders-split-panel > .record-preview', preview => {
+    const heading = preview.querySelector('.order-quick-heading')
+    const body = preview.querySelector('.order-quick-body')
+    const action = [...heading.querySelectorAll('button, a')].find(node =>
+      /view order details|open full order details|open order details/i.test(node.textContent))
+    const rect = action.getBoundingClientRect()
+    return {
+      headerTop: heading.getBoundingClientRect().top,
+      bodyScroll: body.scrollTop,
+      bodyOverflow: body.scrollHeight - body.clientHeight,
+      viewportScroll: window.scrollY,
+      actionReachable: action.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)),
+    }
+  })
+}
+
+async function hoverQuickViewBody(page) {
+  const coords = await page.$eval('.order-quick-body', body => {
+    const bounds = body.getBoundingClientRect()
+    return { x: bounds.x + bounds.width / 2, y: bounds.y + Math.min(bounds.height / 2, 70) }
+  })
+  await page.mouse.move(coords.x, coords.y)
+}
+
+async function verifyOrderQuickView(page) {
+  await page.waitForFunction(item => document.querySelector('.order-quick-body')?.innerText.includes(item), {}, shortOrderItem)
+  const short = await measureQuickView(page)
+  assert.ok(short.bodyOverflow <= 1, 'A short order recap fits without a nested scrollbar')
+  assert.equal(short.actionReachable, true, 'Full order details are reachable in the pinned header')
+  await hoverQuickViewBody(page)
+  await page.mouse.wheel({ deltaY: -120 })
+  await page.waitForFunction(previous => window.scrollY < previous - 10, {}, short.viewportScroll)
+  const afterShortWheel = await measureQuickView(page)
+  assert.equal(afterShortWheel.bodyScroll, 0, 'Wheeling over a short recap scrolls the page')
+  assert.ok(Math.abs(afterShortWheel.headerTop - short.headerTop) <= 2, 'The recap header stays pinned while the page scrolls')
+
+  if (process.env.ORDER_QUICK_VIEW_SCREENSHOT) {
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }))
+    await page.click('.order-row.selectable-row')
+    await page.waitForFunction(item => document.querySelector('.order-quick-body')?.innerText.includes(item), {}, shortOrderItem)
+    await page.screenshot({ path: process.env.ORDER_QUICK_VIEW_SCREENSHOT })
+  }
+
+  const longRow = '.order-row.selectable-row:nth-child(' + (longOrderIndex + 2) + ')'
+  await page.$eval(longRow, row => row.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await page.click(longRow)
+  await page.waitForFunction(item => document.querySelector('.order-quick-body')?.innerText.includes(item), {}, longOrderItem(0))
+  const long = await measureQuickView(page)
+  assert.ok(long.bodyOverflow > 1, 'A long order recap is bounded by the available height')
+  assert.equal(long.bodyScroll, 0, 'Selecting an order starts its recap at the top')
+
+  await hoverQuickViewBody(page)
+  await page.mouse.wheel({ deltaY: 120 })
+  await page.waitForFunction(() => document.querySelector('.order-quick-body')?.scrollTop > 0)
+  const afterLongWheel = await measureQuickView(page)
+  assert.ok(Math.abs(afterLongWheel.viewportScroll - long.viewportScroll) <= 1, 'Wheeling over a long recap scrolls the body instead of the queue')
+  assert.ok(Math.abs(afterLongWheel.headerTop - long.headerTop) <= 2, 'Scrolling a long recap keeps its header in place')
+  assert.equal(afterLongWheel.actionReachable, true, 'Full order details remain reachable while the body scrolls')
+
+  const shortRow = '.order-row.selectable-row:nth-child(' + (target + 2) + ')'
+  await page.$eval(shortRow, row => row.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await page.click(shortRow)
+  await page.waitForFunction(item => document.querySelector('.order-quick-body')?.innerText.includes(item), {}, shortOrderItem)
+  const afterSelection = await measureQuickView(page)
+  assert.ok(afterSelection.bodyOverflow <= 1, 'Selecting a short order removes the previous nested scroll area')
+  assert.equal(afterSelection.bodyScroll, 0, 'Selecting a short order does not inherit the previous recap scroll position')
+
+  await page.click('button[aria-label="Close order quick view"]')
+  await page.waitForSelector('.order-quick-view', { hidden: true })
+  assert.equal(await page.$eval(shortRow, row => row === document.activeElement), true, 'Closing the recap returns keyboard focus to the selected order')
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(item => document.querySelector('.order-quick-body')?.innerText.includes(item), {}, shortOrderItem)
+}
+
 async function verifyOverviewSticky(page, origin) {
   await page.goto(`${origin}/#dashboard`)
   await page.waitForSelector('.recent-orders tbody tr:nth-child(6)', { visible: true })
@@ -228,6 +336,7 @@ async function run() {
     for (const testCase of cases) {
       const before = await chooseDeepRow(page, origin, testCase)
       await verifySticky(page, testCase, before)
+      if (testCase.path === 'orders') await verifyOrderQuickView(page)
       if (testCase.path === 'merchants' && process.env.STICKY_RECORD_SCREENSHOT) {
         await page.screenshot({ path: process.env.STICKY_RECORD_SCREENSHOT })
       }
@@ -240,7 +349,7 @@ async function run() {
     assert.equal(await page.$eval(nextRiderButton, button => button === document.activeElement), true)
 
     const compact = await fixturePage(browser, origin, errors, 700, 700)
-    for (const testCase of cases.filter(({ path }) => path === 'merchants' || path === 'riders')) {
+    for (const testCase of cases.filter(({ path }) => ['merchants', 'riders', 'orders'].includes(path))) {
       await chooseDeepRow(compact, origin, testCase)
       await compact.waitForFunction(() => {
         const preview = document.querySelector('.record-preview')
@@ -250,10 +359,15 @@ async function run() {
         return top >= topbar.getBoundingClientRect().bottom - 1 && top < window.innerHeight
       })
       assert.equal(await compact.$eval('.record-preview', preview => getComputedStyle(preview).position), 'static')
+      if (testCase.path === 'orders') {
+        await compact.waitForFunction(item => document.querySelector('.order-quick-body')?.innerText.includes(item), {}, shortOrderItem)
+        const compactBodyOverflow = await compact.$eval('.order-quick-body', body => body.scrollHeight - body.clientHeight)
+        assert.ok(compactBodyOverflow <= 1, 'A stacked order recap uses normal page scrolling')
+      }
     }
     assert.deepEqual(errors, [])
     assert.deepEqual(writes, [])
-    console.log('PASS pinned Overview panels and labels, pinned record titles and tools, rider keyboard selection and compact record layouts')
+    console.log('PASS pinned Overview panels and labels, pinned record titles and tools, short and long order recap scrolling, rider keyboard selection and compact record layouts')
   } finally {
     await browser?.close()
     server.close()
