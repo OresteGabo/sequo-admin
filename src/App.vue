@@ -709,7 +709,7 @@ function selectSection(section: SectionId, updateLocation = true) {
       void loadUsers();
       break;
     case "merchants":
-    void loadMerchants();
+      void loadMerchants();
       break;
     case "commissions":
     case "relay":
