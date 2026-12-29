@@ -138,6 +138,7 @@ const french: Readonly<Record<string, string>> = {
   "Recorded operational events, exceptions and actor history.": "Événements opérationnels, incidents et historique des interventions.",
   "Effective business parameters and available configuration workflows.": "Paramètres opérationnels en vigueur et options de configuration.",
   "Operations overview": "Vue d’ensemble des opérations",
+  "Track customer orders and day-to-day operations.": "Suivez les commandes clients et les opérations du jour.",
   "Add rider": "Ajouter un livreur",
   "Add merchant": "Ajouter un commerçant",
   "Add hub": "Ajouter un point relais",

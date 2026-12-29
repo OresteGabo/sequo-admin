@@ -409,54 +409,76 @@
 }
 .admin-shell .relay-parcel-panel .detail-card { margin-bottom: 15px; }
 .admin-shell .relay-parcel-panel .detail-card a { color: var(--green-dark); text-underline-offset: 3px; }
+.admin-shell .dispatch-overview > .page-heading { margin-bottom: 18px; padding-bottom: 0; border-bottom: 0; }
+.admin-shell .dispatch-overview .overview-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.admin-shell .overview-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "main" "rail" "activity";
+  align-items: start;
+  gap: 16px;
+}
+.admin-shell .overview-main { grid-area: main; display: grid; min-width: 0; gap: 16px; }
+.admin-shell .overview-layout > :is(.attention-panel, .order-quick-view) { grid-area: rail; }
+.admin-shell .overview-layout .activity-panel { grid-area: activity; }
+.admin-shell .dispatch-overview .metrics-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(126px, 100%), 1fr));
+  gap: 11px;
+  margin-bottom: 0;
+}
+.admin-shell .dispatch-overview :is(.metric-card, .recent-orders, .activity-panel, .attention-panel) {
+  border-radius: 8px;
+  box-shadow: 0 1px 2px #26261f09;
+}
 .admin-shell .dispatch-overview .metric-card {
-  background: transparent;
-  border: 0;
-  border-radius: 0;
-  border-inline-start: 1px solid var(--line);
-  padding: 3px 12px;
-  box-shadow: none;
+  padding: 12px 13px;
+  background: var(--surface);
 }
-.admin-shell .dispatch-overview .metric-card:first-child { border-inline-start: 0 }
-.admin-shell .dispatch-overview .metric-card > strong { margin-block: 4px; }
-.admin-shell .dispatch-overview .metric-card > p,
-.admin-shell .dispatch-overview .metric-label,
-.admin-shell .dispatch-overview .chart-summary span,
-.admin-shell .dispatch-overview .overview-toolbar .subtle,
-.admin-shell .dispatch-overview .attention-item :is(strong,small),
-.admin-shell .dispatch-overview :is(.overview-footer,.date-label,.period-chip) { color: var(--muted); }
-.admin-shell .dispatch-overview .metric-label .admin-icon { color: #8c7655; }
-.admin-shell .dispatch-overview .attention-panel {
-  background: var(--dispatch-attention);
-  border-top: 3px solid #9a6b27;
+.admin-shell .dispatch-overview .metric-card > strong {
+  margin-block: 4px;
+  font-size: 27px;
+  font-weight: 680;
+  font-variant-numeric: tabular-nums;
 }
-.admin-shell .dispatch-overview .attention-item {
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
-  padding-block: 12px;
+.admin-shell .dispatch-overview :is(.metric-card > p, .metric-label, .chart-summary span, .period-chip) { color: var(--muted); }
+.admin-shell .dispatch-overview .metric-label {
+  align-items: start;
+  min-height: 2lh;
+  gap: 5px;
+  font-size: 11px;
 }
-.admin-shell .dispatch-overview .attention-item:hover { background: #f0e2c9 }
-.admin-shell .dispatch-overview .attention-item b { font-size: 24px; color: var(--green-dark); }
-.admin-shell .dispatch-overview .attention-icon,
-.admin-shell .dispatch-overview .attention-item:nth-of-type(2) .attention-icon,
-.admin-shell .dispatch-overview .attention-item:nth-of-type(3) .attention-icon {
-  background: transparent;
-  color: var(--green-ink);
-  border: 0;
-}
+.admin-shell .dispatch-overview .metric-label .admin-icon { flex-shrink: 0; color: var(--muted); }
 .admin-shell .dispatch-overview .chart-bar,
 .admin-shell .dispatch-overview .chart-column:nth-child(even) .chart-bar { background: #89734c; border-radius: 2px 2px 0 0; }
 .admin-shell .dispatch-overview .chart-bar small { color: var(--ink-soft); }
 .admin-shell .dispatch-overview .chart-grid-lines span { border-color: var(--line); }
+.admin-shell .dispatch-overview .activity-chart { height: 136px; }
 .admin-shell .dispatch-overview .recent-orders { padding: 0; }
 .admin-shell .dispatch-overview .recent-orders-heading {
   margin-block: 0;
-  padding: 14px 16px 12px;
+  padding: 14px 15px 11px;
+  border-radius: 8px 8px 0 0;
   background: var(--surface);
 }
 .admin-shell .dispatch-overview .recent-orders .resource-table-wrap { margin: 0; }
-.admin-shell .dispatch-overview .recent-orders > .error-text { margin: 12px 16px; }
+.admin-shell .dispatch-overview .recent-orders > .error-text { margin: 12px 15px; }
+.admin-shell .dispatch-overview .recent-orders .resource-table :is(th, td) { padding: 8px 10px; }
+.admin-shell .dispatch-overview .recent-orders .resource-table :is(th, td):first-child { padding-inline-start: 14px; }
+.admin-shell .dispatch-overview .recent-orders .overview-order-action { text-align: center; }
+.admin-shell .dispatch-overview .recent-orders .overview-order-trigger { width: 30px; height: 30px; min-height: 30px; padding: 4px; }
+.admin-shell .dispatch-overview .recent-orders .overview-order-trigger:focus-visible { outline-offset: -2px; }
+.admin-shell .dispatch-overview .recent-orders tbody tr { cursor: pointer; }
+.admin-shell .dispatch-overview .recent-orders tbody tr:nth-child(even):not(:hover,.row-selected) { background: var(--surface); }
+.admin-shell .dispatch-overview .recent-orders .resource-table thead { background: var(--surface-soft); }
 @media (min-width: 921px) and (min-height: 480px) {
   .admin-shell .dispatch-overview .recent-orders,
   .admin-shell .dispatch-overview .recent-orders .resource-table-wrap { overflow: visible; }
@@ -474,40 +496,27 @@
     inset-block-start: calc(var(--dispatch-topbar-height) + var(--recent-orders-heading-height));
     z-index: 3;
   }
-  .admin-shell .dispatch-overview .recent-orders .resource-table th { white-space: normal; }
-  .admin-shell .dispatch-overview .recent-orders .status-pill { white-space: normal; }
-}
-@media (min-width: 1200px) {
-  .admin-shell .dispatch-overview {
-    display: grid;
-    grid-template-columns: minmax(270px, .42fr) minmax(0, 1fr);
-    gap: 14px 18px;
-    align-items: start;
+  .admin-shell .dispatch-overview .recent-orders :is(.status-pill, .resource-table th) { white-space: normal; }
+  .admin-shell .dispatch-overview .recent-orders .overview-order-trigger {
+    scroll-margin-block-start: calc(var(--dispatch-topbar-height) + var(--recent-orders-heading-height) + 35px);
   }
-  .admin-shell .dispatch-overview > * { grid-column: 1 / -1; }
-  .admin-shell .dispatch-overview > :is(.page-heading,.overview-toolbar,.overview-footer) { margin-block: 0; }
-  .admin-shell .dispatch-overview > .error-text { grid-row: 3; }
-  .admin-shell .dispatch-overview > .overview-footer { grid-row: 7; }
-  .admin-shell .dispatch-overview .dashboard-columns { display: contents; }
-  .admin-shell .dispatch-overview .metrics-grid {
-    grid-column: 2;
-    grid-row: 4;
-    margin-bottom: 0;
-    padding-bottom: 10px;
-    border-bottom: 1px solid var(--line);
-  }
-  .admin-shell .dispatch-overview .attention-panel { grid-column: 1; grid-row: 4 / span 2; align-self: start }
-  .admin-shell .dispatch-overview .recent-orders { grid-column: 2; grid-row: 5; margin: 0; }
-  .admin-shell .dispatch-overview .activity-panel { grid-column: 1 / -1; grid-row: 6; }
-  .admin-shell .dispatch-overview .activity-chart { height: 136px; }
 }
-@media (min-width: 1200px) and (min-height: 480px) {
-  .admin-shell .dispatch-overview .attention-panel {
+@media (min-width: 1120px) {
+  .admin-shell .overview-layout {
+    grid-template-columns: minmax(0, 1fr) clamp(248px, 26%, 348px);
+    grid-template-areas: "main rail" "activity rail";
+  }
+}
+@media (min-width: 1120px) and (min-height: 480px) {
+  .admin-shell .overview-layout > .attention-panel {
     position: sticky;
     inset-block-start: var(--workspace-preview-top);
     max-block-size: var(--workspace-preview-height);
     overflow-y: auto;
   }
+}
+@media (max-width: 1119px) {
+  .admin-shell .overview-layout > .order-quick-view { position: static; max-block-size: none; }
 }
 @media (max-width: 920px) {
   .admin-shell .page-actions .add-partner { min-height: 38px; }

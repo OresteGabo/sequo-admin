@@ -7,7 +7,9 @@ import AdminProfileMenu from "./AdminProfileMenu.vue";
 import { formatAdminCode } from "./adminControlCopy";
 import AdminOrdersWorkspace from "./AdminOrdersWorkspace.vue";
 import AdminOrderAttentionNotifications from "./AdminOrderAttentionNotifications.vue";
-import type { OrderSummary } from "./orderQueues";
+import AdminOrderQuickView from "./AdminOrderQuickView.vue";
+import AdminOverviewRail from "./AdminOverviewRail.vue";
+import { describeOrderSignals, readOrderQueue, type OrderQueuePage, type OrderQueueRow, type OrderSummary } from "./orderQueues";
 import AdminErrorBoundary from "./AdminErrorBoundary.vue";
 import { AdminDisplayError, AdminNetworkError, AdminRequestError, browserIsOnline, displayAdminError, isTemporaryAdminFailure, readAdminJson, responseRequestId, withAdminDeadline } from "./adminErrors";
 import { pollDelay } from "./adminPolling";
@@ -210,12 +212,6 @@ type AdminOperationsSnapshot = {
   };
 };
 
-type DashboardCard = {
-  label: string;
-  value: string;
-  detail: string;
-};
-
 const apiBaseUrl =
   import.meta.env.VITE_SEQUO_API_BASE_URL ??
   (import.meta.env.DEV ? "http://localhost:8080" : "https://api.sequoservice.com");
@@ -309,7 +305,12 @@ const directoryLoaded = ref({ users: false, merchants: false });
 const ordersLoading = ref(false);
 const ordersLoaded = ref(false);
 const ordersError = ref<WorkspaceMessage>("");
-const adminOrders = ref<OrderSummary[]>([]);
+const dashboardOrders = ref<OrderQueuePage>();
+const overviewOrderDeadline = ref<string>();
+const adminOrders = computed(() => dashboardOrders.value?.rows ?? []);
+const overviewSelection = ref<OrderQueueRow>();
+const overviewList = ref<HTMLElement>();
+const viewAllOrders = ref<HTMLButtonElement>();
 const sectionLoading = ref(false);
 const sectionError = ref<WorkspaceMessage>("");
 const sectionGroups = ref<AdminReadGroup[]>([]);
@@ -440,7 +441,7 @@ const sections: Section[] = [
     id: "dashboard",
     label: "Overview",
     description:
-      "Your operation at a glance. The right next action, in one place.",
+      "Track customer orders and day-to-day operations.",
     icon: "dashboard",
     statusLabel: "Ready",
   },
@@ -581,21 +582,21 @@ const metrics = computed(() => [
 const priorityActions = computed(() => [
   {
     label: t("Packages in preparation", "Colis en préparation"),
-    value: dashboardCards.value[1]?.value ?? "—",
-    detail: t("Open the oldest merchant orders still awaiting preparation", "Ouvrir les commandes les plus anciennes en attente de préparation"),
+    count: dashboardSnapshot.value?.merchantFulfillment?.sellerBacklog,
+    detail: t("Merchant packages awaiting preparation.", "Colis commerçants en attente de préparation."),
     queue: "merchant-preparation" as const,
     icon: "package_2",
   },
   {
-    label: "Returns to review",
-    value: formatKnownCount(returnInspectionCount.value),
-    detail: "Received packages awaiting an inspection decision",
+    label: w("Returns to review"),
+    count: returnInspectionCount.value,
+    detail: w("Received packages awaiting an inspection decision"),
     queue: "return-inspection" as const,
     icon: "assignment_return",
   },
   {
-    label: "Merchant payouts",
-    value: dashboardCards.value[5]?.value ?? "—",
+    label: w("Merchant payouts"),
+    count: dashboardSnapshot.value?.payoutQueue?.merchantPayoutCandidates,
     detail: t("Merchant payments due, ready or needing attention", "Versements commerçants dus, prêts ou à vérifier"),
     queue: "merchant-payouts" as const,
     icon: "account_balance_wallet",
@@ -607,59 +608,6 @@ function formatKnownCount(value: unknown): string {
     ? formatCount(value)
     : "—";
 }
-function formatKnownSum(...values: (number | undefined)[]): string {
-  return values.every(
-    (value) => typeof value === "number" && Number.isFinite(value),
-  )
-    ? formatCount(values.reduce<number>((sum, value) => sum + value!, 0))
-    : "—";
-}
-
-const dashboardCards = computed<DashboardCard[]>(() => {
-  const snapshot = dashboardSnapshot.value;
-  const overview = dashboardOverview.value;
-  return [
-    {
-      label: "Total orders",
-      value: formatKnownCount(overview?.totals?.orders),
-      detail: "Total orders visible to the admin team",
-    },
-    {
-      label: "Merchant packages waiting",
-      value: formatKnownCount(snapshot?.merchantFulfillment?.sellerBacklog),
-      detail: `${formatKnownCount(snapshot?.merchantFulfillment?.readyForPickup)} ${t("ready for pickup", "prêts pour la collecte")}`,
-    },
-    {
-      label: "Active deliveries",
-      value: formatKnownCount(snapshot?.deliveryCapacity?.activeMissions),
-      detail: t("Deliveries underway or needing attention", "Livraisons en cours ou à traiter"),
-    },
-    {
-      label: "Relay overdue packages",
-      value: formatKnownCount(snapshot?.relayOperations?.delayedParcels),
-      detail: `${formatKnownCount(snapshot?.relayOperations?.problemParcels)} ${t("relay problems", "incidents en point relais")}`,
-    },
-    {
-      label: "Returns awaiting handoff",
-      value: formatKnownCount(snapshot?.returnBottlenecks?.returnsAwaitingHandoff),
-      detail: "Awaiting customer drop-off, SEQUO collection, or physical receipt",
-    },
-    {
-      label: "Merchant payouts",
-      value: formatKnownCount(snapshot?.payoutQueue?.merchantPayoutCandidates),
-      detail: t("Merchant payments due, ready or needing attention", "Versements commerçants dus, prêts ou à vérifier"),
-    },
-    {
-      label: "Courier availability issues",
-      value: formatKnownSum(
-        snapshot?.deliveryCapacity?.pausedCouriers,
-        snapshot?.deliveryCapacity?.problemMissions?.length,
-      ),
-      detail: t("Riders on pause and deliveries with reported issues", "Livreurs en pause et livraisons avec incident signalé"),
-    },
-  ];
-});
-
 const selectedMerchant = computed(
   () =>
     adminMerchants.value.find(
@@ -670,6 +618,7 @@ const selectedMerchant = computed(
 );
 function selectSection(section: SectionId, updateLocation = true) {
   dashboardQueue.value = null;
+  overviewSelection.value = undefined;
   catalogShop.value = undefined;
   workspaceLayer.value = null;
   workspaceReturnFocus = null;
@@ -1287,10 +1236,10 @@ function loadOrders() {
   return loadRead(
     ordersLoading,
     ordersError,
-    () => apiRequest<OrderSummary[]>("/api/admin/web/orders"),
-    (rows) => {
-      if (!Array.isArray(rows)) throw new Error("invalid_orders_response");
-      adminOrders.value = rows;
+    () => readOrderQueue(apiRequest, { view: "all", page: 0 }),
+    (page) => {
+      dashboardOrders.value = page;
+      overviewOrderDeadline.value = localDeadline(page.nextDeadlineAt, page.evaluatedAt);
       ordersLoaded.value = true;
     },
     "Could not load orders. Refresh to try again.",
@@ -1684,7 +1633,9 @@ function clearSession() {
   userStateFilter.value = "all";
   userCounts.value = undefined;
   merchantSearch.value = "";
-  adminOrders.value = [];
+  dashboardOrders.value = undefined;
+  overviewOrderDeadline.value = undefined;
+  overviewSelection.value = undefined;
   ordersLoaded.value = false;
   directoryLoaded.value = { users: false, merchants: false };
   selectedMerchantId.value = "";
@@ -2079,7 +2030,7 @@ const isLegacyDataSection = computed(() =>
 );
 const activeLoading = computed(() =>
   activeSection.value === "dashboard"
-    ? dashboardLoading.value
+    ? dashboardLoading.value || ordersLoading.value
     : activeSection.value === "orders"
       ? dashboardQueue.value === "merchant-preparation" ? dashboardLoading.value : ordersWorkspace.value?.loading ?? false
       : activeSection.value === "merchants"
@@ -2108,33 +2059,58 @@ const workspaceRefreshNotice = computed(() => {
   return stale ? t("Couldn’t refresh. Showing the last loaded data.", "Actualisation impossible. Les dernières données chargées restent affichées.")
     : messageText(workspaceConnectionError.value);
 });
-const overviewKpis = computed(() =>
-  [
-    dashboardCards.value[0],
-    dashboardCards.value[2],
-    dashboardCards.value[1],
-    dashboardCards.value[4],
-  ].map(
-    (card, index) =>
-      card ?? {
-        label: [
-          "Total orders",
-          "Active deliveries",
-          "Merchant packages waiting",
-          "Returns awaiting handoff",
-        ][index]!,
-        value: "—",
-        detail: t("Loading activity", "Chargement de l’activité"),
-      },
-  ),
+const overviewKpis = computed(() => {
+  const snapshot = dashboardSnapshot.value;
+  return [
+    {
+      label: w("Total orders"), icon: "receipt_long",
+      value: formatKnownCount(dashboardOverview.value?.totals?.orders),
+      detail: w("Total orders visible to the admin team"),
+    },
+    {
+      label: w("Active deliveries"), icon: "local_shipping",
+      value: formatKnownCount(snapshot?.deliveryCapacity?.activeMissions),
+      detail: t("Deliveries underway or needing attention", "Livraisons en cours ou à traiter"),
+    },
+    {
+      label: w("Merchant packages waiting"), icon: "package_2",
+      value: formatKnownCount(snapshot?.merchantFulfillment?.sellerBacklog),
+      detail: `${formatKnownCount(snapshot?.merchantFulfillment?.readyForPickup)} ${t("ready for pickup", "prêts pour la collecte")}`,
+    },
+    {
+      label: w("Returns awaiting handoff"), icon: "assignment_return",
+      value: formatKnownCount(snapshot?.returnBottlenecks?.returnsAwaitingHandoff),
+      detail: t("Drop-off, collection or receipt", "Dépôt, collecte ou réception"),
+    },
+  ];
+});
+const recentOrders = computed(() => adminOrders.value.slice(0, 6));
+const overviewOrder = computed(() => {
+  const selected = overviewSelection.value;
+  return selected ? adminOrders.value.find(order => order.id === selected.id) ?? selected : undefined;
+});
+const overviewOrderSignals = computed(() =>
+  describeOrderSignals(overviewOrder.value?.queueSignals, dashboardOrders.value?.evaluatedAt),
 );
-const recentOrders = computed(() =>
-  [...adminOrders.value]
-    .sort(
-      (a, b) => Date.parse(b.createdAt || "") - Date.parse(a.createdAt || ""),
-    )
-    .slice(0, 6),
-);
+const oldestPreparationOrder = computed(() => dashboardSnapshot.value?.merchantFulfillment?.oldestSellerItems?.[0]?.orderId);
+useVisibleDeadline(() => [overviewOrderDeadline.value], () => void loadOrders(),
+  () => activeSection.value === "dashboard" && Boolean(overviewOrder.value) && browserOnline.value);
+
+function previewOverviewOrder(order: OrderQueueRow, event: Event) {
+  overviewSelection.value = order;
+  void revealStackedRecord(event);
+}
+
+async function closeOverviewOrder() {
+  const orderId = overviewSelection.value?.id;
+  overviewSelection.value = undefined;
+  await nextTick();
+  if (activeSection.value !== "dashboard" || overviewSelection.value) return;
+  const trigger = Array.from(overviewList.value?.querySelectorAll<HTMLButtonElement>(".overview-order-trigger") ?? [])
+    .find(button => button.value === orderId);
+  (trigger ?? viewAllOrders.value)?.focus();
+}
+
 const orderActivity = computed(() => {
   const days = Array.from({ length: 7 }, (_, index) => {
     const day = new Date();
@@ -2178,7 +2154,7 @@ const exportRows = computed<Record<string, unknown>[]>(() =>
         ? ordersWorkspace.value?.exportRows ?? []
         : activeSection.value === "returns"
           ? returnOperations.value?.exportRows ?? []
-          : activeSection.value === "dashboard" ? adminOrders.value : [],
+          : activeSection.value === "dashboard" ? adminOrders.value.map(({ queueSignals: _, ...order }) => order) : [],
 );
 const isLoopback = (hostname: string) =>
   ["localhost", "127.0.0.1", "[::1]", "::1"].includes(hostname.toLowerCase());
@@ -2875,7 +2851,7 @@ function openPartnerOnboarding() {
   queuePartnerApplicationRefresh(partnerKinds);
 }
 
-async function openShopOnboardingFromCatalog() {
+async function openMerchantOnboarding() {
   if (!partnerReviewerId.value) return;
   selectSection("merchants");
   await nextTick();
@@ -3411,6 +3387,12 @@ function onWorkspaceLocation() {
             <div>
               <h1 ref="workspaceHeading" tabindex="-1">{{ w(active.id === "dashboard" ? "Operations overview" : active.label) }}</h1>
               <p>{{ w(active.description) }}</p>
+              <div v-if="active.id === 'dashboard'" class="overview-toolbar">
+                <AdminIcon name="calendar" :size="15" />
+                <span>{{ todayLabel }}</span>
+                <span aria-hidden="true">·</span>
+                <span>{{ lastSyncLabel }}</span>
+              </div>
             </div>
           </div>
           <div class="page-actions">
@@ -3491,7 +3473,8 @@ function onWorkspaceLocation() {
             <button
               v-else
               type="button"
-              class="secondary icon-button"
+              class="secondary"
+              :class="{ 'icon-button': active.id !== 'dashboard' }"
               :aria-label="w('Refresh workspace')"
               :aria-disabled="activeLoading || !browserOnline"
               @click="!activeLoading && refreshWorkspace()"
@@ -3501,6 +3484,7 @@ function onWorkspaceLocation() {
                 :class="{ spinning: activeLoading }"
                 :size="17"
               />
+              <template v-if="active.id === 'dashboard'">{{ w("Refresh") }}</template>
             </button>
           </div>
         </div>
@@ -3512,49 +3496,126 @@ function onWorkspaceLocation() {
           </p>
         </div>
         <AdminErrorBoundary :reset-key="activeSection" @retry="refreshWorkspace">
-        <template v-if="active.id === 'dashboard'"
-          ><div class="overview-toolbar">
-            <div class="date-label">
-              <AdminIcon name="calendar" :size="16" />{{ todayLabel }}
-            </div>
-            <span class="subtle">{{ lastSyncLabel }}</span>
-          </div>
+        <template v-if="active.id === 'dashboard'">
           <p v-if="dashboardError && !dashboardOverview && !dashboardSnapshot" class="error-text" role="alert">
             {{ messageText(dashboardError) }}
           </p>
-          <section class="metrics-grid" :aria-label="w('Admin dashboard cards')">
-            <article
-              v-for="(card, index) in overviewKpis"
-              :key="card.label"
-              class="metric-card"
-            >
-              <div class="metric-label">
-                <span>{{ w(card.label) }}</span
-                ><AdminIcon
-                  :name="
-                    [
-                      'receipt_long',
-                      'local_shipping',
-                      'storefront',
-                      'activity',
-                    ][index] || 'activity'
-                  "
-                  :size="18"
-                />
-              </div>
-              <strong
-                :class="{ skeleton: dashboardLoading && !dashboardOverview && !dashboardSnapshot }"
-                >{{ card.value }}</strong
-              >
-              <p>{{ w(card.detail) }}</p>
-            </article>
-          </section>
-          <section class="dashboard-columns">
+          <div class="overview-layout record-split-view">
+            <div class="overview-main">
+              <section class="metrics-grid" :aria-label="w('Admin dashboard cards')">
+                <article v-for="card in overviewKpis" :key="card.label" class="metric-card">
+                  <div class="metric-label">
+                    <span>{{ card.label }}</span>
+                    <AdminIcon :name="card.icon" :size="17" />
+                  </div>
+                  <strong :class="{ skeleton: dashboardLoading && !dashboardOverview && !dashboardSnapshot }">{{ card.value }}</strong>
+                  <p>{{ card.detail }}</p>
+                </article>
+              </section>
+              <section class="panel recent-orders" aria-labelledby="recent-orders-title"
+                :style="{ '--recent-orders-heading-height': `${recentOrdersHeadingHeight}px` }">
+                <div ref="recentOrdersHeading" class="panel-heading recent-orders-heading">
+                  <div>
+                    <h2 id="recent-orders-title">{{ w("Recent orders") }}</h2>
+                    <p>{{ w("A live view of your latest customer orders.") }}</p>
+                  </div>
+                  <button
+                    ref="viewAllOrders" type="button"
+                    class="secondary compact-button"
+                    @click="selectSection('orders')"
+                  >
+                    {{ w("View all orders") }}<AdminIcon name="arrow_forward" :size="15" />
+                  </button>
+                </div>
+                <div
+                  v-if="ordersLoading && !ordersLoaded"
+                  class="empty-state compact-empty"
+                  role="status"
+                >
+                  <span class="loader" />{{ w("Loading orders…") }}
+                </div>
+                <p v-else-if="ordersError && !ordersLoaded" class="error-text" role="alert">{{ messageText(ordersError) }}</p>
+                <div v-else-if="!recentOrders.length" class="empty-state">
+                  <span class="empty-icon"
+                    ><AdminIcon name="receipt_long" :size="27"
+                  /></span>
+                  <h3>{{ w("No orders yet") }}</h3>
+                  <p>{{ w("New orders will appear here as your operation gets moving.") }}</p>
+                </div>
+                <div v-else ref="overviewList" class="resource-table-wrap" tabindex="0" role="region" :aria-label="t('Order table', 'Tableau des commandes')">
+                  <table class="resource-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">{{ w("Order") }}</th>
+                        <th scope="col">{{ w("Delivery") }}</th>
+                        <th scope="col">{{ w("Amount") }}</th>
+                        <th scope="col">{{ w("Payment") }}</th>
+                        <th scope="col">{{ w("Status") }}</th>
+                        <th scope="col" class="overview-order-action">{{ t("Action", "Action") }}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr v-for="order in recentOrders" :key="order.id" :class="{ 'row-selected': overviewOrder?.id === order.id }"
+                        @click="previewOverviewOrder(order, $event)">
+                        <td>
+                          <strong class="record-id">{{ referenceText(order) }}</strong
+                          ><small>{{ formatTimestamp(order.createdAt) }}</small>
+                        </td>
+                        <td>
+                          {{ formatAdminCode(order.route, adminLanguage)
+                          }}<small>{{ formatAdminCode(order.serviceLevel, adminLanguage) }}</small>
+                        </td>
+                        <td class="money-cell">
+                          {{ formatAmount(order.totalCfa) }} CFA
+                        </td>
+                        <td>
+                          <span
+                            class="status-pill"
+                            :class="statusTone(order.paymentStatus)"
+                            >{{ formatAdminCode(order.paymentStatus, adminLanguage) }}</span
+                          >
+                        </td>
+                        <td>
+                          <span
+                            class="status-pill"
+                            :class="statusTone(order.orderStatus)"
+                            >{{ formatAdminCode(order.orderStatus, adminLanguage) }}</span
+                          >
+                        </td>
+                        <td class="overview-order-action">
+                          <button type="button" class="icon-button overview-order-trigger" :value="order.id"
+                            :aria-label="t(`Preview order ${referenceText(order)}`, `Aperçu de la commande ${referenceText(order)}`)"
+                            :aria-expanded="overviewOrder?.id === order.id"
+                            :aria-controls="overviewOrder ? 'overview-order-quick-view' : undefined"
+                            @click.stop="previewOverviewOrder(order, $event)"
+                          >
+                            <AdminIcon name="arrow_forward" :size="16" />
+                          </button>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </div>
+            <AdminOrderQuickView v-if="overviewOrder" id="overview-order-quick-view"
+              :order="overviewOrder" :signals="overviewOrderSignals" :request="apiRequest"
+              :active="true" :online="browserOnline" @open="openOrder(overviewOrder)" @close="closeOverviewOrder"
+              @keydown.esc.stop="closeOverviewOrder" />
+            <AdminOverviewRail v-else :items="priorityActions" :has-oldest-order="Boolean(oldestPreparationOrder)"
+              :can-add-merchant="Boolean(partnerReviewerId)" :online="browserOnline" :live="liveConnected" :last-sync="lastSyncLabel"
+              @queue="openDashboardQueue"
+              @open-oldest="oldestPreparationOrder && openService('orders', 'order-detail', { orderId: oldestPreparationOrder })"
+              @dispatch="selectSection('deliveries')" @add-merchant="openMerchantOnboarding" />
             <article class="panel activity-panel">
               <div class="panel-heading">
                 <div>
                   <h2>{{ w("Order activity") }}</h2>
-                  <p>{{ t("Orders from the last seven days", "Commandes des sept derniers jours") }}</p>
+                  <p v-if="dashboardOrders && dashboardOrders.total > adminOrders.length">
+                    {{ t(`Based on the latest ${formatCount(adminOrders.length)} orders.`,
+                      `D’après les ${formatCount(adminOrders.length)} dernières commandes.`) }}
+                  </p>
+                  <p v-else>{{ t("Orders from the last seven days", "Commandes des sept derniers jours") }}</p>
                 </div>
                 <span class="period-chip">{{ w("Last 7 days") }}</span>
               </div>
@@ -3606,125 +3667,13 @@ function onWorkspaceLocation() {
                 </div></template
               >
             </article>
-            <article class="panel attention-panel">
-              <div class="panel-heading">
-                <div>
-                  <h2>{{ w("Needs attention") }}</h2>
-                </div>
-                <span class="attention-dot" />
-              </div>
-              <button
-                v-for="item in priorityActions"
-                :key="item.label"
-                class="attention-item"
-                type="button"
-                @click="openDashboardQueue(item.queue)"
-              >
-                <span class="attention-icon"
-                  ><AdminIcon :name="item.icon" :size="18" /></span
-                ><span
-                  ><strong>{{ w(item.label) }}</strong
-                  ><small>{{ w(item.detail) }}</small></span
-                ><b>{{ item.value }}</b
-                ><AdminIcon name="chevron_right" :size="15" />
-              </button>
-            </article>
-          </section>
-          <section class="panel recent-orders" aria-labelledby="recent-orders-title"
-            :style="{ '--recent-orders-heading-height': `${recentOrdersHeadingHeight}px` }">
-            <div ref="recentOrdersHeading" class="panel-heading recent-orders-heading">
-              <div>
-                <h2 id="recent-orders-title">{{ w("Recent orders") }}</h2>
-                <p>{{ w("A live view of your latest customer orders.") }}</p>
-              </div>
-              <button
-                type="button"
-                class="secondary compact-button"
-                @click="selectSection('orders')"
-              >
-                {{ w("View all orders") }}<AdminIcon name="arrow_forward" :size="15" />
-              </button>
-            </div>
-            <div
-              v-if="ordersLoading && !ordersLoaded"
-              class="empty-state compact-empty"
-              role="status"
-            >
-              <span class="loader" />{{ w("Loading orders…") }}
-            </div>
-            <p v-else-if="ordersError && !ordersLoaded" class="error-text" role="alert">{{ messageText(ordersError) }}</p>
-            <div v-else-if="!recentOrders.length" class="empty-state">
-              <span class="empty-icon"
-                ><AdminIcon name="receipt_long" :size="27"
-              /></span>
-              <h3>{{ w("No orders yet") }}</h3>
-              <p>{{ w("New orders will appear here as your operation gets moving.") }}</p>
-            </div>
-            <div v-else class="resource-table-wrap" tabindex="0" role="region" :aria-label="t('Order table', 'Tableau des commandes')">
-              <table class="resource-table">
-                <thead>
-                  <tr>
-                    <th scope="col">{{ w("Order") }}</th>
-                    <th scope="col">{{ w("Delivery") }}</th>
-                    <th scope="col">{{ w("Amount") }}</th>
-                    <th scope="col">{{ w("Payment") }}</th>
-                    <th scope="col">{{ w("Status") }}</th>
-                    <th scope="col"><span class="sr-only">{{ w("Open order") }}</span></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="order in recentOrders" :key="order.id">
-                    <td>
-                      <strong class="record-id">{{ referenceText(order) }}</strong
-                      ><small>{{ formatTimestamp(order.createdAt) }}</small>
-                    </td>
-                    <td>
-                      {{ formatAdminCode(order.route, adminLanguage)
-                      }}<small>{{ formatAdminCode(order.serviceLevel, adminLanguage) }}</small>
-                    </td>
-                    <td class="money-cell">
-                      {{ formatAmount(order.totalCfa) }} CFA
-                    </td>
-                    <td>
-                      <span
-                        class="status-pill"
-                        :class="statusTone(order.paymentStatus)"
-                        >{{ formatAdminCode(order.paymentStatus, adminLanguage) }}</span
-                      >
-                    </td>
-                    <td>
-                      <span
-                        class="status-pill"
-                        :class="statusTone(order.orderStatus)"
-                        >{{ formatAdminCode(order.orderStatus, adminLanguage) }}</span
-                      >
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        class="icon-button"
-                        :aria-label="w('Open order details')"
-                        @click="openOrder(order)"
-                      >
-                        <AdminIcon name="arrow_forward" :size="16" />
-                      </button>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </section>
+          </div>
           <LocalFixtureGuide
             v-if="localDevelopmentPage && developmentAccess && currentUser"
             :actor-id="currentUser.id"
             :request="apiRequest"
             @navigate="openLocalFixtureScenario"
           />
-          <div class="overview-footer">
-            <span
-              ><span class="status-dot" />{{ t("Updates when activity changes", "S’actualise lorsque l’activité change") }}</span
-            ><span>{{ w("SEQUO Operations") }}</span>
-          </div>
         </template>
         <template v-else>
           <div v-show="!workspaceLayer" class="workspace-primary">
@@ -4025,7 +3974,7 @@ function onWorkspaceLocation() {
             :active="!workspaceLayer"
             :initial-shop="catalogShop"
             :can-add-shop="Boolean(partnerReviewerId)"
-            @add-shop="openShopOnboardingFromCatalog"
+            @add-shop="openMerchantOnboarding"
             @open-product="openCatalogRiderRecord"
           />
           <RiderRoster

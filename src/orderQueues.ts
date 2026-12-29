@@ -1,3 +1,4 @@
+import type { AdminControlRequest } from './adminControls'
 import { t } from './adminLocale'
 
 export type OrderQueueView = 'all' | 'pending' | 'attention'
@@ -41,6 +42,15 @@ export type OrderQueuePage = {
   attentionCount: number
   evaluatedAt: string
   nextDeadlineAt: string | null
+}
+
+export async function readOrderQueue(request: AdminControlRequest, criteria: { view: OrderQueueView; page: number; query?: string }) {
+  const params = new URLSearchParams({ view: criteria.view, page: String(criteria.page) })
+  if (criteria.query) params.set('q', criteria.query)
+  const page = await request<OrderQueuePage>('/api/admin/web/orders/queue?' + params)
+  if (!page || !Array.isArray(page.rows) || !Number.isInteger(page.pageSize) || page.pageSize <= 0 ||
+    !Number.isInteger(page.total) || !Number.isInteger(page.page) || page.page < 0) throw new Error('Invalid Orders page')
+  return page
 }
 
 const incidentLabels = {

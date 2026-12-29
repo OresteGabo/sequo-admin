@@ -10,6 +10,8 @@ const dist = fs.realpathSync(process.env.ADMIN_FIXTURE_DIST || path.join(process
 const assetTypes = { '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png' }
 const token = 'sticky-fixture-operations'
 const target = 44
+const overviewOrderIndex = 1
+const overviewOrderItem = 'Fixture linen dress'
 const longOrderIndex = 42
 const shortOrderItem = 'Fixture cotton shirt'
 const longOrderItem = index => `Fixture item ${index + 1} of 28`
@@ -26,7 +28,9 @@ const orders = Array.from({ length: 50 }, (_, index) => ({
   customerId: `person-${index}`, customerReference: encodeReference('USER', sequence(index)),
   route: index === longOrderIndex ? 'FAST_DELIVERY' : 'POINT_DE_RELAI', serviceLevel: 'REGULAR', fulfillmentPriority: 'STANDARD',
   itemSubtotalCfa: 3100 + index, deliveryFeeCfa: 500, totalCfa: 3600 + index,
-  paymentProvider: 'YAS_TOGO', paymentStatus: 'VALIDATED', orderStatus: 'DELIVERED', createdAt: time,
+  paymentProvider: 'YAS_TOGO', paymentStatus: 'VALIDATED',
+  orderStatus: index === overviewOrderIndex ? 'ACCEPTED_FOR_FULFILLMENT' : 'DELIVERED',
+  createdAt: new Date(Date.parse(time) - index * 60_000).toISOString(),
 }))
 const users = Array.from({ length: 50 }, (_, index) => ({
   id: `person-${index}`, displayName: `Fixture user ${index}`, provider: 'Google',
@@ -45,6 +49,7 @@ const riders = Array.from({ length: 50 }, (_, index) => ({
 
 function detailForOrder(order, index) {
   const longOrder = index === longOrderIndex
+  const productName = index === overviewOrderIndex ? overviewOrderItem : shortOrderItem
   const lineCount = longOrder ? 28 : 1
   const unitAmount = Math.floor(order.itemSubtotalCfa / lineCount)
   return {
@@ -53,7 +58,7 @@ function detailForOrder(order, index) {
       const amount = line === lineCount - 1 ? order.itemSubtotalCfa - line * unitAmount : unitAmount
       return {
         id: `line-${order.id}-${line}`,
-        productName: longOrder ? longOrderItem(line) : shortOrderItem,
+        productName: longOrder ? longOrderItem(line) : productName,
         sellerName: 'Fixture merchant',
         quantity: 1,
         optionLabel: longOrder ? null : 'Blue · M',
@@ -86,14 +91,23 @@ const server = http.createServer((request, response) => {
     if (pathname === '/api/admin/web/partner-applications/pending-counts') return json({ HUB: 0, RIDER: 0, VENDOR: 0 })
     if (pathname === '/api/admin/web/overview') return json({ totals: { orders: orders.length } })
     if (pathname === '/api/admin/monitoring/operations') return json({
-      merchantFulfillment: { sellerBacklog: 1, readyForPickup: 0 },
-      returnBottlenecks: { returnsAwaitingInspection: 0 },
+      deliveryCapacity: { activeMissions: 0 },
+      merchantFulfillment: { sellerBacklog: 1, readyForPickup: 0, oldestSellerItems: [
+        { subOrderId: 'oldest-sub-order', orderId: orders[overviewOrderIndex].id, status: 'PREPARING', updatedAt: time },
+      ] },
+      returnBottlenecks: { returnsAwaitingInspection: 0, returnsAwaitingHandoff: 0 },
       payoutQueue: { merchantPayoutCandidates: 0 },
     })
     if (pathname === '/api/admin/web/orders') return json(orders)
     if (pathname === '/api/admin/web/orders/queue') return json({
-      rows: orders.map(order => ({ ...order, queueSignals: [] })),
-      page: 0, pageSize: 50, total: orders.length, pendingCount: 0, attentionCount: 0,
+      rows: orders.map((order, index) => ({
+        ...order,
+        queueSignals: index === overviewOrderIndex ? [
+          { reason: 'MERCHANT_REVIEW', since: '2026-03-05T11:00:00Z' },
+          { reason: 'PREPARATION', dueAt: '2026-03-05T12:00:00Z' },
+        ] : [],
+      })),
+      page: 0, pageSize: 50, total: orders.length, pendingCount: 0, attentionCount: 1,
       evaluatedAt: time, nextDeadlineAt: null,
     })
     if (pathname.startsWith('/api/admin/web/orders/')) {
@@ -304,6 +318,98 @@ async function verifyOverviewSticky(page, origin) {
   assert.ok(Math.abs(before.row - after.row - (after.scroll - before.scroll)) <= 2, 'Order rows continue scrolling under their labels')
 }
 
+async function verifyOverviewQuickView(page, origin, compact = false) {
+  await page.goto(`${origin}/#dashboard`)
+  const dashboardUrl = `${origin}/dashboard`
+  const order = orders[overviewOrderIndex]
+  const row = `.recent-orders tbody tr:nth-child(${overviewOrderIndex + 1})`
+  const trigger = `${row} button[aria-label="Preview order ${order.publicReference}"]`
+  const preview = '.overview-layout > .order-quick-view'
+  const rail = '.overview-layout > .attention-panel'
+  await page.waitForSelector(trigger, { visible: true })
+  await page.waitForSelector(rail, { visible: true })
+  assert.equal(page.url(), dashboardUrl)
+  assert.equal(await page.$(preview), null, 'Overview starts with the attention rail')
+  const layout = await page.$eval('.overview-layout', element => {
+    const orders = element.querySelector('.recent-orders').getBoundingClientRect()
+    const rail = element.querySelector('.attention-panel').getBoundingClientRect()
+    return { ordersRight: orders.right, ordersBottom: orders.bottom, railLeft: rail.left, railTop: rail.top }
+  })
+  if (compact) {
+    assert.ok(layout.railTop >= layout.ordersBottom - 1, 'The attention rail stacks below recent orders at compact widths')
+  } else {
+    assert.ok(layout.railLeft >= layout.ordersRight, 'The attention rail sits beside recent orders on desktop')
+    if (process.env.OVERVIEW_FIXTURE_SCREENSHOT) {
+      await page.screenshot({ path: process.env.OVERVIEW_FIXTURE_SCREENSHOT })
+    }
+  }
+
+  async function waitForPreview() {
+    await page.waitForFunction(({ preview, expected, reference }) => {
+      const element = document.querySelector(preview)
+      return element?.querySelector('h2')?.textContent.includes(reference) &&
+        element.querySelector('.order-quick-body')?.textContent.includes(expected)
+    }, {}, { preview, expected: overviewOrderItem, reference: order.publicReference })
+    assert.equal(page.url(), dashboardUrl, 'Opening a recent order preview keeps the dashboard route')
+    assert.equal(await page.$(rail), null, 'The quick view uses the same slot as the attention rail')
+    assert.equal(await page.$eval(row, element => element.classList.contains('row-selected')), true)
+    assert.equal(await page.$eval(trigger, button => button.getAttribute('aria-expanded')), 'true')
+    const signals = await page.$eval(`${preview} .order-quick-signals`, element => element.innerText)
+    assert.match(signals, /Merchant issue needs review/)
+    assert.match(signals, /Preparation overdue/)
+  }
+
+  const close = `${preview} button[aria-label="Close order quick view"]`
+  if (!compact) {
+    await page.click(`${row} td:first-child`)
+    await waitForPreview()
+    await page.click(close)
+    await page.waitForSelector(preview, { hidden: true })
+  }
+
+  await page.focus(trigger)
+  await page.keyboard.press('Enter')
+  await waitForPreview()
+  if (compact) {
+    await page.waitForFunction(selector => {
+      const element = document.querySelector(selector)
+      const topbar = document.querySelector('.topbar')
+      if (!element || !topbar) return false
+      const top = element.getBoundingClientRect().top
+      return top >= topbar.getBoundingClientRect().bottom - 1 && top < window.innerHeight
+    }, {}, preview)
+    assert.equal(await page.$eval(preview, element => getComputedStyle(element).position), 'static',
+      'A stacked quick view uses the page scroll')
+  } else if (process.env.OVERVIEW_QUICK_VIEW_SCREENSHOT) {
+    await page.screenshot({ path: process.env.OVERVIEW_QUICK_VIEW_SCREENSHOT })
+  }
+
+  await page.click(close)
+  await page.waitForSelector(preview, { hidden: true })
+  await page.waitForSelector(rail, { visible: true })
+  assert.equal(await page.$eval(trigger, button => button === document.activeElement), true,
+    'Closing the quick view restores focus to the order arrow')
+  assert.notEqual(await page.$eval(trigger, button => button.getAttribute('aria-expanded')), 'true')
+  assert.equal(await page.$eval(row, element => element.classList.contains('row-selected')), false)
+  assert.equal(page.url(), dashboardUrl)
+
+  await page.keyboard.press('Enter')
+  await waitForPreview()
+  await page.click(`${preview} .order-quick-open`)
+  await page.waitForFunction(reference =>
+    location.pathname === '/orders' && document.querySelector('.order-details .order-title-row')?.textContent.includes(reference),
+  {}, order.publicReference)
+  assert.equal(await page.$(preview), null, 'Full detail is displayed in Orders')
+
+  if (!compact) {
+    await page.locator('.sidebar a[href="/dashboard"]').click()
+    await page.locator('.overview-task-link').click()
+    await page.waitForFunction(reference =>
+      location.pathname === '/orders' && document.querySelector('.order-details .order-title-row')?.textContent.includes(reference),
+    {}, order.publicReference)
+  }
+}
+
 async function fixturePage(browser, origin, errors, width, height) {
   const page = await browser.newPage()
   page.setDefaultTimeout(5000)
@@ -332,6 +438,10 @@ async function run() {
     await verifyOverviewSticky(overview, origin)
     await overview.close()
 
+    const desktopOverview = await fixturePage(browser, origin, errors, 1440, 820)
+    await verifyOverviewQuickView(desktopOverview, origin)
+    await desktopOverview.close()
+
     const page = await fixturePage(browser, origin, errors, 1440, 820)
     for (const testCase of cases) {
       const before = await chooseDeepRow(page, origin, testCase)
@@ -349,6 +459,7 @@ async function run() {
     assert.equal(await page.$eval(nextRiderButton, button => button === document.activeElement), true)
 
     const compact = await fixturePage(browser, origin, errors, 700, 700)
+    await verifyOverviewQuickView(compact, origin, true)
     for (const testCase of cases.filter(({ path }) => ['merchants', 'riders', 'orders'].includes(path))) {
       await chooseDeepRow(compact, origin, testCase)
       await compact.waitForFunction(() => {
@@ -367,7 +478,7 @@ async function run() {
     }
     assert.deepEqual(errors, [])
     assert.deepEqual(writes, [])
-    console.log('PASS pinned Overview panels and labels, pinned record titles and tools, short and long order recap scrolling, rider keyboard selection and compact record layouts')
+    console.log('PASS pinned Overview panels and labels, recent-order preview and navigation, pinned record titles and tools, short and long order recap scrolling, rider keyboard selection and compact record layouts')
   } finally {
     await browser?.close()
     server.close()

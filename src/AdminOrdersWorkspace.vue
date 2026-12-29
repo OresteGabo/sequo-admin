@@ -8,7 +8,7 @@ import { displayAdminError } from './adminErrors'
 import { adminLanguage, t } from './adminLocale'
 import { referenceText } from './adminReferences'
 import { localDeadline, useVisibleDeadline } from './adminVisibleDeadline'
-import { describeOrderSignals, type OrderQueuePage, type OrderQueueRow, type OrderQueueView } from './orderQueues'
+import { describeOrderSignals, readOrderQueue, type OrderQueuePage, type OrderQueueRow, type OrderQueueView } from './orderQueues'
 import { revealStackedRecord } from './recordPreview'
 import { workspaceText as w } from './workspaceFrench'
 
@@ -119,13 +119,9 @@ async function loadOrders(reloadIfInFlight = false) {
   inFlightCriteria = scope
   reloadAfterRead = false
   loading.value = true
-  const params = new URLSearchParams({ view: scope.view, page: String(scope.page) })
-  if (scope.query) params.set('q', scope.query)
   try {
-    const page = await props.request<OrderQueuePage>('/api/admin/web/orders/queue?' + params)
+    const page = await readOrderQueue(props.request, scope)
     if (version !== loadVersion || scope !== criteria.value) return
-    if (!page || !Array.isArray(page.rows) || !Number.isInteger(page.pageSize) || page.pageSize <= 0 ||
-      !Number.isInteger(page.total) || !Number.isInteger(page.page) || page.page < 0) throw new Error('Invalid Orders page')
     const lastPage = Math.max(0, Math.ceil(page.total / page.pageSize) - 1)
     if (page.page < scope.page || scope.page > lastPage) {
       criteria.value = { ...scope, page: Math.min(page.page, lastPage) }
