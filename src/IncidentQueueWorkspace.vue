@@ -341,7 +341,7 @@ defineExpose({ loading, refreshQuietly })
         <p v-if="!visibleIncidents.length" class="incident-list-empty" role="status">{{ t('No incidents match these filters.', 'Aucun incident ne correspond à ces filtres.') }}</p>
         <ul v-else class="incident-list">
           <li v-for="item in visibleIncidents" :key="item.id">
-            <button type="button" class="incident-row" :aria-pressed="selected?.id === item.id" @click="selectIncident(item)">
+            <button type="button" class="incident-row" :data-tone="itemTone(item)" :aria-pressed="selected?.id === item.id" @click="selectIncident(item)">
               <span class="incident-row-title">
                 <strong><AdminIcon :name="item.status === 'RESOLVED' ? 'check' : 'warning'" :size="16" />{{ reasonLabel(item) }}</strong>
                 <span class="status-pill" :class="itemTone(item)">{{ itemState(item) }}</span>
@@ -368,7 +368,7 @@ defineExpose({ loading, refreshQuietly })
       </section>
 
       <aside v-if="selected" class="panel incident-detail" :aria-labelledby="selectionHeadingId">
-        <header class="incident-heading incident-selected-heading">
+        <header class="incident-heading incident-selected-heading" :data-tone="itemTone(selected)">
           <div class="incident-identity">
             <span class="incident-avatar"><AdminIcon :name="selected.status === 'RESOLVED' ? 'check' : 'warning'" :size="21" /></span>
             <div>
@@ -428,22 +428,24 @@ defineExpose({ loading, refreshQuietly })
             <section v-if="selected.status === 'OPEN' && (selected.hasLocation || selected.photoAttached || evidence?.location || evidence?.photo)"
               class="incident-proof">
               <h3>{{ t('Location & photo', 'Position et photo') }}</h3>
-              <template v-if="evidence?.location">
-                <FleetMap :key="selected.id" :markers="markers" selected-id="incident" />
-                <div class="incident-coordinates">
-                  <CopyableReference plain :reference="evidence.location.coordinates"
-                    :label="t('Copy incident coordinates', 'Copier les coordonnées de l’incident')" />
-                  <small v-if="evidence.location.accuracyMeters">{{ t('Accuracy', 'Précision') }} ±{{ evidence.location.accuracyMeters }} m</small>
+              <div class="incident-proof-assets">
+                <div v-if="evidence?.location" class="incident-location">
+                  <FleetMap :key="selected.id" :markers="markers" selected-id="incident" />
+                  <div class="incident-coordinates">
+                    <CopyableReference plain :reference="evidence.location.coordinates"
+                      :label="t('Copy incident coordinates', 'Copier les coordonnées de l’incident')" />
+                    <small v-if="evidence.location.accuracyMeters">{{ t('Accuracy', 'Précision') }} ±{{ evidence.location.accuracyMeters }} m</small>
+                  </div>
                 </div>
-              </template>
-              <p v-else-if="selected.hasLocation && !detailLoading && !detailFailed" class="subtle">
-                {{ t('Reported location unavailable.', 'Position signalée indisponible.') }}
-              </p>
-              <DeliveryIncidentPhoto v-if="evidence?.photo && online" :mission-id="selected.missionId" :photo="evidence.photo"
-                :request-photo="requestIncidentPhoto" />
-              <p v-else-if="selected.photoAttached && !detailLoading && !detailFailed" class="subtle">
-                {{ online ? t('Photo preview unavailable.', 'Aperçu de la photo indisponible.') : t('Reconnect to view the incident photo.', 'Reconnectez-vous pour afficher la photo.') }}
-              </p>
+                <p v-else-if="selected.hasLocation && !detailLoading && !detailFailed" class="subtle">
+                  {{ t('Reported location unavailable.', 'Position signalée indisponible.') }}
+                </p>
+                <DeliveryIncidentPhoto v-if="evidence?.photo && online" :mission-id="selected.missionId" :photo="evidence.photo"
+                  :request-photo="requestIncidentPhoto" />
+                <p v-else-if="selected.photoAttached && !detailLoading && !detailFailed" class="subtle">
+                  {{ online ? t('Photo preview unavailable.', 'Aperçu de la photo indisponible.') : t('Reconnect to view the incident photo.', 'Reconnectez-vous pour afficher la photo.') }}
+                </p>
+              </div>
             </section>
           </div>
           <div v-else-if="tab === 'handover'" class="incident-handover">
@@ -493,17 +495,34 @@ defineExpose({ loading, refreshQuietly })
 </template>
 
 <style scoped>
-.incident-queue { container-type: inline-size; }
-.incident-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-block-end: 14px; }
+.incident-queue {
+  --incident-danger-line: color-mix(in srgb, var(--red) 40%, var(--line));
+  container-type: inline-size;
+}
+.incident-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-block-end: 12px; }
 .incident-summary .incident-summary-card {
   justify-content: flex-start;
   align-items: center;
-  min-height: 74px;
-  padding: 8px 11px;
+  min-height: 66px;
+  padding: 9px 11px;
   border-color: var(--line);
+  border-radius: var(--dispatch-panel-radius, 8px);
+  box-shadow: var(--dispatch-panel-shadow, 0 1px 2px #26261f0a);
+  font-size: 12px;
+  font-weight: 560;
+  line-height: 1.3;
   text-align: start;
 }
+.incident-summary .incident-summary-card[data-tone='roadside'] {
+  background: color-mix(in srgb, var(--red-soft) 64%, var(--surface));
+  border-color: var(--incident-danger-line);
+}
+.incident-summary .incident-summary-card:hover { border-color: var(--line-strong); }
 .incident-summary .incident-summary-card[aria-pressed='true'] { background: var(--dispatch-attention); border-color: var(--dispatch-row-marker); }
+.incident-summary .incident-summary-card[data-tone='roadside'][aria-pressed='true'] {
+  background: var(--red-soft);
+  border-color: var(--red);
+}
 .incident-summary-icon, .incident-avatar {
   display: grid;
   place-items: center;
@@ -516,34 +535,41 @@ defineExpose({ loading, refreshQuietly })
 .incident-summary-card[data-tone='roadside'] .incident-summary-icon { background: var(--red-soft); color: var(--red); }
 .incident-summary-card[data-tone='open'] .incident-summary-icon { background: var(--amber-soft); color: var(--amber); }
 .incident-summary-card[data-tone='resolved'] .incident-summary-icon { background: var(--mint); color: var(--dispatch-positive); }
-.incident-summary-card strong { display: block; color: var(--ink); font-size: 23px; line-height: 1.15; font-variant-numeric: tabular-nums; }
-.incident-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px 12px; margin-block-end: 14px; }
+.incident-summary-card strong { display: block; margin-block-start: 2px; color: var(--ink); font-size: 22px; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.incident-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px 12px; margin-block-end: 12px; }
 .incident-filters { flex: 1 1 520px; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
-.incident-filters label { flex: 1 1 116px; min-width: 0; gap: 3px; }
+.incident-filters label { flex: 1 1 116px; min-width: 0; gap: 3px; font-size: 12px; font-weight: 560; }
 .incident-filters .incident-search { flex: 2 1 185px; }
+.incident-filters :is(input, select) { min-height: 35px; padding-block: 5px; font-weight: 500; }
 .incident-filters select { text-overflow: ellipsis; }
 .incident-search span { position: relative; }
 .incident-search svg { position: absolute; inset-inline-start: 9px; top: 50%; translate: 0 -50%; color: var(--muted); pointer-events: none; }
 .incident-search input { padding-inline-start: 30px; }
-.incident-updates { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-height: 36px; margin: 0; color: var(--muted); font-size: 12px; }
+.incident-updates { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; min-height: 35px; margin: 0; color: var(--muted); font-size: 11px; }
 .incident-status-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .incident-feedback { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block-end: 8px; }
 .incident-feedback p { margin: 0; }
-.incident-layout { display: grid; align-items: start; gap: 12px; }
-.incident-layout .incident-queue-list, .incident-layout .incident-detail { padding: 0; min-width: 0; }
+.incident-layout { display: grid; align-items: start; gap: 14px; }
+.incident-layout .panel {
+  min-width: 0;
+  padding: 0;
+  border-radius: var(--dispatch-panel-radius, 8px);
+  box-shadow: var(--dispatch-panel-shadow, 0 1px 2px #26261f0a);
+}
 .incident-heading { padding: 12px; border-block-end: 1px solid var(--line); }
-.incident-heading h2 { margin: 0; font-size: 15px; color: var(--ink); }
-.incident-list { display: grid; gap: 7px; max-height: 480px; overflow: auto; margin: 0; padding: 10px; list-style: none; }
+.incident-heading h2 { margin: 0; font-size: 14px; font-weight: 650; color: var(--ink); }
+.incident-list { display: grid; gap: 8px; max-height: 480px; overflow: auto; margin: 0; padding: 11px; list-style: none; }
 .incident-list-empty, .incident-history-range { padding: 10px 12px; margin: 0; color: var(--muted); }
 .incident-history-range { font-size: 11px; }
 .incident-list .incident-row {
   display: grid;
   justify-content: stretch;
-  gap: 4px;
+  gap: 3px;
   width: 100%;
   min-width: 0;
   padding: 8px 9px;
   border: 1px solid var(--line);
+  border-radius: 6px;
   background: var(--surface);
   color: var(--ink);
   text-align: start;
@@ -551,22 +577,31 @@ defineExpose({ loading, refreshQuietly })
 }
 .incident-list .incident-row:hover { background: var(--dispatch-row-hover); }
 .incident-list .incident-row[aria-pressed='true'] { background: var(--dispatch-attention); border-color: var(--dispatch-row-marker); }
+.incident-list .incident-row[data-tone='negative'][aria-pressed='true'] { background: var(--red-soft); border-color: var(--incident-danger-line); }
+.incident-list .incident-row:focus-visible { outline-offset: -3px; }
 .incident-row-title { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .incident-row-title strong, .incident-row-signals, .incident-row-signals > span { display: flex; align-items: center; gap: 5px; }
 .incident-row-title strong { font-size: 13px; font-weight: 650; }
+.incident-row-title strong svg { flex: none; }
+.incident-row[data-tone='negative'] .incident-row-title strong svg { color: var(--red); }
+.incident-row[data-tone='warning'] .incident-row-title strong svg { color: var(--amber); }
+.incident-row[data-tone='positive'] .incident-row-title strong svg { color: var(--dispatch-positive); }
 .incident-row-context, .incident-row-signals { color: var(--muted); font-size: 11px; font-weight: 450; }
 .incident-row-signals { flex-wrap: wrap; gap: 4px 9px; }
-.incident-selected-heading, .incident-identity { display: flex; align-items: flex-start; gap: 8px; }
+.incident-selected-heading, .incident-identity { display: flex; align-items: center; gap: 9px; }
 .incident-selected-heading { justify-content: space-between; flex-wrap: wrap; }
+.incident-identity { min-width: 0; overflow-wrap: anywhere; }
 .incident-avatar { background: var(--dispatch-attention); color: var(--green-ink); }
+.incident-selected-heading[data-tone='negative'] .incident-avatar { background: var(--red-soft); color: var(--red); }
+.incident-selected-heading[data-tone='positive'] .incident-avatar { background: var(--mint); color: var(--dispatch-positive); }
 .incident-selected-heading p { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
-.incident-selected-state { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 4px 6px; }
-.incident-selected-state small { color: var(--muted); padding-block-start: 3px; }
-.incident-tabs { display: flex; max-width: 100%; overflow-x: auto; padding-inline: 8px; border-block-end: 1px solid var(--line); }
+.incident-selected-state { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 7px; }
+.incident-selected-state small { color: var(--muted); }
+.incident-tabs { display: flex; max-width: 100%; overflow-x: auto; padding-inline: 12px; gap: 8px; border-block-end: 1px solid var(--line); }
 .incident-tabs .incident-tab {
   flex: 0 0 auto;
-  min-height: 38px;
-  padding: 6px 8px;
+  min-height: 36px;
+  padding: 6px 3px;
   border: 0;
   border-block-end: 2px solid transparent;
   border-radius: 0;
@@ -579,27 +614,61 @@ defineExpose({ loading, refreshQuietly })
 .incident-tabs .incident-tab:focus-visible { outline-offset: -3px; }
 .incident-tab-panel { min-height: 130px; padding: 12px; }
 .incident-tab-panel:focus-visible { outline: 2px solid var(--dispatch-focus); outline-offset: -2px; }
-.incident-evidence { display: grid; gap: 15px; }
+.incident-evidence { display: grid; gap: 14px; }
 .incident-evidence h3, .incident-handover h3 { margin: 0 0 6px; color: var(--ink); font-size: 13px; }
 .incident-proof { min-width: 0; }
-.incident-proof :deep(.fleet-map) { min-block-size: 162px; border: 1px solid var(--line); border-radius: 4px; }
-.incident-coordinates { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; color: var(--muted); font-size: 12px; }
-.incident-facts > div { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 4px 8px; padding: 6px 0; border-color: var(--line); }
+.incident-proof-assets { display: grid; gap: 8px; align-items: start; }
+.incident-proof-assets > * { min-width: 0; }
+.incident-proof-assets > p { margin: 0; }
+.incident-location { border: 1px solid var(--line); border-radius: 6px; background: var(--surface-soft); }
+.incident-location :deep(.fleet-map) { min-block-size: 148px; border-radius: 5px 5px 0 0; }
+.incident-location :deep(.fleet-map-marker-label) { display: none; }
+.incident-coordinates {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 7px;
+  padding: 3px 7px;
+  border-block-start: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11px;
+}
+.incident-proof-assets :deep(.incident-photo) { margin-block-start: 0; }
+.incident-proof-assets :deep(.incident-photo button[aria-expanded='false']) {
+  width: 100%;
+  min-height: 42px;
+  padding: 6px 8px;
+  border-color: var(--line);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--surface-soft) 55%, var(--surface));
+  font-size: 12px;
+}
+.incident-proof-assets :deep(.incident-photo button[aria-expanded='false']:hover) { background: var(--dispatch-tint); }
+.incident-facts > div { display: grid; grid-template-columns: minmax(78px, .7fr) minmax(0, 1fr); gap: 8px; padding: 5px 0; border-color: var(--line); }
 .incident-facts dt { color: var(--muted); }
-.incident-facts dd { color: var(--ink); }
-.incident-note { margin-block-start: 12px; padding: 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface-soft); }
+.incident-facts dd { margin: 0; color: var(--ink); text-align: start; overflow-wrap: anywhere; }
+.incident-note { margin-block-start: 10px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-soft); }
 .incident-note p, .incident-log-list p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .incident-guidance { color: var(--muted); }
 .incident-log-list { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0; }
 .incident-log-list li { display: grid; gap: 4px; padding: 8px; border: 1px solid var(--line); border-radius: 4px; }
 .incident-log-list :is(time, small) { color: var(--muted); font-size: 12px; }
-.incident-actions { display: flex; justify-content: flex-end; padding: 10px 12px; border-block-start: 1px solid var(--line); }
+.incident-actions { display: flex; justify-content: flex-end; padding: 9px 12px; border-block-start: 1px solid var(--line); }
+.incident-actions button { min-height: 36px; padding-block: 6px; }
 .incident-placeholder { display: grid; place-items: center; align-content: center; min-height: 160px; color: var(--muted); text-align: center; }
 @container (min-width: 660px) {
   .incident-summary { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .incident-evidence:has(.incident-proof) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 }
 @container (min-width: 790px) {
   .incident-layout { grid-template-columns: minmax(270px, 34%) minmax(0, 1fr); }
+}
+@container (min-width: 940px) {
+  .incident-evidence:has(.incident-proof) { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); }
+  .incident-proof-assets { grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); align-items: stretch; }
+  .incident-proof-assets:has(.incident-photo button[aria-expanded='true']) { grid-template-columns: minmax(0, 1fr); }
+  .incident-location :deep(.fleet-map) { min-block-size: 112px; }
+  .incident-location :deep(.fleet-map-controls) { inset: 5px 5px auto auto; gap: 3px; }
+  .incident-location :deep(.fleet-map-controls button) { width: 26px; height: 26px; min-height: 26px; }
+  .incident-proof-assets :deep(.incident-photo button[aria-expanded='false']) { min-height: 112px; flex-direction: column; gap: 6px; }
 }
 </style>
