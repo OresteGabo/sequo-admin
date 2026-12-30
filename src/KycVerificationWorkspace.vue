@@ -568,7 +568,7 @@ defineExpose({ loading, refreshQuietly, refreshVisibleApplications })
 
     <KycVisitLookup ref="visitLookup" :online="online" :lookup="reference => findRiderVisit(request, reference)" @found="openReview" />
     <PartnerOnboardingPanel :key="`${actorId}:${dialogKind}`" ref="reviewPanel" :kind="dialogKind" :actor-id="actorId"
-      :request="request" :download-evidence="downloadEvidence"
+      :request="request" :download-evidence="downloadEvidence" kyc-queue-available
       @changed="decisionRecorded" @manage="manageApplication" @review-updated="reviewUpdated" />
   </div>
 </template>

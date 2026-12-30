@@ -5,6 +5,7 @@ import AdminRecordHistory from './AdminRecordHistory.vue'
 import CopyableReference from './CopyableReference.vue'
 import PartnerApplicationChecks from './PartnerApplicationChecks.vue'
 import RiderApplicationReview from './RiderApplicationReview.vue'
+import { readKycApplication, readKycQueue, type KycApplication, type KycQueue } from './kycVerification'
 import { normalizeRiderVisitCode } from './riderInPersonReview'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, useId, watch } from 'vue'
 import type { AdminControlRequest } from './adminControls'
@@ -12,11 +13,11 @@ import { formatAdminDateTime, t } from './adminLocale'
 import {
   blankPartnerDraft, checkedPartnerApplication, draftFromDetails, partnerDetails, partnerRejectionEmailMessage as rejectionEmailMessage,
   parsePartnerMapPin, partnerDocumentsAwaitingApproval, partnerMapPinUrl, preparePartnerIntent, restorePartnerIntent, riderReviewMessageLimit, sendPartnerIntent, verifyPartnerOperation,
-  type PartnerApplication, type PartnerIntent, type PartnerKind, type PartnerOperation, type PartnerPreview, type RiderReviewAttachment,
+  type PartnerApplication, type PartnerDraft, type PartnerIntent, type PartnerKind, type PartnerOperation, type PartnerPreview, type RiderReviewAttachment,
 } from './partnerOnboarding'
 
 const props = defineProps<{
-  kind: PartnerKind; request: AdminControlRequest; actorId: string; pendingCount?: number
+  kind: PartnerKind; request: AdminControlRequest; actorId: string; pendingCount?: number; kycQueueAvailable?: boolean
   downloadEvidence: (applicationId: string, attachment: RiderReviewAttachment) => Promise<Blob>
 }>()
 const emit = defineEmits<{
@@ -60,11 +61,15 @@ const declineReasonLimit = 240
 const copyApplicationLabel = computed(() => t('Copy application ID', 'Copier l’identifiant de la candidature'))
 const dialog = ref<HTMLDialogElement | null>(null)
 const dialogTitleId = useId()
+const tabsId = useId()
 const dialogOpen = ref(false)
 const applicationOpenedByCaller = ref(false)
 const riderApplicationReview = ref<InstanceType<typeof RiderApplicationReview>>()
 const focusTarget = ref<HTMLElement | null>(null)
+const errorTarget = ref<HTMLElement | null>(null)
 const mode = ref<'DIRECT' | 'APPLICATIONS'>('DIRECT')
+const focusedTab = ref<typeof mode.value>()
+let manualRiderDraft: { details: PartnerDraft; reason: string; workforce: string } | undefined
 const step = ref<'QUEUE' | 'DETAIL' | 'APPROVE' | 'DECLINE'>('QUEUE')
 const state = ref<PartnerApplication['state']>('PENDING')
 const emptyQueueText = computed(() => {
@@ -73,6 +78,10 @@ const emptyQueueText = computed(() => {
   return t('No pending applications.', 'Aucune candidature en attente.')
 })
 const rows = ref<PartnerApplication[]>([])
+const riderQueue = ref<KycQueue>()
+const openingQueueApplication = ref<string>()
+const riderQueueLastPage = computed(() => riderQueue.value
+  ? Math.max(0, Math.ceil(riderQueue.value.total / riderQueue.value.limit) - 1) : 0)
 const queuePendingCount = ref<number>()
 const refreshFailed = ref(false)
 const reviewChanged = ref(false)
@@ -143,10 +152,29 @@ const notice = ref<(() => string) | null>(null)
 const absent = ref(false)
 const storageKey = computed(() => `sequo_partner_pending:${props.actorId}:${props.kind}`)
 const locked = computed(() => busy.value || pending.value !== null || reviewed.value !== null)
-const applicationSheet = computed(() =>
+const riderTabs = computed(() => props.kind === 'RIDER' && !applicationOpenedByCaller.value)
+const pagedRiderQueue = computed(() => riderTabs.value && props.kycQueueAvailable)
+const queueRows = computed(() => pagedRiderQueue.value
+  ? (riderQueue.value?.applications ?? []).map(row => ({
+    row, name: row.displayName, businessName: row.businessName, location: row.site?.name,
+  }))
+  : rows.value.map(row => ({
+    row, name: row.details.displayName, businessName: row.details.businessName,
+    location: [row.details.city, row.details.neighborhood].filter(Boolean).join(', '),
+  })))
+const manualRiderForm = computed(() => riderTabs.value && mode.value === 'DIRECT')
+const applicationDetailView = computed(() =>
   (mode.value === 'APPLICATIONS' && step.value !== 'QUEUE') ||
   Boolean(pending.value?.applicationId || result.value?.applicationId),
 )
+const applicationSheet = computed(() => riderTabs.value || applicationDetailView.value)
+const sheetTitle = computed(() => applicationDetailView.value ? applicationTitle.value
+  : mode.value === 'APPLICATIONS' ? t(...applicationTitles[props.kind]) : t(`Add a ${label.value}`, `Ajouter un ${frenchLabel.value}`))
+const tabPanelAttrs = computed(() => riderTabs.value ? {
+  id: `${tabsId}-${mode.value}-panel`,
+  role: 'tabpanel',
+  'aria-labelledby': `${tabsId}-${mode.value}`,
+} : {})
 const decisionUnavailable = computed(() => locked.value || !applicationDetailReady.value || reviewRequestUnconfirmed.value)
 const awaitingPartnerDocuments = computed(() => partnerDocumentsAwaitingApproval(selected.value))
 const approvalWaitingForApplicant = computed(() => awaitingRiderResponse.value || awaitingPartnerDocuments.value)
@@ -178,31 +206,49 @@ function clearDraft() {
   workforce.value = 'Freelancer'
   preview.value = null
 }
+function resetManualRider() {
+  manualRiderDraft = undefined
+  focusedTab.value = undefined
+}
 async function focusView() {
   await nextTick()
   if (dialog.value?.open) focusTarget.value?.focus()
 }
-async function loadQueue(quiet = false) {
+async function loadQueue(quiet = false, page = riderQueue.value?.page ?? 0) {
   const current = generation
   const requestId = ++queueRequest
   const filter = state.value
+  const isCurrent = () => current === generation && requestId === queueRequest
   if (!quiet) {
     loading.value = true
     error.value = null
     refreshFailed.value = false
   }
   try {
-    const data = await props.request<PartnerApplication[]>(`/api/admin/web/partner-applications?kind=${props.kind}&state=${filter}`)
-    if (current !== generation || requestId !== queueRequest) return
-    if (!Array.isArray(data)) throw new Error('Invalid application list.')
-    rows.value = data
+    if (pagedRiderQueue.value) {
+      const data = await readKycQueue(props.request, { kind: 'RIDER', state: filter, mode: '', siteId: '', search: '' }, page)
+      if (!isCurrent()) return
+      if (data.applications.some(item => item.kind !== 'RIDER' || item.state !== filter)) throw new Error('Invalid Rider queue.')
+      queuePendingCount.value = data.counts.byKind.RIDER
+      const lastPage = Math.max(0, Math.ceil(data.total / data.limit) - 1)
+      if (page > lastPage) {
+        await loadQueue(quiet, lastPage)
+        return
+      }
+      riderQueue.value = data
+    } else {
+      const data = await props.request<PartnerApplication[]>(`/api/admin/web/partner-applications?kind=${props.kind}&state=${filter}`)
+      if (!isCurrent()) return
+      if (!Array.isArray(data)) throw new Error('Invalid application list.')
+      rows.value = data
+      if (filter === 'PENDING') queuePendingCount.value = data.length
+    }
     queueNeedsRefresh = false
     refreshFailed.value = false
     if (step.value === 'QUEUE') error.value = null
-    if (filter === 'PENDING') queuePendingCount.value = data.length
   } catch (failure) {
-    if (current === generation && requestId === queueRequest) {
-      if (quiet || rows.value.length) refreshFailed.value = true
+    if (isCurrent()) {
+      if (quiet || queueRows.value.length) refreshFailed.value = true
       else {
         rows.value = []
         error.value = () => displayAdminError(failure,
@@ -210,14 +256,36 @@ async function loadQueue(quiet = false) {
       }
     }
   } finally {
-    if (current === generation && requestId === queueRequest) loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 function selectQueueStatus(status: PartnerApplication['state']) {
   if (state.value === status) return
+  openingQueueApplication.value = undefined
+  riderQueue.value = undefined
   rows.value = []
   state.value = status
   void loadQueue()
+}
+async function reviewQueuedApplication(row: KycApplication | PartnerApplication) {
+  if ('details' in row) {
+    reviewApplication(row)
+    return
+  }
+  if (openingQueueApplication.value) return
+  const requestId = ++applicationDetailRequest
+  const stillOpening = () => requestId === applicationDetailRequest && openingQueueApplication.value === row.id
+  openingQueueApplication.value = row.id
+  error.value = null
+  try {
+    const application = await readKycApplication(props.request, row.id, 'RIDER')
+    if (stillOpening()) reviewApplication(application, undefined, true)
+  } catch (failure) {
+    if (stillOpening()) error.value = () => displayAdminError(failure,
+      t('Could not open this application. Try again.', 'Impossible d’ouvrir cette candidature. Réessayez.'))
+  } finally {
+    if (stillOpening()) openingQueueApplication.value = undefined
+  }
 }
 
 async function readApplicationDetail() {
@@ -306,8 +374,38 @@ async function refreshVisibleApplications(kinds: readonly PartnerKind[]) {
   }
 }
 
-function chooseMode(next: typeof mode.value) {
+function switchRiderTab(next: typeof mode.value) {
+  if (locked.value || reviewRequestUnconfirmed.value || mode.value === next) return
+  if (manualRiderForm.value && !result.value) {
+    manualRiderDraft = { details: { ...draft }, reason: reason.value, workforce: workforce.value }
+  }
+  chooseMode(next, false)
+}
+function moveRiderTabFocus(event: KeyboardEvent, current: typeof mode.value) {
+  if (locked.value || reviewRequestUnconfirmed.value) return
+  let next: typeof mode.value
+  switch (event.key) {
+    case 'ArrowLeft':
+    case 'ArrowRight': next = current === 'DIRECT' ? 'APPLICATIONS' : 'DIRECT'; break
+    case 'Home': next = 'DIRECT'; break
+    case 'End': next = 'APPLICATIONS'; break
+    default: return
+  }
+  event.preventDefault()
+  focusedTab.value = next
+  document.getElementById(`${tabsId}-${next}`)?.focus()
+}
+function resetRiderTabFocus(event: FocusEvent) {
+  if (event.currentTarget instanceof HTMLElement && !event.currentTarget.contains(event.relatedTarget as Node | null)) {
+    focusedTab.value = undefined
+  }
+}
+function chooseMode(next: typeof mode.value, moveFocus = true) {
   if (locked.value) return
+  queueRequest++
+  loading.value = false
+  openingQueueApplication.value = undefined
+  riderQueue.value = undefined
   mode.value = next
   step.value = 'QUEUE'
   selected.value = null
@@ -324,15 +422,26 @@ function chooseMode(next: typeof mode.value) {
   if (next === 'APPLICATIONS') {
     if (state.value !== 'PENDING') selectQueueStatus('PENDING')
     else void loadQueue()
+  } else if (manualRiderForm.value) {
+    if (manualRiderDraft) {
+      Object.assign(draft, manualRiderDraft.details)
+      reason.value = manualRiderDraft.reason
+      workforce.value = manualRiderDraft.workforce
+    } else {
+      draft.city = 'Lomé'
+    }
   }
-  void focusView()
+  if (moveFocus) void focusView()
 }
 function open() {
   if (!dialog.value || dialog.value.open) return
   applicationOpenedByCaller.value = false
+  resetManualRider()
   if (!pending.value) {
     reviewed.value = null
     chooseMode('DIRECT')
+  } else if (riderTabs.value) {
+    mode.value = pending.value.applicationId ? 'APPLICATIONS' : 'DIRECT'
   }
   dialog.value.showModal()
   dialogOpen.value = true
@@ -342,7 +451,7 @@ function openApplication(application: PartnerApplication, visitCode?: string) {
   if (!dialog.value || dialog.value.open || application.kind !== props.kind || !application.id) return
   if (pending.value) {
     open()
-    applicationOpenedByCaller.value = true
+    applicationOpenedByCaller.value = Boolean(pending.value.applicationId)
     return
   }
   applicationOpenedByCaller.value = true
@@ -360,8 +469,11 @@ function close() {
   dialog.value?.close()
   dialogOpen.value = false
   scannedVisit.value = undefined
+  queueRequest++
+  openingQueueApplication.value = undefined
+  resetManualRider()
 }
-function reviewApplication(application: PartnerApplication, visitCode?: string) {
+function reviewApplication(application: PartnerApplication, visitCode?: string, detailsLoaded = false) {
   if (locked.value) return
   selected.value = application
   const code = application.kind === 'RIDER' ? normalizeRiderVisitCode(visitCode) : undefined
@@ -372,11 +484,11 @@ function reviewApplication(application: PartnerApplication, visitCode?: string) 
   error.value = null
   refreshFailed.value = false
   reviewChanged.value = false
-  applicationDetailStatus.value = 'idle'
-  applicationDetailLoaded.value = false
+  applicationDetailStatus.value = detailsLoaded ? 'ready' : 'idle'
+  applicationDetailLoaded.value = detailsLoaded
   reviewRequestUnconfirmed.value = false
   clearDraft()
-  void refreshApplicationDetail()
+  if (!detailsLoaded) void refreshApplicationDetail()
   void focusView()
 }
 async function refreshApplicationDetail() {
@@ -438,8 +550,11 @@ async function review() {
     reviewed.value = preparePartnerIntent(props.actorId, props.kind, data, reason.value, crypto.randomUUID(), workforce.value, application)
     void focusView()
   } catch (failure) {
-    if (current === generation) error.value = () => displayAdminError(failure,
-      t('Could not review these details. Check them and try again.', 'Impossible de vérifier ces informations. Contrôlez-les et réessayez.'))
+    if (current === generation) {
+      error.value = () => displayAdminError(failure,
+        t('Could not review these details. Check them and try again.', 'Impossible de vérifier ces informations. Contrôlez-les et réessayez.'))
+      if (manualRiderForm.value) void nextTick(() => errorTarget.value?.focus())
+    }
   } finally {
     if (current === generation) busy.value = false
   }
@@ -491,6 +606,7 @@ function applyResult(operation: PartnerOperation, recovered = false) {
   scannedVisit.value = undefined
   absent.value = false
   clearDraft()
+  if (operation.action === 'REGISTER') resetManualRider()
   if (operation.action !== 'REGISTER') {
     mode.value = 'APPLICATIONS'
     step.value = 'QUEUE'
@@ -555,13 +671,8 @@ async function editUnrecorded() {
   busy.value = true
   error.value = null
   try {
-    if (intent.action !== 'REGISTER') {
-      const currentApplications = await props.request<PartnerApplication[]>(`/api/admin/web/partner-applications?kind=${props.kind}&state=PENDING`)
-      if (current !== generation) return
-      const application = currentApplications.find(row => row.id === intent.applicationId)
-      if (!application) throw new AdminDisplayError('The saved application is no longer pending in this queue. Check its server history before retrying.', 'La candidature enregistrée n’est plus en attente. Consultez son historique sur le serveur avant de réessayer.')
-      const refreshed = checkedPartnerApplication(await props.request<PartnerApplication>(
-        `/api/admin/web/partner-applications/${encodeURIComponent(application.id)}`), application.id, props.kind)
+    if (intent.applicationId) {
+      const refreshed = await readKycApplication(props.request, intent.applicationId, props.kind)
       if (current !== generation) return
       if (refreshed.state !== 'PENDING') throw new AdminDisplayError('Review the latest application decision before continuing.', 'Consultez la dernière décision avant de poursuivre.')
       selected.value = refreshed
@@ -570,8 +681,7 @@ async function editUnrecorded() {
       mode.value = 'APPLICATIONS'
       step.value = intent.action === 'REJECT' ? 'DECLINE' : 'APPROVE'
       state.value = 'PENDING'
-      rows.value = currentApplications
-      queuePendingCount.value = currentApplications.length
+      queueNeedsRefresh = true
     }
     sessionStorage.removeItem(storageKey.value)
     pending.value = null
@@ -594,6 +704,15 @@ function manage(operation: PartnerOperation, pane?: 'availability') {
   emit('manage', operation, pane)
 }
 
+watch(() => props.kycQueueAvailable, () => {
+  if (!riderTabs.value || !dialogOpen.value || mode.value !== 'APPLICATIONS') return
+  openingQueueApplication.value = undefined
+  riderQueue.value = undefined
+  rows.value = []
+  queueNeedsRefresh = true
+  if (step.value === 'QUEUE' && !result.value && !pending.value) void loadQueue()
+})
+
 watch(() => [props.actorId, props.kind], () => {
   generation++
   queueRequest++
@@ -607,6 +726,8 @@ watch(() => [props.actorId, props.kind], () => {
   step.value = 'QUEUE'
   state.value = 'PENDING'
   rows.value = []
+  riderQueue.value = undefined
+  openingQueueApplication.value = undefined
   queuePendingCount.value = undefined
   selected.value = null
   scannedVisit.value = undefined
@@ -621,6 +742,7 @@ watch(() => [props.actorId, props.kind], () => {
   busy.value = false
   loading.value = false
   absent.value = false
+  resetManualRider()
   clearDraft()
   try {
     const saved = sessionStorage.getItem(storageKey.value)
@@ -637,20 +759,31 @@ defineExpose({ open, openApplication, busy, refreshVisibleApplications })
 <template>
   <dialog ref="dialog" class="confirm-dialog partner-onboarding" :class="{ 'partner-application-sheet': applicationSheet }"
     :aria-labelledby="dialogTitleId" @cancel.prevent="close" @keydown.stop>
-    <header class="partner-header">
-      <button v-if="applicationSheet && !pending" type="button" class="icon-button partner-sheet-back"
-        :aria-label="t('Back to applications', 'Retour aux candidatures')" :disabled="busy"
-        @click="result ? continueAfterResult() : deferReview()">
-        <AdminIcon name="arrow_forward" :size="18" class="partner-back-arrow" />
-      </button>
-      <h2 :id="dialogTitleId">
-        {{ applicationSheet ? applicationTitle
-          : mode === 'APPLICATIONS' ? t(...applicationTitles[kind]) : t(`Add a ${label}`, `Ajouter un ${frenchLabel}`) }}
-      </h2>
-      <button type="button" class="icon-button partner-close" :aria-label="t('Close', 'Fermer')" :title="t('Close', 'Fermer')" :disabled="busy" @click="close">
-        <AdminIcon name="close" :size="19" />
-      </button>
-    </header>
+    <div class="partner-sheet-top" :class="{ 'has-rider-tabs': riderTabs }">
+      <header class="partner-header">
+        <button v-if="applicationDetailView && !pending" type="button" class="icon-button partner-sheet-back"
+          :aria-label="t('Back to applications', 'Retour aux candidatures')" :disabled="busy"
+          @click="result ? continueAfterResult() : deferReview()">
+          <AdminIcon name="arrow_forward" :size="18" class="partner-back-arrow" />
+        </button>
+        <h2 :id="dialogTitleId">{{ sheetTitle }}</h2>
+        <button type="button" class="icon-button partner-close" :aria-label="t('Close', 'Fermer')" :title="t('Close', 'Fermer')" :disabled="busy" @click="close">
+          <AdminIcon name="close" :size="19" />
+        </button>
+      </header>
+      <div v-if="riderTabs" class="partner-sheet-tabs" role="tablist"
+        :aria-label="t('Rider onboarding', 'Inscription des livreurs')" @focusout="resetRiderTabFocus">
+        <button v-for="item in modes" :id="`${tabsId}-${item}`" :key="item" type="button" role="tab"
+          :tabindex="(focusedTab ?? mode) === item ? 0 : -1" :aria-selected="mode === item"
+          :aria-controls="`${tabsId}-${item}-panel`" :disabled="locked || reviewRequestUnconfirmed"
+          :aria-describedby="item === 'APPLICATIONS' && countDescription ? `${tabsId}-pending` : undefined"
+          @keydown="moveRiderTabFocus($event, item)" @click="switchRiderTab(item)"
+        >{{ item === 'DIRECT' ? t('New rider', 'Nouveau livreur') : t('Applications', 'Candidatures') }}<span v-if="item === 'APPLICATIONS' && count" class="partner-count" aria-hidden="true">{{ count }}</span></button>
+      </div>
+      <span v-if="riderTabs && countDescription" :id="`${tabsId}-pending`" hidden>{{ countDescription }}</span>
+    </div>
+    <div v-if="riderTabs" :id="`${tabsId}-${mode === 'DIRECT' ? 'APPLICATIONS' : 'DIRECT'}-panel`"
+      role="tabpanel" :aria-labelledby="`${tabsId}-${mode === 'DIRECT' ? 'APPLICATIONS' : 'DIRECT'}`" hidden />
     <nav v-if="!applicationSheet" class="partner-modes" :aria-label="t('Onboarding view', 'Inscription des partenaires')">
       <button
         v-for="item in modes" :key="item" type="button"
@@ -660,7 +793,7 @@ defineExpose({ open, openApplication, busy, refreshVisibleApplications })
       >{{ item === 'DIRECT' ? t('New', 'Nouvelle inscription') : t('Applications', 'Candidatures') }}<span v-if="item === 'APPLICATIONS' && count" class="partner-count" aria-hidden="true">{{ count }}</span></button>
       <span v-if="countDescription" id="partner-onboarding-pending-count" hidden>{{ countDescription }}</span>
     </nav>
-    <p v-if="error" class="error-text" role="alert">{{ error() }}</p>
+    <p v-if="error" ref="errorTarget" class="error-text" role="alert" tabindex="-1">{{ error() }}</p>
     <p v-if="notice" class="notice-text" role="status">{{ notice() }}</p>
     <p v-if="refreshFailed" class="subtle" role="status">
       {{ t('Could not update applications. The last loaded information is shown.', 'Impossible d’actualiser les candidatures. Les dernières informations chargées restent visibles.') }}
@@ -669,7 +802,7 @@ defineExpose({ open, openApplication, busy, refreshVisibleApplications })
       {{ t('This application changed in another session. Return to the list to see the latest decision.', 'Cette candidature a changé dans une autre session. Revenez à la liste pour consulter la dernière décision.') }}
     </p>
 
-    <section v-if="result" class="partner-result" aria-labelledby="partner-decision-title">
+    <section v-if="result" class="partner-result" aria-labelledby="partner-decision-title" v-bind="tabPanelAttrs">
       <header class="partner-decision" :class="{ 'is-declined': result.action === 'REJECT' }">
         <span class="partner-decision-icon"><AdminIcon :name="result.action === 'REJECT' ? 'close' : 'check'" :size="22" /></span>
         <div>
@@ -735,7 +868,7 @@ defineExpose({ open, openApplication, busy, refreshVisibleApplications })
       </footer>
     </section>
 
-    <section v-else-if="pending" class="partner-review">
+    <section v-else-if="pending" class="partner-review" v-bind="tabPanelAttrs">
       <h3 ref="focusTarget" tabindex="-1">{{ t('Saved action awaiting confirmation', 'Action enregistrée en attente de confirmation') }}</h3>
       <p v-if="pending.body.details?.displayName || selected?.details.displayName">{{ pending.body.details?.displayName || selected?.details.displayName }}</p>
       <p>{{ pending.body.details?.businessName || pending.body.details?.email || actionLabel(pending.action) }}</p>
@@ -755,7 +888,7 @@ defineExpose({ open, openApplication, busy, refreshVisibleApplications })
       </div>
     </section>
 
-    <section v-else-if="reviewed" class="partner-review">
+    <section v-else-if="reviewed" class="partner-review" v-bind="tabPanelAttrs">
       <h3 ref="focusTarget" tabindex="-1">{{ reviewed.action === 'REJECT' ? t('Reject this application?', 'Refuser cette candidature ?') : t(`Confirm ${label} ${selected ? 'approval' : 'registration'}`, `Confirmer ${selected ? 'l’approbation' : 'l’inscription'} du ${frenchLabel}`) }}</h3>
       <template v-if="reviewed.action === 'REJECT'">
         <p>{{ selected?.details.displayName }}</p>
@@ -796,7 +929,7 @@ defineExpose({ open, openApplication, busy, refreshVisibleApplications })
       </div>
     </section>
 
-    <section v-else-if="mode === 'APPLICATIONS' && step === 'QUEUE'" class="partner-queue" aria-labelledby="partner-queue-title">
+    <section v-else-if="mode === 'APPLICATIONS' && step === 'QUEUE'" class="partner-queue" aria-labelledby="partner-queue-title" v-bind="tabPanelAttrs">
       <h3 id="partner-queue-title" ref="focusTarget" tabindex="-1" class="sr-only">{{ t('Application list', 'Liste des candidatures') }}</h3>
       <div class="partner-queue-tools">
         <div class="partner-status-filters" role="group" :aria-label="t('Application status', 'Statut de la candidature')">
@@ -811,22 +944,24 @@ defineExpose({ open, openApplication, busy, refreshVisibleApplications })
         </button>
       </div>
       <div :aria-busy="loading">
-        <ul v-if="rows.length" class="partner-application-list">
-          <li v-for="row in rows" :key="row.id">
+        <ul v-if="queueRows.length" class="partner-application-list">
+          <li v-for="{ row, name, businessName, location } in queueRows" :key="row.id">
             <span class="partner-application-icon"><AdminIcon :name="queueIcon" :size="20" /></span>
             <div class="partner-application-copy">
-              <h4>{{ row.details.businessName || row.details.displayName }}</h4>
-              <p v-if="row.details.businessName && row.details.businessName !== row.details.displayName">{{ row.details.displayName }}</p>
+              <h4>{{ businessName || name }}</h4>
+              <p v-if="businessName && businessName !== name">{{ name }}</p>
               <div class="partner-application-meta">
-                <span v-if="row.details.city || row.details.neighborhood">{{ [row.details.city, row.details.neighborhood].filter(Boolean).join(', ') }}</span>
+                <span v-if="location">{{ location }}</span>
                 <span class="partner-application-date">
                   <AdminIcon name="calendar" :size="14" />
                   <time :datetime="row.submittedAt" :title="formatAdminDateTime(row.submittedAt)">{{ applicationDate(row.submittedAt) }}</time>
                 </span>
               </div>
             </div>
-            <button type="button" class="secondary partner-application-action" @click="reviewApplication(row)">
-              {{ row.state === 'PENDING' ? t('Review application', 'Examiner la candidature') : t('View decision', 'Voir la décision') }}
+            <button type="button" class="secondary partner-application-action"
+              :aria-disabled="Boolean(openingQueueApplication)" @click="reviewQueuedApplication(row)">
+              {{ openingQueueApplication === row.id ? t('Opening…', 'Ouverture…')
+                : row.state === 'PENDING' ? t('Review application', 'Examiner la candidature') : t('View decision', 'Voir la décision') }}
               <AdminIcon name="chevron_right" :size="15" />
             </button>
           </li>
@@ -835,9 +970,17 @@ defineExpose({ open, openApplication, busy, refreshVisibleApplications })
           {{ loading ? t('Loading applications…', 'Chargement des candidatures…') : emptyQueueText }}
         </p>
       </div>
+      <nav v-if="pagedRiderQueue && riderQueue && riderQueueLastPage > 0" class="partner-queue-pages"
+        :aria-label="t('Application pages', 'Pages de candidatures')">
+        <button type="button" class="secondary" :aria-disabled="loading || riderQueue.page === 0"
+          @click="!loading && riderQueue.page > 0 && loadQueue(false, riderQueue.page - 1)">{{ t('Previous', 'Précédent') }}</button>
+        <span role="status">{{ t(`Page ${riderQueue.page + 1} of ${riderQueueLastPage + 1}`, `Page ${riderQueue.page + 1} sur ${riderQueueLastPage + 1}`) }}</span>
+        <button type="button" class="secondary" :aria-disabled="loading || riderQueue.page >= riderQueueLastPage"
+          @click="!loading && riderQueue.page < riderQueueLastPage && loadQueue(false, riderQueue.page + 1)">{{ t('Next', 'Suivant') }}</button>
+      </nav>
     </section>
 
-    <section v-else-if="mode === 'APPLICATIONS' && selected && step === 'DETAIL'" class="partner-review">
+    <section v-else-if="mode === 'APPLICATIONS' && selected && step === 'DETAIL'" class="partner-review" v-bind="tabPanelAttrs">
       <div class="partner-applicant-card">
         <header class="partner-applicant-heading">
           <span class="partner-applicant-icon"><AdminIcon :name="kind === 'RIDER' ? 'person' : queueIcon" :size="22" /></span>
@@ -935,7 +1078,7 @@ defineExpose({ open, openApplication, busy, refreshVisibleApplications })
       </footer>
     </section>
 
-    <form v-else-if="mode === 'APPLICATIONS' && selected && step === 'DECLINE'" @submit.prevent="reviewReject">
+    <form v-else-if="mode === 'APPLICATIONS' && selected && step === 'DECLINE'" v-bind="tabPanelAttrs" @submit.prevent="reviewReject">
       <h3 ref="focusTarget" tabindex="-1">{{ t('Decline', 'Refuser') }} {{ selected.details.businessName || selected.details.displayName }}</h3>
       <template v-if="signedInRiderApplicant">
         <div class="action-field-grid">
@@ -951,20 +1094,36 @@ defineExpose({ open, openApplication, busy, refreshVisibleApplications })
       <div class="partner-actions"><button type="submit" :aria-disabled="reviewChanged">{{ t('Review rejection', 'Vérifier le refus') }}</button><button type="button" class="secondary" @click="returnToQueue(true)">{{ t('Review later', 'Examiner plus tard') }}</button></div>
     </form>
 
-    <form v-else @submit.prevent="review">
-      <h3 ref="focusTarget" tabindex="-1">
+    <form v-else v-bind="tabPanelAttrs" :class="{ 'partner-manual-rider-form': manualRiderForm }" @submit.prevent="review">
+      <h3 v-if="!manualRiderForm" ref="focusTarget" tabindex="-1">
         {{ reviewingApplication ? `${t('Approve', 'Approuver')} ${selected?.details.businessName || selected?.details.displayName}` : t('Contact and profile details', 'Coordonnées et profil') }}
       </h3>
 
       <fieldset :disabled="locked">
         <div class="action-field-grid">
-          <label>
-            {{ t('Person’s full name', 'Nom complet') }}
+          <h3 v-if="manualRiderForm" ref="focusTarget" tabindex="-1" class="partner-form-section">
+            {{ t('Contact & profile', 'Coordonnées et profil') }}
+          </h3>
+          <label class="partner-rider-paired-field">
+            {{ manualRiderForm ? t('Full name', 'Nom complet') : t('Person’s full name', 'Nom complet') }}
             <input
               v-model="draft.displayName"
               required
               maxlength="160"
               autocomplete="name"
+              :placeholder="manualRiderForm ? t('e.g. Kossi Mensah', 'Ex. Kossi Mensah') : undefined"
+              :readonly="reviewingApplication"
+            />
+          </label>
+
+          <label class="partner-rider-paired-field">
+            {{ t('Phone with country code', 'Téléphone avec indicatif international') }}
+            <input
+              v-model="draft.phoneNumber"
+              type="tel"
+              maxlength="32"
+              placeholder="+228…"
+              autocomplete="tel"
               :readonly="reviewingApplication"
             />
           </label>
@@ -976,18 +1135,7 @@ defineExpose({ open, openApplication, busy, refreshVisibleApplications })
               type="email"
               maxlength="254"
               autocomplete="email"
-              :readonly="reviewingApplication"
-            />
-          </label>
-
-          <label>
-            {{ t('Phone with country code', 'Téléphone avec indicatif international') }}
-            <input
-              v-model="draft.phoneNumber"
-              type="tel"
-              maxlength="32"
-              placeholder="+228…"
-              autocomplete="tel"
+              :placeholder="manualRiderForm ? 'kossi@example.com' : undefined"
               :readonly="reviewingApplication"
             />
           </label>
@@ -1006,6 +1154,7 @@ defineExpose({ open, openApplication, busy, refreshVisibleApplications })
             <div><dt>{{ t('Service area', 'Zone de service') }}</dt><dd>Lomé</dd></div>
           </dl>
           <template v-else>
+            <h3 v-if="manualRiderForm" class="partner-form-section">{{ t('Location', 'Localisation') }}</h3>
             <label>
               {{ t('City', 'Ville') }}
               <input
@@ -1022,6 +1171,7 @@ defineExpose({ open, openApplication, busy, refreshVisibleApplications })
                 v-model="draft.neighborhood"
                 required
                 maxlength="128"
+                :placeholder="manualRiderForm ? t('e.g. Tokoin, Dékon, Agoè', 'Ex. Tokoin, Dékon, Agoè') : undefined"
                 :readonly="reviewingApplication"
               />
             </label>
@@ -1032,13 +1182,15 @@ defineExpose({ open, openApplication, busy, refreshVisibleApplications })
                 v-model="draft.landmark"
                 maxlength="500"
                 rows="2"
+                :placeholder="manualRiderForm ? t('Landmark, street or house details', 'Repère, rue ou indications d’accès') : undefined"
                 :readonly="reviewingApplication"
               ></textarea>
             </label>
           </template>
 
           <template v-if="kind === 'RIDER'">
-            <label>
+            <h3 v-if="manualRiderForm" class="partner-form-section">{{ t('Workforce & vehicle', 'Statut professionnel et véhicule') }}</h3>
+            <label class="partner-rider-paired-field">
               {{ t('Vehicle', 'Véhicule') }}
               <select v-model="draft.vehicleType" required>
                 <option value="" disabled>{{ t('Choose vehicle', 'Choisir un véhicule') }}</option>
@@ -1048,7 +1200,7 @@ defineExpose({ open, openApplication, busy, refreshVisibleApplications })
               </select>
             </label>
 
-            <label>
+            <label class="partner-rider-paired-field">
               {{ t('Recorded workforce', 'Statut professionnel') }}
               <select v-model="workforce">
                 <option value="Freelancer">{{ t('Independent rider', 'Livreur indépendant') }}</option>
@@ -1089,13 +1241,14 @@ defineExpose({ open, openApplication, busy, refreshVisibleApplications })
               v-model="reason"
               required
               maxlength="1000"
-              rows="2"
+              :rows="manualRiderForm ? 1 : 2"
             ></textarea>
           </label>
         </div>
       </fieldset>
 
       <div class="partner-actions">
+        <button v-if="manualRiderForm" type="button" class="secondary" :disabled="locked" @click="close">{{ t('Cancel', 'Annuler') }}</button>
         <button type="submit" :disabled="locked" :aria-disabled="reviewChanged">
           {{ busy ? t('Checking…', 'Vérification…') : reviewingApplication ? t('Review approval', 'Vérifier l’approbation') : t(`Review new ${label}`, `Vérifier le nouveau ${frenchLabel}`) }}
         </button>
@@ -1133,10 +1286,14 @@ dialog.partner-onboarding::backdrop {
 }
 
 /* Header & mode switcher */
-.partner-header {
+.partner-sheet-top {
   position: sticky;
   top: 0;
   z-index: 2;
+  flex: none;
+}
+
+.partner-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1342,6 +1499,8 @@ dialog.partner-application-sheet[open] {
   flex-direction: column;
 }
 
+.partner-application-sheet > .error-text { color: var(--red); }
+
 dialog.partner-application-sheet::backdrop {
   background: color-mix(in srgb, var(--ink) 24%, transparent);
   backdrop-filter: none;
@@ -1362,6 +1521,44 @@ dialog.partner-application-sheet::backdrop {
   color: var(--ink);
 }
 
+.has-rider-tabs .partner-header {
+  border-bottom: 0;
+  padding-bottom: 2px;
+}
+
+.partner-sheet-tabs {
+  display: flex;
+  gap: 18px;
+  padding-inline: 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.partner-sheet-tabs button {
+  min-height: 39px;
+  padding: 5px 1px;
+  border: 0;
+  border-radius: 0;
+  border-block-end: 2px solid transparent;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 13px;
+}
+
+.partner-sheet-tabs button[aria-selected='true'] {
+  border-block-end-color: var(--green-dark);
+  color: var(--green-dark);
+  font-weight: 700;
+}
+
+.partner-sheet-tabs .partner-count {
+  min-width: 17px;
+  padding-inline: 4px;
+  text-align: center;
+  background: var(--mint);
+  color: var(--green-ink);
+}
+
 .partner-sheet-back .admin-icon { transform: rotate(180deg); }
 
 .partner-application-sheet > :is(.partner-review, .partner-result, form) {
@@ -1377,6 +1574,162 @@ dialog.partner-application-sheet::backdrop {
   margin: 0;
   font-size: 17px;
 }
+
+.partner-application-sheet .partner-manual-rider-form {
+  padding-block-start: 14px;
+}
+
+.partner-manual-rider-form fieldset {
+  min-inline-size: 0;
+  padding: 0 0 16px;
+  border: 0;
+  background: transparent;
+}
+
+.partner-manual-rider-form .action-field-grid {
+  gap: 10px 12px;
+}
+
+.partner-form-section {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0 0;
+  color: var(--ink-soft);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.045em;
+  text-transform: uppercase;
+}
+
+.partner-form-section:first-child { margin-block-start: 0; }
+.partner-form-section::after {
+  content: '';
+  flex: 1;
+  border-block-start: 1px solid var(--line);
+}
+
+.partner-manual-rider-form .partner-rider-paired-field { grid-column: span 1; }
+.partner-manual-rider-form .action-field-grid > label {
+  justify-content: flex-end;
+  gap: 4px;
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.partner-manual-rider-form :is(input, select, textarea) {
+  min-height: 34px;
+  padding: 6px 9px;
+  border-color: var(--line-strong);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.partner-manual-rider-form :is(input, select, textarea):focus {
+  border-color: var(--green-dark);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--green-dark) 16%, transparent);
+}
+
+.partner-manual-rider-form :is(input, textarea)::placeholder { color: var(--ink-soft); }
+.partner-application-sheet > .partner-manual-rider-form > .partner-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.partner-application-sheet .partner-queue { padding: 14px 16px; }
+.partner-queue-tools,
+.partner-status-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.partner-queue-tools { justify-content: space-between; margin-block-end: 12px; }
+.partner-status-filters button,
+.partner-application-action {
+  min-height: 32px;
+  padding: 4px 9px;
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
+.partner-status-filters button:hover { background: var(--surface-soft); }
+.partner-status-filters button[aria-pressed='true'] {
+  border-color: var(--line-strong);
+  background: var(--surface-soft);
+  color: var(--ink);
+}
+
+.partner-application-list {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.partner-application-list > li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--dispatch-card-shadow);
+}
+
+.partner-application-list h4,
+.partner-application-list p { margin: 0; overflow-wrap: anywhere; }
+.partner-application-icon {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: 7px;
+  background: var(--mint);
+  color: var(--green-ink);
+}
+
+.partner-application-meta,
+.partner-application-date {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  color: var(--ink-soft);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.partner-queue-empty {
+  margin: 0;
+  padding: 18px 10px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 8px;
+  color: var(--ink-soft);
+  text-align: center;
+}
+
+.partner-queue-pages {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-block-start: 12px;
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
+.partner-queue-pages button { min-height: 32px; padding: 4px 9px; }
+.partner-queue-pages button[aria-disabled='true'],
+.partner-application-action[aria-disabled='true'] { opacity: 0.55; cursor: default; }
 
 .partner-applicant-card {
   display: grid;
@@ -1494,5 +1847,15 @@ dialog.partner-application-sheet::backdrop {
   .action-field-grid > label:has(input[maxlength='128']) {
     grid-column: 1 / -1;
   }
+}
+
+@media (min-width: 411px) {
+  .partner-manual-rider-form .action-field-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .partner-manual-rider-form .action-field-grid > label:has(input[maxlength='128']) { grid-column: span 1; }
+}
+
+@media (max-width: 410px) {
+  .partner-application-list > li { grid-template-columns: auto minmax(0, 1fr); }
+  .partner-application-action { grid-column: 2; justify-self: start; }
 }
 </style>

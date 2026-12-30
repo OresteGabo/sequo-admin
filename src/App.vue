@@ -4216,6 +4216,7 @@ function onWorkspaceLocation() {
             :key="`${partnerReviewerId}:${partnerEntry.kind}`"
             :kind="partnerEntry.kind"
             :pending-count="pendingApplicationCount(partnerEntry.kind)"
+            :kyc-queue-available="isWorkspaceFeatureAvailable('kyc-verification')"
             :request="apiRequest"
             :actor-id="partnerReviewerId"
             :download-evidence="downloadPartnerEvidence"
