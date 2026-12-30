@@ -12,6 +12,7 @@ const props = defineProps<{
   download: (applicationId: string, attachment: RiderReviewAttachment) => Promise<Blob>
   disabled: boolean
   compact?: boolean
+  refreshing?: boolean
   canRequestReplacement?: boolean
 }>()
 const emit = defineEmits<{ requestReplacement: [documentLabel: string] }>()
@@ -54,7 +55,11 @@ function clearPreview() {
   error.value = undefined
 }
 
-watch(() => [props.applicationId, props.verification.id, props.disabled], clearPreview)
+watch([
+  () => props.applicationId,
+  () => props.verification.id,
+  () => props.disabled && !props.refreshing,
+], clearPreview)
 watch(slots, current => {
   const activeFileId = preview.value?.fileId ?? loading.value ?? error.value?.fileId
   if (activeFileId && !current.some(slot => slot.file?.id === activeFileId)) clearPreview()

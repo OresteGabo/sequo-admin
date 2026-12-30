@@ -57,6 +57,7 @@ import LocalFixtureGuide from "./LocalFixtureGuide.vue";
 import AdminCatalogWorkspace from "./AdminCatalogWorkspace.vue";
 import CatalogRiderRecord from "./CatalogRiderRecord.vue";
 import RiderRoster from "./RiderRoster.vue";
+import PartnerApplicationsWorkspace from "./PartnerApplicationsWorkspace.vue";
 import type { RiderRosterPane } from "./riderRoster";
 import AccountProviderCard from "./AccountProviderCard.vue";
 import AdminUsersDirectory from "./AdminUsersDirectory.vue";
@@ -70,7 +71,7 @@ import PartnerOnboardingPanel from "./PartnerOnboardingPanel.vue";
 import MerchantReportsPanel from "./MerchantReportsPanel.vue";
 import MerchantShopDetails, { type MerchantShopSummary } from "./MerchantShopDetails.vue";
 import { partnerKinds, readRiderReviewAttachment, riderReviewAttachmentUrl,
-  type PartnerKind, type PartnerOperation, type RiderReviewAttachment } from "./partnerOnboarding";
+  type PartnerApplication, type PartnerKind, type PartnerOperation, type RiderReviewAttachment } from "./partnerOnboarding";
 import RelayAdministrationPanel from "./RelayAdministrationPanel.vue";
 import RecordOperationsWorkspace from "./RecordOperationsWorkspace.vue";
 import BusinessPolicyRows from "./BusinessPolicyRows.vue";
@@ -1961,6 +1962,7 @@ const liveFleetWorkspace = ref<InstanceType<typeof LiveFleetWorkspace>>();
 const incidentQueueWorkspace = ref<InstanceType<typeof IncidentQueueWorkspace>>();
 const kycWorkspace = ref<InstanceType<typeof KycVerificationWorkspace>>();
 const riderRoster = ref<InstanceType<typeof RiderRoster>>();
+const partnerApplicationsWorkspace = ref<InstanceType<typeof PartnerApplicationsWorkspace>>();
 const riderSettlementWorkspace = ref<InstanceType<typeof RiderSettlementWorkspace>>();
 const ordersWorkspace = ref<InstanceType<typeof AdminOrdersWorkspace>>();
 const recordOperations = ref<InstanceType<typeof RecordOperationsWorkspace>>();
@@ -2344,6 +2346,9 @@ async function openWorkspaceControl(controlId: string, values: Record<string, un
     return;
   }
   if (activeSection.value === "relay") {
+    partnerApplicationsWorkspace.value?.showDirectory();
+    await nextTick();
+    if (activeSection.value !== "relay") return;
     if (controlId === "relay-logical-slots" && typeof values.relayPointId === "string") {
       relayAdministration.value?.openLockers(values.relayPointId);
       return;
@@ -2751,6 +2756,7 @@ function scheduleLiveWorkspaceRefresh() {
       if (changedPartnerKinds.length && partnerReviewerId.value) {
         void loadPendingApplications();
         void partnerOnboarding.value?.refreshVisibleApplications(changedPartnerKinds);
+        void partnerApplicationsWorkspace.value?.refreshVisibleApplications(changedPartnerKinds);
         if (activeSection.value === "kyc-verification" && !refresh) {
           void kycWorkspace.value?.refreshVisibleApplications(changedPartnerKinds);
         }
@@ -2988,6 +2994,15 @@ async function openMerchantOnboarding() {
   if (activeSection.value === "merchants") openPartnerOnboarding();
 }
 
+function openPartnerApplication(application: PartnerApplication) {
+  if (!partnerReviewerId.value || !browserOnline.value || partnerEntry.value?.kind !== application.kind) return;
+  partnerOnboarding.value?.openApplication(application);
+}
+
+function onPartnerReviewUpdated(application: PartnerApplication) {
+  void partnerApplicationsWorkspace.value?.refreshVisibleApplications([application.kind]);
+}
+
 function onPartnerOnboardingChanged(operation: PartnerOperation) {
   if (operation.action === "REJECT") queuePartnerApplicationRefresh([operation.kind]);
   else refreshWorkspace();
@@ -2995,8 +3010,11 @@ function onPartnerOnboardingChanged(operation: PartnerOperation) {
 
 async function openPartnerSettings(operation: PartnerOperation, pane?: 'availability' | 'pay') {
   if (!operation.entityId || !partnerReviewerId.value || partnerEntry.value?.kind !== operation.kind) return;
-  if (operation.kind === 'HUB') await relayAdministration.value?.openSite(operation.entityId, 'relay-site-detail');
-  else if (operation.kind === 'RIDER') openCatalogRiderRecord({
+  if (operation.kind === 'HUB') {
+    partnerApplicationsWorkspace.value?.showDirectory();
+    await nextTick();
+    if (activeSection.value === 'relay') await relayAdministration.value?.openSite(operation.entityId, 'relay-site-detail');
+  } else if (operation.kind === 'RIDER') openCatalogRiderRecord({
     id: operation.entityId, displayName: operation.details.displayName, userId: operation.userId,
   }, pane);
   else await openWorkspaceControl('merchant-store-settings', { merchantId: operation.entityId });
@@ -3607,13 +3625,9 @@ function onWorkspaceLocation() {
               type="button"
               class="add-partner"
               :class="{ secondary: partnerEntry.kind === 'HUB' }"
-              :aria-describedby="pendingApplicationCount(partnerEntry.kind) ? `partner-pending-${partnerEntry.kind}` : undefined"
               @click="openPartnerOnboarding"
             >
               <span class="partner-plus" aria-hidden="true">+</span> {{ w(partnerEntry.label) }}
-              <span v-if="pendingApplicationCount(partnerEntry.kind)" class="partner-count" aria-hidden="true">
-                {{ formatCount(pendingApplicationCount(partnerEntry.kind)) }}
-              </span>
             </button>
             <button
               v-if="exportRows.length"
@@ -3921,84 +3935,99 @@ function onWorkspaceLocation() {
             @change-page="loadUsers" @open-details="openUserAccount"
           />
 
-          <article v-else-if="active.id === 'merchants'" class="panel">
-            <div class="panel-heading">
-              <div>
-                <p class="eyebrow">{{ w("Commerce operations") }}</p>
-                <h2>{{ w("Merchants") }}</h2>
-              </div>
-              <div class="merchant-heading-actions">
-                <MerchantReportsPanel v-if="currentUser?.active" :request="apiRequest" @changed="loadMerchants(merchantPage)" />
-                <button
-                  class="secondary"
-                  type="button"
-                  :aria-disabled="merchantsLoading"
-                  @click="!merchantsLoading && refreshWorkspace()"
-                >
-                  <AdminIcon name="refresh" :size="16" :class="{ spinning: merchantsLoading }" />
-                  {{ w("Refresh") }}
-                </button>
-              </div>
-            </div>
-            <p v-if="merchantsError && !directoryLoaded.merchants" class="error-text" role="alert">
-              {{ messageText(merchantsError) }}
-            </p>
-            <p v-else-if="merchantsLoading && !directoryLoaded.merchants" role="status">{{ w("Loading merchants…") }}</p>
-            <p v-else-if="!adminMerchants.length" role="status">
-              {{ w("No merchants match this search.") }}
-            </p>
-            <input
-              v-model="merchantSearch"
-              type="search"
-              maxlength="160"
-              :aria-label="w('Search all merchants')"
-              :placeholder="t('Search by shop, owner or reference', 'Rechercher par boutique, propriétaire ou référence')"
-            />
-            <nav v-if="merchantPage || moreMerchants" class="filters directory-pages" :aria-label="w('Merchant pages')">
-              <button type="button" class="secondary" :disabled="merchantPage === 0" :aria-disabled="merchantsLoading" @click="!merchantsLoading && loadMerchants(merchantPage - 1)">{{ w("Previous") }}</button>
-              <span aria-live="polite">{{ w("Page") }} {{ merchantPage + 1 }}</span>
-              <button type="button" class="secondary" :disabled="!moreMerchants" :aria-disabled="merchantsLoading" @click="!merchantsLoading && loadMerchants(merchantPage + 1)">{{ w("Next") }}</button>
-            </nav>
-            <div
-              v-if="adminMerchants.length"
-              class="split-panel merchants-split-panel record-split-view"
-            >
-              <div class="table" role="table" :aria-label="w('Merchant list')">
-                <div class="table-row merchant-row table-head" role="row">
-                  <span role="columnheader">{{ w("Merchant") }}</span>
-                  <span role="columnheader">{{ t("Commission", "Commission") }}</span>
-                  <span role="columnheader">{{ w("Status") }}</span>
+          <PartnerApplicationsWorkspace
+            v-else-if="active.id === 'merchants'"
+            ref="partnerApplicationsWorkspace"
+            :key="currentUser?.id"
+            :active="!workspaceLayer"
+            :request="apiRequest"
+            :reviewer-id="partnerReviewerId"
+            kind="VENDOR"
+            :pending-count="pendingApplications.VENDOR"
+            :online="browserOnline"
+            @open-application="openPartnerApplication"
+          >
+            <template #directory>
+              <article class="panel">
+                <div class="panel-heading">
+                  <div>
+                    <p class="eyebrow">{{ w("Commerce operations") }}</p>
+                    <h2>{{ w("Merchants") }}</h2>
+                  </div>
+                  <div class="merchant-heading-actions">
+                    <MerchantReportsPanel v-if="currentUser?.active" :request="apiRequest" @changed="loadMerchants(merchantPage)" />
+                    <button
+                      class="secondary"
+                      type="button"
+                      :aria-disabled="merchantsLoading"
+                      @click="!merchantsLoading && refreshWorkspace()"
+                    >
+                      <AdminIcon name="refresh" :size="16" :class="{ spinning: merchantsLoading }" />
+                      {{ w("Refresh") }}
+                    </button>
+                  </div>
                 </div>
-                <button
-                  v-for="merchant in adminMerchants"
-                  :key="merchant.id"
-                  class="table-row merchant-row selectable-row"
-                  :class="{ 'row-selected': selectedMerchant?.id === merchant.id }"
-                  :aria-current="selectedMerchant?.id === merchant.id ? 'true' : undefined"
-                  type="button"
-                  @click="selectedMerchantId = merchant.id; revealStackedRecord($event)"
+                <p v-if="merchantsError && !directoryLoaded.merchants" class="error-text" role="alert">
+                  {{ messageText(merchantsError) }}
+                </p>
+                <p v-else-if="merchantsLoading && !directoryLoaded.merchants" role="status">{{ w("Loading merchants…") }}</p>
+                <p v-else-if="!adminMerchants.length" role="status">
+                  {{ w("No merchants match this search.") }}
+                </p>
+                <input
+                  v-model="merchantSearch"
+                  type="search"
+                  maxlength="160"
+                  :aria-label="w('Search all merchants')"
+                  :placeholder="t('Search by shop, owner or reference', 'Rechercher par boutique, propriétaire ou référence')"
+                />
+                <nav v-if="merchantPage || moreMerchants" class="filters directory-pages" :aria-label="w('Merchant pages')">
+                  <button type="button" class="secondary" :disabled="merchantPage === 0" :aria-disabled="merchantsLoading" @click="!merchantsLoading && loadMerchants(merchantPage - 1)">{{ w("Previous") }}</button>
+                  <span aria-live="polite">{{ w("Page") }} {{ merchantPage + 1 }}</span>
+                  <button type="button" class="secondary" :disabled="!moreMerchants" :aria-disabled="merchantsLoading" @click="!merchantsLoading && loadMerchants(merchantPage + 1)">{{ w("Next") }}</button>
+                </nav>
+                <div
+                  v-if="adminMerchants.length"
+                  class="split-panel merchants-split-panel record-split-view"
                 >
-                  <span>
-                    <strong>{{ merchant.name }}</strong>
-                    <small>{{ merchant.supportReference || referenceText(merchant) }}</small>
-                  </span>
-                  <span>{{ (merchant.commissionRateBps / 10_000).toLocaleString(t("en-US", "fr-FR"), {
-                    style: "percent", minimumFractionDigits: 2, maximumFractionDigits: 2,
-                  }) }}</span>
-                  <span>{{ humanize(merchant.status) }}</span>
-                </button>
-              </div>
-              <MerchantShopDetails v-if="selectedMerchant"
-                :merchant="selectedMerchant" :request="apiRequest"
-                :refresh-key="controlRefreshKey" :can-manage-team="canManagePartnerPersonnel"
-                :can-assist="Boolean(currentUser?.active && hasAdminRole(currentUser.roles, 'ADMIN'))"
-                @open-listings="openMerchantListings(selectedMerchant)"
-                @open-store="openService('merchants', 'merchant-store-settings', { merchantId: selectedMerchant.id })"
-                @open-team="openService('users', 'merchant-memberships', { merchantId: selectedMerchant.id })"
-                @open-owner="openUserAccount"
-                @assist="mode => selectedMerchant && openMerchantSupportOffer(selectedMerchant, mode)" />
-            </div>
-          </article>
+                  <div class="table" role="table" :aria-label="w('Merchant list')">
+                    <div class="table-row merchant-row table-head" role="row">
+                      <span role="columnheader">{{ w("Merchant") }}</span>
+                      <span role="columnheader">{{ t("Commission", "Commission") }}</span>
+                      <span role="columnheader">{{ w("Status") }}</span>
+                    </div>
+                    <button
+                      v-for="merchant in adminMerchants"
+                      :key="merchant.id"
+                      class="table-row merchant-row selectable-row"
+                      :class="{ 'row-selected': selectedMerchant?.id === merchant.id }"
+                      :aria-current="selectedMerchant?.id === merchant.id ? 'true' : undefined"
+                      type="button"
+                      @click="selectedMerchantId = merchant.id; revealStackedRecord($event)"
+                    >
+                      <span>
+                        <strong>{{ merchant.name }}</strong>
+                        <small>{{ merchant.supportReference || referenceText(merchant) }}</small>
+                      </span>
+                      <span>{{ (merchant.commissionRateBps / 10_000).toLocaleString(t("en-US", "fr-FR"), {
+                        style: "percent", minimumFractionDigits: 2, maximumFractionDigits: 2,
+                      }) }}</span>
+                      <span>{{ humanize(merchant.status) }}</span>
+                    </button>
+                  </div>
+                  <MerchantShopDetails v-if="selectedMerchant"
+                    :merchant="selectedMerchant" :request="apiRequest"
+                    :refresh-key="controlRefreshKey" :can-manage-team="canManagePartnerPersonnel"
+                    :can-assist="Boolean(currentUser?.active && hasAdminRole(currentUser.roles, 'ADMIN'))"
+                    @open-listings="openMerchantListings(selectedMerchant)"
+                    @open-store="openService('merchants', 'merchant-store-settings', { merchantId: selectedMerchant.id })"
+                    @open-team="openService('users', 'merchant-memberships', { merchantId: selectedMerchant.id })"
+                    @open-owner="openUserAccount"
+                    @assist="mode => selectedMerchant && openMerchantSupportOffer(selectedMerchant, mode)" />
+                </div>
+              </article>
+            </template>
+          </PartnerApplicationsWorkspace>
 
           <article v-else-if="active.id === 'orders' && dashboardQueue === 'merchant-preparation'" class="panel">
             <header class="panel-heading">
@@ -4052,47 +4081,61 @@ function onWorkspaceLocation() {
             @open-order="openOrder"
           />
 
-          <RelayAdministrationPanel
+          <PartnerApplicationsWorkspace
             v-else-if="active.id === 'relay' && currentUser"
-            ref="relayAdministration"
+            ref="partnerApplicationsWorkspace"
             :key="currentUser.id"
-            :managed-onboarding="Boolean(partnerReviewerId)"
+            :active="!workspaceLayer"
             :request="apiRequest"
-            :actor-id="currentUser.id"
-            :roles="currentUser.roles"
-            :operations-working="workspaceWorking"
-            @changed="onControlChanged"
-            @live-read-ready="queueLiveWorkspaceRefresh(['LOCKERS'])"
-            @open-control="openWorkspaceControl"
-            @open-account="openUserAccount"
+            :reviewer-id="partnerReviewerId"
+            kind="HUB"
+            :pending-count="pendingApplications.HUB"
+            :online="browserOnline"
+            @open-application="openPartnerApplication"
           >
-            <template #parcels>
-              <article class="panel relay-parcel-panel">
-                <p v-if="sectionLoading && loadedSection !== 'relay'" role="status">{{ w("Loading") }}…</p>
-                <p v-else-if="sectionError && loadedSection !== 'relay'" class="error-text" role="alert">{{ messageText(sectionError) }}</p>
-                <AdminSummaryTables v-else :groups="sectionGroups" />
-              </article>
-            </template>
-            <template #operator-link>
-              <a :href="relayOperationsUrl"
-                :target="localDevelopmentPage && developmentAccess ? undefined : '_blank'"
-                rel="noopener noreferrer"
-              >{{ t("Relay operator portal", "Portail des opérateurs relais") }}</a>
-            </template>
-            <template #operations="{ siteId, controlIds }">
-              <OperationsControlPanel
-                ref="serviceControls"
-                category="relay"
+            <template #directory>
+              <RelayAdministrationPanel
+                ref="relayAdministration"
+                :key="currentUser.id"
+                :managed-onboarding="Boolean(partnerReviewerId)"
                 :request="apiRequest"
                 :actor-id="currentUser.id"
                 :roles="currentUser.roles"
-                :control-ids="controlIds"
-                :record-values="siteId ? { relayPointId: siteId } : undefined"
-                tool-layer
+                :operations-working="workspaceWorking"
                 @changed="onControlChanged"
-              />
+                @live-read-ready="queueLiveWorkspaceRefresh(['LOCKERS'])"
+                @open-control="openWorkspaceControl"
+                @open-account="openUserAccount"
+              >
+                <template #parcels>
+                  <article class="panel relay-parcel-panel">
+                    <p v-if="sectionLoading && loadedSection !== 'relay'" role="status">{{ w("Loading") }}…</p>
+                    <p v-else-if="sectionError && loadedSection !== 'relay'" class="error-text" role="alert">{{ messageText(sectionError) }}</p>
+                    <AdminSummaryTables v-else :groups="sectionGroups" />
+                  </article>
+                </template>
+                <template #operator-link>
+                  <a :href="relayOperationsUrl"
+                    :target="localDevelopmentPage && developmentAccess ? undefined : '_blank'"
+                    rel="noopener noreferrer"
+                  >{{ t("Relay operator portal", "Portail des opérateurs relais") }}</a>
+                </template>
+                <template #operations="{ siteId, controlIds }">
+                  <OperationsControlPanel
+                    ref="serviceControls"
+                    category="relay"
+                    :request="apiRequest"
+                    :actor-id="currentUser.id"
+                    :roles="currentUser.roles"
+                    :control-ids="controlIds"
+                    :record-values="siteId ? { relayPointId: siteId } : undefined"
+                    tool-layer
+                    @changed="onControlChanged"
+                  />
+                </template>
+              </RelayAdministrationPanel>
             </template>
-          </RelayAdministrationPanel>
+          </PartnerApplicationsWorkspace>
 
           <ReturnOperationsPanel
             v-else-if="active.id === 'returns' && currentUser"
@@ -4177,6 +4220,7 @@ function onWorkspaceLocation() {
             :actor-id="partnerReviewerId"
             :download-rider-evidence="downloadRiderEvidence"
             @changed="onPartnerOnboardingChanged"
+            @review-updated="onPartnerReviewUpdated"
             @manage="openPartnerSettings"
           />
           <AdminCatalogWorkspace
@@ -4193,17 +4237,30 @@ function onWorkspaceLocation() {
             @add-shop="openMerchantOnboarding"
             @open-product="openCatalogRiderRecord"
           />
-          <RiderRoster
+          <PartnerApplicationsWorkspace
             v-if="currentUser && active.id === 'riders'"
-            ref="riderRoster"
+            ref="partnerApplicationsWorkspace"
             :active="!workspaceLayer"
             :key="currentUser.id"
             :request="apiRequest"
-            :monitoring-available="supportsWorkspaceFeature('rider-monitor')"
-            @open-rider="openCatalogRiderRecord"
-            @open-mission="openDelivery"
-            @open-directory="showWorkspaceLayer({ kind: 'rider-directory' })"
-          />
+            :reviewer-id="partnerReviewerId"
+            kind="RIDER"
+            :pending-count="pendingApplications.RIDER"
+            :online="browserOnline"
+            @open-application="openPartnerApplication"
+          >
+            <template #directory="{ visible }">
+              <RiderRoster
+                ref="riderRoster"
+                :active="!workspaceLayer && visible"
+                :request="apiRequest"
+                :monitoring-available="supportsWorkspaceFeature('rider-monitor')"
+                @open-rider="openCatalogRiderRecord"
+                @open-mission="openDelivery"
+                @open-directory="showWorkspaceLayer({ kind: 'rider-directory' })"
+              />
+            </template>
+          </PartnerApplicationsWorkspace>
           <AdminOrderAttentionNotifications v-if="!workspaceLayer && active.id === 'notifications' && currentUser"
             :key="currentUser.id" :request="apiRequest" :online="browserOnline" :refresh-key="orderAttentionRefreshKey"
             @open-order="openService('orders', 'order-detail', { orderId: $event })" />

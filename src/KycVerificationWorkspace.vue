@@ -4,6 +4,7 @@ import AdminIcon from './AdminIcon.vue'
 import AdminRecordHistory, { type AdminHistoryEntry } from './AdminRecordHistory.vue'
 import CopyableReference from './CopyableReference.vue'
 import KycVisitLookup from './KycVisitLookup.vue'
+import PartnerApplicationChecks from './PartnerApplicationChecks.vue'
 import PartnerOnboardingPanel from './PartnerOnboardingPanel.vue'
 import RiderVerificationEvidence from './RiderVerificationEvidence.vue'
 import type { AdminControlRequest } from './adminControls'
@@ -110,6 +111,11 @@ const awaitingInformation = computed(() => selectedDetail.value?.state === 'PEND
   selectedDetail.value.reviewRequests?.some(item => !item.respondedAt && !item.requiredPhotoKinds?.length))
 const hubMapUrl = computed(() => selection.value?.kind === 'HUB'
   ? partnerMapPinUrl(selectedDetail.value?.details.latitude ?? null, selectedDetail.value?.details.longitude ?? null) : null)
+const approvedHubPinUrl = computed(() => {
+  const operation = selectedDetail.value?.operation
+  return selectedDetail.value?.kind === 'HUB' && operation?.action === 'APPROVE'
+    ? partnerMapPinUrl(operation.details.latitude, operation.details.longitude) : null
+})
 const latestDecision = computed(() => selectedDetail.value?.operation && partnerRejectionEmailMessage(selectedDetail.value.operation))
 const totalPages = computed(() => queue.value ? Math.max(1, Math.ceil(queue.value.total / queue.value.limit)) : 1)
 const showingCurrentFilter = computed(() => Boolean(queue.value && loadedFilter.value && queue.value.page === page.value &&
@@ -497,12 +503,12 @@ defineExpose({ loading, refreshQuietly, refreshVisibleApplications })
                 <div v-if="!selectedDetail.signedInRiderApplicant && (selectedDetail.details.city || selectedDetail.details.neighborhood)">
                   <dt>{{ t('Area', 'Zone') }}</dt><dd>{{ [selectedDetail.details.neighborhood, selectedDetail.details.city].filter(Boolean).join(' · ') }}</dd>
                 </div>
-                <div v-if="hubMapUrl">
-                  <dt>{{ t('Location', 'Localisation') }}</dt>
-                  <dd><a :href="hubMapUrl" target="_blank" rel="noopener noreferrer">{{ t('View submitted map pin', 'Voir le repère fourni') }}</a></dd>
-                </div>
               </dl>
-              <p class="subtle">{{ t('No verification photos are recorded for this application.', 'Aucune photo de vérification enregistrée pour cette candidature.') }}</p>
+              <p v-if="selectedDetail.kind === 'RIDER'" class="subtle">
+                {{ t('No verification photos are recorded for this application.', 'Aucune photo de vérification enregistrée pour cette candidature.') }}
+              </p>
+              <PartnerApplicationChecks v-else class="kyc-application-checks" :kind="selectedDetail.kind" :state="selectedDetail.state"
+                :map-pin-url="hubMapUrl" :approved-pin-url="approvedHubPinUrl" />
             </template>
             <p v-if="awaitingInformation" class="status-pill warning">{{ t('Awaiting applicant response', 'Réponse de la personne candidate en attente') }}</p>
             <p v-if="latestDecision" class="subtle">{{ latestDecision }}</p>
@@ -540,7 +546,7 @@ defineExpose({ loading, refreshQuietly, refreshVisibleApplications })
             type="button" class="secondary" :disabled="!online" @click="emit('manage', selectedDetail.operation, 'pay')">
             <AdminIcon name="payments" :size="16" />{{ t('Review payout account', 'Vérifier le compte de versement') }}
           </button>
-          <button type="button" :disabled="!selectedDetail || !online || detailLoading || Boolean(detailFailed)"
+          <button type="button" aria-haspopup="dialog" :disabled="!selectedDetail || !online || detailLoading || Boolean(detailFailed)"
             @click="selectedDetail && openReview(selectedDetail)">
             <AdminIcon name="shield" :size="16" />
             {{ selection.state === 'PENDING' ? t('Review application', 'Examiner la candidature') : t('Open application record', 'Ouvrir le dossier') }}
@@ -735,6 +741,7 @@ defineExpose({ loading, refreshQuietly, refreshVisibleApplications })
 .kyc-check-list li > strong { font-weight: 600; }
 .kyc-check-list li .status-pill { margin-inline-start: auto; }
 .kyc-facts > div { grid-template-columns: minmax(0, 115px) minmax(0, 1fr); gap: 6px; padding: 6px 0; border-color: var(--line); }
+.kyc-application-checks { margin-block-start: 12px; }
 .kyc-facts dt { color: var(--muted); }
 .kyc-facts dd { color: var(--ink); }
 .kyc-requirements { padding-inline-start: 20px; margin: 0; }

@@ -18,6 +18,7 @@ const props = defineProps<{
   disabled: boolean
   visitCode?: string
   compact?: boolean
+  refreshing?: boolean
 }>()
 const emit = defineEmits<{
   saved: [application: PartnerApplication]
@@ -140,7 +141,7 @@ async function downloadAttachment(attachment: RiderReviewAttachment) {
     @refresh="emit('refresh')" />
   <RiderVerificationEvidence v-for="verification in verifications" :key="verification.id" :verification="verification"
     :application-id="application.id" :state="application.state" :download="download" :disabled="disabled"
-    :compact="compact" :can-request-replacement="compact && application.canRequestInformation && !retryIntent"
+    :compact="compact" :refreshing="refreshing" :can-request-replacement="compact && application.canRequestInformation && !retryIntent"
     @request-replacement="openInformationRequest" />
   <section v-if="!compact || requests.length || showForm" class="rider-review-requests" :aria-label="t('Information requests', 'Demandes de complément')">
     <header class="rider-review-header">
