@@ -39,12 +39,18 @@
 @media (min-width: 741px) {
   .admin-shell { grid-template-columns: 196px minmax(0, 1fr) }
 }
+@media (min-width: 921px) {
+  .admin-shell {
+    --dispatch-topbar-height: 52px;
+    grid-template-columns: clamp(174px, 13vw, 196px) minmax(0, 1fr);
+  }
+}
 .admin-shell .sidebar {
   padding: 0;
   background: var(--dispatch-rail);
 }
 .admin-shell .sidebar .brand {
-  min-height: 58px;
+  min-height: var(--dispatch-topbar-height);
   padding: 0 15px;
   background: var(--dispatch-bar);
   color: #faf8f1;
@@ -78,6 +84,12 @@
   font-variant-numeric: tabular-nums;
   color: #594019;
   background: transparent;
+}
+@media (min-width: 921px) and (max-height: 780px) {
+  .admin-shell .nav-group + .nav-group { margin-top: 6px }
+  .admin-shell .nav-group-label { margin-block: 5px 2px }
+  .admin-shell .nav-button { min-height: 24px; padding: 3px 6px; gap: 7px }
+  .admin-shell .nav-copy strong { font-size: 11.5px; line-height: 1.35 }
 }
 .admin-shell .topbar {
   height: var(--dispatch-topbar-height);
@@ -387,6 +399,30 @@
 .admin-shell .workspace-sticker[data-kind="VENDOR"] { background: #f0dfc5; color: #684728 }
 .admin-shell .workspace-sticker[data-kind="INCIDENT"] { background: var(--red); color: #fff }
 .admin-shell .workspace-sticker:is([data-kind="KYC"], [data-kind="SETTLEMENTS"]) { background: var(--mint); color: var(--dispatch-positive) }
+.admin-shell .workspace-content--compact {
+  --dispatch-panel-radius: 8px;
+  --dispatch-panel-shadow: 0 1px 2px #26261f0a;
+  padding-block-start: 18px;
+}
+.admin-shell .workspace-content--compact > .page-heading {
+  margin-block-end: 12px;
+  padding-block-end: 10px;
+  border-color: var(--line);
+}
+.admin-shell .workspace-content--compact > .sticky-workspace-heading { padding-block-start: 6px }
+.admin-shell .workspace-content--compact > .page-heading h1 {
+  font-size: clamp(22px, 2vw, 26px);
+  letter-spacing: -.5px;
+}
+.admin-shell .workspace-content--compact > .page-heading p { margin-block-start: 3px }
+.admin-shell .workspace-content--compact > .page-heading .workspace-sticker {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--dispatch-panel-radius);
+  clip-path: none;
+  transform: none;
+}
+.admin-shell .workspace-content--compact > .page-heading .workspace-sticker .admin-icon { width: 23px; height: 23px }
 .admin-shell .page-actions .add-partner { gap: 7px; padding-inline: 11px; }
 .admin-shell .partner-plus { font-size: 19px; line-height: 1; font-weight: 450; }
 .admin-shell .partner-count {

@@ -97,6 +97,7 @@ type WorkspaceLayer =
   | { kind: "grouped-deliveries" | "reports" | "finance" | "commission-override" | "rider-directory" };
 
 const stickyRecordSections = new Set<SectionId>(["orders", "merchants", "riders", "users", "relay"]);
+const compactWorkspaceSections = new Set<SectionId>(["riders", "live-map", "incidents", "kyc-verification", "settlements"]);
 const layeredSections = new Set<SectionId>(["deliveries", "orders", "merchants", "users", "payments", "commissions", "returns", "notifications", "audit"]);
 type DashboardQueue = "merchant-preparation" | "return-inspection" | "merchant-payouts";
 
@@ -3518,7 +3519,11 @@ function onWorkspaceLocation() {
         </div>
       </header>
       <div class="workspace-content"
-        :class="{ 'dispatch-overview': active.id === 'dashboard', 'sticky-record-workspace': stickyRecordSections.has(active.id) }"
+        :class="{
+          'dispatch-overview': active.id === 'dashboard',
+          'sticky-record-workspace': stickyRecordSections.has(active.id),
+          'workspace-content--compact': compactWorkspaceSections.has(active.id),
+        }"
         :style="{ '--workspace-heading-height': `${pageHeadingHeight}px` }">
         <div v-if="!workspaceLayer && !(active.id === 'cooperatives' && recordOperations?.showingCooperativeCreate)"
           ref="pageHeadingBar" class="page-heading"
