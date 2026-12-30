@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import CopyableReference from './CopyableReference.vue'
+import RiderMonitoringDetails from './RiderMonitoringDetails.vue'
 import { revealStackedRecord } from './recordPreview'
 import { displayAdminError } from './adminErrors'
 import { useVisibleDeadline } from './adminVisibleDeadline'
@@ -28,6 +29,45 @@ const emit = defineEmits<{
 }>()
 const rosterHeadingId = useId()
 const selectedHeadingId = useId()
+const monitoringDetails = ref<InstanceType<typeof RiderMonitoringDetails>>()
+type ProfileTab = 'overview' | 'zones' | 'device' | 'actions'
+const tab = ref<ProfileTab>('overview')
+const focusedTab = ref<ProfileTab>()
+const tabs = computed(() => [
+  { id: 'overview', label: t('Overview', 'Aperçu') },
+  { id: 'zones', label: t('Zones & Vehicle', 'Zones et véhicule') },
+  { id: 'device', label: t('Device & Queue', 'Appareil et file') },
+  { id: 'actions', label: t('Actions', 'Actions') },
+] as const)
+const inactiveTabs = computed(() => tabs.value.filter(item => item.id !== tab.value))
+
+function tabId(value: ProfileTab) {
+  return `${selectedHeadingId}-tab-${value}`
+}
+
+function panelId(value: ProfileTab) {
+  return `${selectedHeadingId}-panel-${value}`
+}
+
+function moveTabFocus(event: KeyboardEvent, index: number) {
+  const size = tabs.value.length
+  const positions: Record<string, number> = {
+    ArrowLeft: (index + size - 1) % size,
+    ArrowRight: (index + 1) % size,
+    Home: 0,
+    End: size - 1,
+  }
+  if (!Object.hasOwn(positions, event.key)) return
+  const target = tabs.value[positions[event.key]!]
+  if (!target) return
+  event.preventDefault()
+  document.getElementById(tabId(target.id))?.focus()
+}
+
+function resetTabFocus(event: FocusEvent) {
+  const tablist = event.currentTarget as HTMLElement
+  if (!(event.relatedTarget instanceof Node) || !tablist.contains(event.relatedTarget)) focusedTab.value = undefined
+}
 const roster = ref<RiderRosterRow[]>([])
 const selectedId = ref('')
 const loading = ref(false)
@@ -130,7 +170,7 @@ function riderOptions(field: 'vehicleType' | 'workforceType', selected: string) 
 const vehicleOptions = computed(() => riderOptions('vehicleType', filters.vehicle))
 const workforceOptions = computed(() => riderOptions('workforceType', filters.workforce))
 const visibleRiders = computed(() => filterRiderRoster(roster.value, filters, rider => label(vehicles, riderFilterValue(rider.vehicleType))))
-const selectedRider = computed(() => roster.value.find(row => row.id === selectedId.value) ?? visibleRiders.value[0])
+const selectedRider = computed(() => visibleRiders.value.find(row => row.id === selectedId.value) ?? visibleRiders.value[0])
 watch(filters, () => {
   if (!visibleRiders.value.some(row => row.id === selectedId.value)) selectedId.value = ''
 })
@@ -185,8 +225,8 @@ watch(() => props.request, () => {
   selectedId.value = ''
   void load()
 }, { immediate: true })
-function refreshQuietly() {
-  if (!loading.value) return load()
+async function refreshQuietly() {
+  await Promise.all([loading.value ? undefined : load(), monitoringDetails.value?.refresh()])
 }
 watch(() => props.refreshKey, () => { void refreshQuietly() })
 onBeforeUnmount(() => { requestVersion++ })
@@ -214,163 +254,193 @@ defineExpose({ refreshQuietly })
       </button>
     </div>
 
-    <div v-if="loaded" class="roster-filters">
-      <label class="roster-search">
-        {{ t('Search', 'Recherche') }}
-        <input v-model="filters.search" type="search" :placeholder="t('Name, reference or vehicle', 'Nom, référence ou véhicule')" />
-      </label>
-      <label>
-        {{ t('Assignment status', 'Statut d’affectation') }}
-        <select v-model="filters.dispatchStatus" :aria-label="t('Assignment status', 'Statut d’affectation')">
-          <option value="">{{ t('All statuses', 'Tous les statuts') }}</option>
-          <option v-for="status in dispatchStatuses" :key="status" :value="status">{{ stateLabel(status) }}</option>
-        </select>
-      </label>
-      <label>
-        {{ t('Vehicle', 'Véhicule') }}
-        <select v-model="filters.vehicle" :aria-label="t('Vehicle', 'Véhicule')">
-          <option value="">{{ t('All vehicles', 'Tous les véhicules') }}</option>
-          <option v-for="vehicle in vehicleOptions" :key="vehicle" :value="vehicle">{{ label(vehicles, vehicle) }}</option>
-        </select>
-      </label>
-      <label>
-        {{ t('Employment type', 'Statut professionnel') }}
-        <select v-model="filters.workforce" :aria-label="t('Employment type', 'Statut professionnel')">
-          <option value="">{{ t('All types', 'Tous les statuts') }}</option>
-          <option v-for="workforce in workforceOptions" :key="workforce" :value="workforce">{{ label(workforces, workforce) }}</option>
-        </select>
-      </label>
-      <button v-if="hasFilters" class="text-button roster-clear" type="button" @click="selectSummary()">
-        {{ t('Clear filters', 'Effacer les filtres') }}
-      </button>
-    </div>
-
     <div class="roster-layout record-split-view">
-      <section class="panel roster-directory" :aria-labelledby="rosterHeadingId">
-        <header class="panel-heading">
-          <h2 :id="rosterHeadingId">{{ t('Rider roster', 'Liste des livreurs') }}</h2>
-          <p v-if="loaded && hasFilters" role="status">
-            {{ t(count(visibleRiders.length) + ' of ' + count(roster.length), count(visibleRiders.length) + ' sur ' + count(roster.length)) }}
-          </p>
-        </header>
-        <div v-if="failed && !loaded" class="roster-load-error">
-          <p class="error-text" role="alert">
-            {{ failed() }}
-          </p>
-          <button type="button" class="secondary" :disabled="loading" @click="load">
-            <AdminIcon name="refresh" :size="16" />{{ t('Retry', 'Réessayer') }}
-          </button>
-          <button type="button" class="text-button" @click="emit('openDirectory')">
-            {{ t('Open rider directory', 'Ouvrir le répertoire des livreurs') }}
+      <div class="roster-list">
+        <div v-if="loaded" class="roster-filters">
+          <label class="roster-search">
+            {{ t('Search', 'Recherche') }}
+            <input v-model="filters.search" type="search" :placeholder="t('Name, reference or vehicle', 'Nom, référence ou véhicule')" />
+          </label>
+          <label>
+            {{ t('Assignment status', 'Statut d’affectation') }}
+            <select v-model="filters.dispatchStatus" :aria-label="t('Assignment status', 'Statut d’affectation')">
+              <option value="">{{ t('All statuses', 'Tous les statuts') }}</option>
+              <option v-for="status in dispatchStatuses" :key="status" :value="status">{{ stateLabel(status) }}</option>
+            </select>
+          </label>
+          <label>
+            {{ t('Vehicle', 'Véhicule') }}
+            <select v-model="filters.vehicle" :aria-label="t('Vehicle', 'Véhicule')">
+              <option value="">{{ t('All vehicles', 'Tous les véhicules') }}</option>
+              <option v-for="vehicle in vehicleOptions" :key="vehicle" :value="vehicle">{{ label(vehicles, vehicle) }}</option>
+            </select>
+          </label>
+          <label>
+            {{ t('Employment type', 'Statut professionnel') }}
+            <select v-model="filters.workforce" :aria-label="t('Employment type', 'Statut professionnel')">
+              <option value="">{{ t('All types', 'Tous les statuts') }}</option>
+              <option v-for="workforce in workforceOptions" :key="workforce" :value="workforce">{{ label(workforces, workforce) }}</option>
+            </select>
+          </label>
+          <button v-if="hasFilters" class="text-button roster-clear" type="button" @click="selectSummary()">
+            {{ t('Clear filters', 'Effacer les filtres') }}
           </button>
         </div>
-        <p v-else-if="loading && !loaded" role="status">{{ t('Loading riders…', 'Chargement des livreurs…') }}</p>
-        <p v-else-if="loaded && !roster.length" role="status">{{ t('No riders are registered.', 'Aucun livreur n’est inscrit.') }}</p>
-        <p v-else-if="loaded && !visibleRiders.length" role="status">{{ t('No riders match these filters.', 'Aucun livreur ne correspond à ces filtres.') }}</p>
 
-        <div v-if="visibleRiders.length" class="resource-table-wrap roster-table-wrap" role="region" :aria-labelledby="rosterHeadingId" tabindex="0">
-          <table class="resource-table" :aria-labelledby="rosterHeadingId">
-            <thead>
-              <tr>
-                <th scope="col">{{ t('Rider', 'Livreur') }}</th>
-                <th scope="col">{{ t('Vehicle / employment type', 'Véhicule / statut professionnel') }}</th>
-                <th scope="col">{{ t('Assignment', 'Mission') }}</th>
-                <th scope="col">{{ t('Assignment status', 'Statut d’affectation') }}</th>
-                <th scope="col">{{ t('Completed', 'Terminées') }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr
-                v-for="rider in visibleRiders"
-                :key="rider.id"
-                class="roster-row"
-                :class="{ 'row-selected': selectedRider?.id === rider.id }"
-                @click="selectedId = rider.id; revealStackedRecord($event)"
-              >
-                <td>
-                  <button
-                    class="text-button roster-rider-button"
-                    type="button"
-                    :aria-pressed="selectedRider?.id === rider.id"
-                  >
-                    <strong>{{ riderName(rider) }}</strong>
-                    <small>{{ riderReference(rider) }}</small>
-                  </button>
-                </td>
-                <td>
-                  {{ label(vehicles, riderFilterValue(rider.vehicleType)) }}
-                  <small>{{ label(workforces, riderFilterValue(rider.workforceType)) }}</small>
-                </td>
-                <td>
-                  <template v-if="rider.missions[0]">
-                    {{ missionReference(rider.missions[0]) }}
-                    <small v-if="rider.missions.length > 1">
-                      {{ t('+ ' + count(rider.missions.length - 1) + ' more', '+ ' + count(rider.missions.length - 1) + ' autre(s)') }}
-                    </small>
-                    <small v-else>{{ label(missionStatuses, rider.missions[0].status) }}</small>
-                  </template>
-                  <template v-else>—</template>
-                </td>
-                <td><span class="status-pill" :class="states[rider.dispatchStatus].tone">{{ stateLabel(rider.dispatchStatus) }}</span></td>
-                <td class="roster-count">{{ count(rider.completedMissionCount) }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <p v-if="failed && loaded" class="subtle" role="status">
-          {{ t('The rider roster could not be refreshed. Showing the last loaded roster.', 'Impossible d’actualiser la liste des livreurs. La dernière liste chargée reste affichée.') }}
-        </p>
-      </section>
+        <section class="panel roster-directory" :aria-labelledby="rosterHeadingId">
+          <header class="panel-heading">
+            <h2 :id="rosterHeadingId">
+              {{ t('Rider roster', 'Liste des livreurs') }}<template v-if="loaded"> ({{ count(visibleRiders.length) }})</template>
+            </h2>
+            <p v-if="loaded && hasFilters" role="status">
+              {{ t(count(visibleRiders.length) + ' of ' + count(roster.length), count(visibleRiders.length) + ' sur ' + count(roster.length)) }}
+            </p>
+          </header>
+          <div v-if="failed && !loaded" class="roster-load-error">
+            <p class="error-text" role="alert">
+              {{ failed() }}
+            </p>
+            <button type="button" class="secondary" :disabled="loading" @click="load">
+              <AdminIcon name="refresh" :size="16" />{{ t('Retry', 'Réessayer') }}
+            </button>
+            <button type="button" class="text-button" @click="emit('openDirectory')">
+              {{ t('Open rider directory', 'Ouvrir le répertoire des livreurs') }}
+            </button>
+          </div>
+          <p v-else-if="loading && !loaded" role="status">{{ t('Loading riders…', 'Chargement des livreurs…') }}</p>
+          <p v-else-if="loaded && !roster.length" role="status">{{ t('No riders are registered.', 'Aucun livreur n’est inscrit.') }}</p>
+          <p v-else-if="loaded && !visibleRiders.length" role="status">{{ t('No riders match these filters.', 'Aucun livreur ne correspond à ces filtres.') }}</p>
+
+          <div v-if="visibleRiders.length" class="resource-table-wrap roster-table-wrap" role="region" :aria-labelledby="rosterHeadingId" tabindex="0">
+            <table class="resource-table" :aria-labelledby="rosterHeadingId">
+              <thead>
+                <tr>
+                  <th scope="col">{{ t('Rider', 'Livreur') }}</th>
+                  <th scope="col">{{ t('Vehicle / employment type', 'Véhicule / statut professionnel') }}</th>
+                  <th scope="col">{{ t('Assignment', 'Mission') }}</th>
+                  <th scope="col">{{ t('Assignment status', 'Statut d’affectation') }}</th>
+                  <th scope="col">{{ t('Completed', 'Terminées') }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  v-for="rider in visibleRiders"
+                  :key="rider.id"
+                  class="roster-row"
+                  :class="{ 'row-selected': selectedRider?.id === rider.id }"
+                  @click="selectedId = rider.id; revealStackedRecord($event)"
+                >
+                  <td>
+                    <button
+                      class="text-button roster-rider-button"
+                      type="button"
+                      :aria-pressed="selectedRider?.id === rider.id"
+                    >
+                      <strong>{{ riderName(rider) }}</strong>
+                      <small>{{ riderReference(rider) }}</small>
+                    </button>
+                  </td>
+                  <td>
+                    {{ label(vehicles, riderFilterValue(rider.vehicleType)) }}
+                    <small>{{ label(workforces, riderFilterValue(rider.workforceType)) }}</small>
+                  </td>
+                  <td>
+                    <template v-if="rider.missions[0]">
+                      {{ missionReference(rider.missions[0]) }}
+                      <small v-if="rider.missions.length > 1">
+                        {{ t('+ ' + count(rider.missions.length - 1) + ' more', '+ ' + count(rider.missions.length - 1) + ' autre(s)') }}
+                      </small>
+                      <small v-else>{{ label(missionStatuses, rider.missions[0].status) }}</small>
+                    </template>
+                    <template v-else>—</template>
+                  </td>
+                  <td><span class="status-pill" :class="states[rider.dispatchStatus].tone">{{ stateLabel(rider.dispatchStatus) }}</span></td>
+                  <td class="roster-count">{{ count(rider.completedMissionCount) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p v-if="failed && loaded" class="subtle" role="status">
+            {{ t('The rider roster could not be refreshed. Showing the last loaded roster.', 'Impossible d’actualiser la liste des livreurs. La dernière liste chargée reste affichée.') }}
+          </p>
+        </section>
+      </div>
 
       <aside v-if="selectedRider" class="panel roster-profile record-preview" tabindex="-1" :aria-labelledby="selectedHeadingId">
-        <header class="panel-heading">
-          <div>
-            <h2 :id="selectedHeadingId">{{ riderName(selectedRider) }}</h2>
-            <p>
-              <CopyableReference plain :reference="riderReference(selectedRider, '')"
-                :label="t('Copy rider reference', 'Copier la référence du livreur')">
-                <template #empty>{{ riderReference(selectedRider) }}</template>
-              </CopyableReference>
-            </p>
+        <header class="panel-heading roster-profile-heading">
+          <div class="roster-identity">
+            <span class="roster-avatar"><AdminIcon name="person" :size="19" /></span>
+            <div class="roster-identity-text">
+              <h2 :id="selectedHeadingId">{{ riderName(selectedRider) }}</h2>
+              <p>
+                <CopyableReference plain :reference="riderReference(selectedRider, '')"
+                  :label="t('Copy rider reference', 'Copier la référence du livreur')">
+                  <template #empty>{{ riderReference(selectedRider) }}</template>
+                </CopyableReference>
+              </p>
+            </div>
           </div>
-          <span class="status-pill" :class="states[selectedRider.dispatchStatus].tone">{{ stateLabel(selectedRider.dispatchStatus) }}</span>
+          <div class="roster-statuses">
+            <span class="status-pill" :class="states[selectedRider.dispatchStatus].tone">{{ stateLabel(selectedRider.dispatchStatus) }}</span>
+            <span class="status-pill" :class="{ positive: selectedRider.status === 'ACTIVE' }">{{ label(profileStatuses, selectedRider.status) }}</span>
+          </div>
         </header>
-        <dl class="roster-profile-info">
-          <div><dt>{{ t('Profile status', 'Statut du profil') }}</dt><dd>{{ label(profileStatuses, selectedRider.status) }}</dd></div>
-          <div><dt>{{ t('Employment type', 'Statut professionnel') }}</dt><dd>{{ label(workforces, riderFilterValue(selectedRider.workforceType)) }}</dd></div>
-          <div><dt>{{ t('Vehicle', 'Véhicule') }}</dt><dd>{{ label(vehicles, riderFilterValue(selectedRider.vehicleType)) }}</dd></div>
-          <div><dt>{{ t('Completed missions', 'Missions terminées') }}</dt><dd>{{ count(selectedRider.completedMissionCount) }}</dd></div>
-        </dl>
-        <p v-if="selectedNote" class="roster-note">{{ selectedNote }}</p>
 
-        <section class="roster-assignments">
-          <h3>{{ t('Current assignments', 'Missions en cours') }}</h3>
-          <p v-if="!selectedRider.missions.length">{{ t('No active assignments.', 'Aucune mission en cours.') }}</p>
-          <ul v-else>
-            <li v-for="mission in selectedRider.missions" :key="mission.id">
-              <button type="button" class="text-button" @click="emit('openMission', mission.id)">
-                {{ t('Open mission', 'Ouvrir la mission') }} {{ missionReference(mission) }}
-                <AdminIcon name="chevron_right" :size="15" />
-              </button>
-              <span>{{ label(missionStatuses, mission.status) }} · {{ label(missionModes, mission.deliveryMode) }}</span>
-              <span>{{ t('Order', 'Commande') }} {{ orderReference(mission) }} · {{ label(destinations, mission.destinationType) }}</span>
-              <time :datetime="mission.updatedAt">{{ dateLabel(mission.updatedAt) }}</time>
-            </li>
-          </ul>
+        <div class="roster-tabs" role="tablist" :aria-label="t('Rider monitoring', 'Suivi du livreur')" @focusout="resetTabFocus">
+          <button v-for="(item, index) in tabs" :id="tabId(item.id)" :key="item.id" class="roster-tab"
+            type="button" role="tab" :aria-controls="panelId(item.id)"
+            :aria-selected="tab === item.id" :tabindex="(focusedTab ?? tab) === item.id ? 0 : -1"
+            @focus="focusedTab = item.id" @keydown="moveTabFocus($event, index)" @click="tab = item.id">
+            {{ item.label }}
+          </button>
+        </div>
+
+        <div v-for="item in inactiveTabs" :id="panelId(item.id)" :key="item.id"
+          role="tabpanel" :aria-labelledby="tabId(item.id)" hidden />
+        <section :id="panelId(tab)" class="roster-tab-panel" role="tabpanel" :aria-labelledby="tabId(tab)" tabindex="0">
+          <template v-if="tab === 'overview'">
+            <dl class="roster-profile-info">
+              <div><dt>{{ t('Employment type', 'Statut professionnel') }}</dt><dd>{{ label(workforces, riderFilterValue(selectedRider.workforceType)) }}</dd></div>
+              <div><dt>{{ t('Vehicle', 'Véhicule') }}</dt><dd>{{ label(vehicles, riderFilterValue(selectedRider.vehicleType)) }}</dd></div>
+              <div><dt>{{ t('Completed missions', 'Missions terminées') }}</dt><dd>{{ count(selectedRider.completedMissionCount) }}</dd></div>
+            </dl>
+            <p v-if="selectedNote" class="roster-note">{{ selectedNote }}</p>
+
+            <section class="roster-assignments">
+              <h3>{{ t('Current assignments', 'Missions en cours') }}</h3>
+              <p v-if="!selectedRider.missions.length">{{ t('No active assignments.', 'Aucune mission en cours.') }}</p>
+              <ul v-else>
+                <li v-for="mission in selectedRider.missions" :key="mission.id">
+                  <button type="button" class="text-button" @click="emit('openMission', mission.id)">
+                    {{ t('Open mission', 'Ouvrir la mission') }} {{ missionReference(mission) }}
+                    <AdminIcon name="chevron_right" :size="15" />
+                  </button>
+                  <span>{{ label(missionStatuses, mission.status) }} · {{ label(missionModes, mission.deliveryMode) }}</span>
+                  <span>{{ t('Order', 'Commande') }} {{ orderReference(mission) }} · {{ label(destinations, mission.destinationType) }}</span>
+                  <time :datetime="mission.updatedAt">{{ dateLabel(mission.updatedAt) }}</time>
+                </li>
+              </ul>
+            </section>
+          </template>
+          <RiderMonitoringDetails v-else-if="tab === 'zones' || tab === 'device'" ref="monitoringDetails"
+            :view="tab" :courier-id="selectedRider.id" :request="request" :active="active !== false"
+            :vehicle="label(vehicles, riderFilterValue(selectedRider.vehicleType))" />
+          <div v-else class="roster-history-actions">
+            <button type="button" class="secondary" @click="emit('openRider', selectedRider, 'deliveries')">
+              <AdminIcon name="history" :size="16" />{{ t('Delivery history', 'Historique des livraisons') }}
+            </button>
+            <button type="button" class="secondary" @click="emit('openRider', selectedRider, 'pay')">
+              <AdminIcon name="payments" :size="16" />{{ t('Recorded pay', 'Rémunération enregistrée') }}
+            </button>
+          </div>
         </section>
 
         <div class="roster-actions">
           <button type="button" class="secondary" @click="emit('openRider', selectedRider, 'details')">
             {{ t('Rider details', 'Détails du livreur') }}
           </button>
-          <button type="button" class="secondary" @click="emit('openRider', selectedRider, 'availability')">
+          <button type="button" @click="emit('openRider', selectedRider, 'availability')">
             {{ t('Availability', 'Disponibilité') }}
-          </button>
-          <button type="button" class="text-button" @click="emit('openRider', selectedRider, 'deliveries')">
-            {{ t('Delivery history', 'Historique des livraisons') }}
-          </button>
-          <button type="button" class="text-button" @click="emit('openRider', selectedRider, 'pay')">
-            {{ t('Recorded pay', 'Rémunération enregistrée') }}
           </button>
         </div>
       </aside>
@@ -404,19 +474,56 @@ defineExpose({ refreshQuietly })
 .roster-summary-card span { display: flex; align-items: center; gap: 8px; }
 .roster-summary-card strong { font-size: 24px; font-variant-numeric: tabular-nums; line-height: 1.15; }
 .roster-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin-bottom: 16px; }
-.roster-filters label { flex: 1 1 150px; min-width: 0; gap: 4px; }
-.roster-filters .roster-search { flex-basis: 210px; }
+.roster-filters label { flex: 1 1 104px; min-width: 0; gap: 4px; }
+.roster-filters .roster-search { flex: 2 1 175px; }
 .roster-filters :is(input, select) { width: 100%; }
 .roster-clear { min-height: 38px; }
 .roster-layout { display: grid; align-items: start; gap: 16px; }
-.roster-directory, .roster-profile { min-width: 0; }
+.roster-list, .roster-profile { min-width: 0; }
 .roster-table-wrap:focus-visible { outline: 2px solid var(--dispatch-focus); outline-offset: 3px; }
 .roster-table-wrap table { min-width: 490px; }
 .roster-table-wrap th:last-child, .roster-count { text-align: end; font-variant-numeric: tabular-nums; }
 .roster-row { cursor: pointer; }
 .roster-rider-button { display: grid; gap: 2px; text-align: start; justify-content: start; }
 .roster-rider-button small { font-weight: 400; }
-.roster-profile .panel-heading > div { min-width: 0; overflow-wrap: anywhere; }
+.roster-profile .roster-profile-heading { align-items: flex-start; justify-content: space-between; gap: 8px; }
+.roster-identity { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.roster-identity-text { min-width: 0; overflow-wrap: anywhere; }
+.roster-avatar {
+  display: grid;
+  place-items: center;
+  flex: 0 0 36px;
+  height: 36px;
+  border-radius: 50%;
+  color: var(--green-ink);
+  background: var(--dispatch-attention);
+}
+.roster-statuses { display: flex; flex-wrap: wrap; gap: 4px; }
+.roster-tabs {
+  display: flex;
+  overflow-x: auto;
+  border-block-end: 1px solid var(--line);
+}
+.roster-tabs .roster-tab {
+  flex: 1 0 auto;
+  min-height: 36px;
+  padding: 5px 6px;
+  border: 0;
+  border-block-end: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+}
+.roster-tabs .roster-tab:hover { background: var(--dispatch-tint); color: var(--ink); }
+.roster-tabs .roster-tab[aria-selected='true'] {
+  border-block-end-color: var(--dispatch-row-marker);
+  color: var(--ink);
+  font-weight: 700;
+}
+.roster-tabs .roster-tab:focus-visible { outline-offset: -3px; }
+.roster-tab-panel { padding-block: 13px; }
+.roster-tab-panel:focus-visible { outline: 2px solid var(--dispatch-focus); outline-offset: -2px; }
 .roster-profile-info { margin: 0; display: grid; gap: 6px; }
 .roster-profile-info div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 3px 8px; }
 .roster-profile-info dt { color: var(--muted); }
@@ -424,7 +531,7 @@ defineExpose({ refreshQuietly })
 .roster-load-error { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .roster-load-error p { margin: 0; }
 .roster-note { margin: 12px 0 0; color: var(--ink-soft); }
-.roster-assignments { border-block: 1px solid var(--line); margin-block: 14px; padding-block: 12px; }
+.roster-assignments { border-block-start: 1px solid var(--line); margin-block-start: 12px; padding-block-start: 12px; }
 .roster-assignments h3 { margin: 0 0 6px; font-size: 14px; }
 .roster-assignments p { margin: 0; color: var(--muted); }
 .roster-assignments ul { list-style: none; padding: 0; margin: 0; }
@@ -432,12 +539,13 @@ defineExpose({ refreshQuietly })
 .roster-assignments li + li { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 6px; }
 .roster-assignments li button { justify-content: start; text-align: start; }
 .roster-assignments li :is(span, time) { color: var(--muted); font-size: 12px; }
-.roster-actions { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+.roster-actions, .roster-history-actions { display: flex; flex-wrap: wrap; gap: 6px 8px; }
+.roster-actions { padding-block-start: 10px; border-block-start: 1px solid var(--line); }
 @container (min-width: 670px) {
   .roster-summary { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @container (min-width: 875px) {
-  .roster-layout { grid-template-columns: minmax(0, 1fr) minmax(280px, 30%); }
+  .roster-layout { grid-template-columns: minmax(0, 1fr) minmax(320px, 35%); }
 }
 @media (min-height: 480px) {
   @container (min-width: 875px) {

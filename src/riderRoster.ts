@@ -31,6 +31,19 @@ export type RiderRosterRow = Record<string, unknown> & {
   completedMissionCount: number
 }
 
+export type RiderDeviceRegistration = {
+  platform: 'ANDROID' | 'IOS' | 'WEB'
+  appVersion?: string | null
+  lastRegisteredAt?: string | null
+}
+
+type RiderPickupZone = { id: string; name: string; enabled: boolean }
+
+export type RiderMonitor = {
+  pickupZones: RiderPickupZone[]
+  deviceRegistration?: RiderDeviceRegistration | null
+}
+
 export type RiderRosterFilters = {
   search: string
   dispatchStatus: DispatchStatus | ''
@@ -79,6 +92,28 @@ export async function readRiderRoster(request: AdminControlRequest): Promise<Rid
     throw new Error('Duplicate rider in the roster response.')
   }
   return result.riders
+}
+
+function isPickupZone(zone: unknown): zone is RiderPickupZone {
+  return isRecord(zone) && isText(zone.id) && isText(zone.name) && typeof zone.enabled === 'boolean'
+}
+
+function isDeviceRegistration(device: unknown): device is RiderDeviceRegistration {
+  return isRecord(device) &&
+    (device.platform === 'ANDROID' || device.platform === 'IOS' || device.platform === 'WEB') &&
+    isOptionalText(device.appVersion) &&
+    (device.lastRegisteredAt == null ||
+      (isText(device.lastRegisteredAt) && Number.isFinite(Date.parse(device.lastRegisteredAt))))
+}
+
+export async function readRiderMonitor(request: AdminControlRequest, courierId: string): Promise<RiderMonitor> {
+  const result = await request<unknown>(`/api/admin/web/rider-roster/${encodeURIComponent(courierId)}/monitor`)
+  if (!isRecord(result) || !Array.isArray(result.pickupZones) || !result.pickupZones.every(isPickupZone) ||
+      new Set(result.pickupZones.map(zone => zone.id)).size !== result.pickupZones.length ||
+      (result.deviceRegistration != null && !isDeviceRegistration(result.deviceRegistration))) {
+    throw new Error('Invalid rider monitor response.')
+  }
+  return { pickupZones: result.pickupZones, deviceRegistration: result.deviceRegistration }
 }
 
 function searchKey(value?: string | null) {
