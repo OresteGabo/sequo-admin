@@ -134,7 +134,8 @@ const server = http.createServer(async (req, res) => {
   }
   else if (url.pathname === "/api/admin/web/partner-applications/pending-counts")
     result = { RIDER: 0, VENDOR: 0, HUB: 0 };
-  else if (url.pathname === "/api/admin/web/couriers") result = [rider()];
+  else if (url.pathname === "/api/admin/web/rider-roster")
+    result = { riders: [{ ...rider(), dispatchStatus: "AVAILABLE", paused: false, missions: [], completedMissionCount: 0 }] };
   else if (url.pathname === "/api/references/resolve") {
     let raw = "";
     for await (const chunk of req) raw += chunk;
@@ -150,7 +151,7 @@ const server = http.createServer(async (req, res) => {
         ? [{ actorUserId: "admin-fixture", reason: firstIntent.reason }]
         : [],
     };
-  else if (url.pathname.endsWith("/workforce")) {
+  else if (url.pathname === "/api/admin/web/couriers/courier-fixture/workforce") {
     assert.equal(token, "Bearer fixture-access");
     assert.equal(req.method, "PUT");
     let raw = "";
@@ -237,11 +238,17 @@ const server = http.createServer(async (req, res) => {
       text,
     );
   }
-  async function waitForCourierReference(page) {
+  async function openRiderDetails(page) {
     await page.waitForFunction((reference) =>
-      document.querySelector('.action-form .reference-input input')?.value === reference,
+      document.querySelector('.roster-profile')?.textContent.includes(reference),
       {}, courierReference,
     );
+    const response = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === "/api/admin/web/couriers/courier-fixture" && response.ok(),
+    );
+    await clickText(page, ".roster-actions button", "Rider details");
+    await response;
+    await page.waitForSelector('.workspace-layer select[aria-label="Choose service action"]:enabled, .pending-action-tools');
   }
   async function checkSelectableRows(page, section, label, details) {
     await clickText(page, ".nav-button", section);
@@ -383,8 +390,7 @@ const server = http.createServer(async (req, res) => {
     await clickText(page, ".nav-button", "Livreurs");
     await page.waitForFunction(() =>
       document.querySelector(".page-heading h1")?.textContent?.trim() === "Livreurs" &&
-      document.body.innerText.includes("Gestion opérationnelle") &&
-      document.body.innerText.includes("Local fixture rider"),
+      document.querySelector(".roster-profile")?.textContent.includes("Local fixture rider"),
     );
     await page.click('.topbar button[lang="en"]');
     await page.waitForFunction(() =>
@@ -411,9 +417,8 @@ const server = http.createServer(async (req, res) => {
     await page.waitForFunction(() =>
       document.body.innerText.includes("Local fixture rider"),
     );
-    await clickText(page, ".resource-table button", "Manage");
-    await page.select('[aria-label="Choose service action"]', "workforce");
-    await waitForCourierReference(page);
+    await openRiderDetails(page);
+    await page.select('.workspace-layer select[aria-label="Choose service action"]', "workforce");
     await page.evaluate(() => {
       const field = [...document.querySelectorAll(".action-form label")]
         .find((label) => label.textContent.includes("Workforce"))
@@ -451,6 +456,7 @@ const server = http.createServer(async (req, res) => {
     assert.equal(writes, 1);
     assert.equal(applied, 1);
     await page.reload();
+    await openRiderDetails(page);
     await page.waitForSelector(".pending-action-tools");
     assert.equal(writes, 1, "Reload never replays a write");
     assert.ok(
@@ -459,11 +465,11 @@ const server = http.createServer(async (req, res) => {
         (fieldset) => fieldset.disabled,
       ),
     );
-    await clickText(page, ".pending-action-tools button", "Review exact retry");
+    await clickText(page, ".pending-action-tools button", "Review and retry the same action");
     await clickText(page, `${controlDialog} button`, "Confirm action");
     await page.waitForFunction(() =>
       document.body.innerText.includes(
-        "Action confirmed and current server records refreshed",
+        "Action confirmed. This record is up to date.",
       ),
     );
     assert.equal(writes, 2);
@@ -480,6 +486,8 @@ const server = http.createServer(async (req, res) => {
       ),
       "Completed action does not expose a repeated tap",
     );
+    await page.click(".workspace-layer-header button");
+    await page.waitForSelector(".workspace-layer", { hidden: true });
     await page.setViewport({ width: 390, height: 844 });
     await new Promise((resolve) => setTimeout(resolve, 300));
     assert.ok(
@@ -510,16 +518,15 @@ const server = http.createServer(async (req, res) => {
       path: "/tmp/sequo-admin-controls-desktop.png",
       fullPage: true,
     });
-    // A forbidden mutation retains a verified admin session and shows the server's denial.
+    // A forbidden mutation retains the verified session and shows the Admin permission message.
     const denied = await pageFor("fixture-access");
     await denied.waitForSelector(".sidebar");
     await clickText(denied, ".nav-button", "Riders");
     await denied.waitForFunction(() =>
       document.body.innerText.includes("Local fixture rider"),
     );
-    await clickText(denied, ".resource-table button", "Manage");
-    await denied.select('[aria-label="Choose service action"]', "workforce");
-    await waitForCourierReference(denied);
+    await openRiderDetails(denied);
+    await denied.select('.workspace-layer select[aria-label="Choose service action"]', "workforce");
     await denied.evaluate(() => {
       const field = [...document.querySelectorAll(".action-form label")]
         .find((label) => label.textContent.includes("Change reason"))
@@ -531,16 +538,15 @@ const server = http.createServer(async (req, res) => {
     deny = true;
     await clickText(denied, `${controlDialog} button`, "Confirm action");
     await denied.waitForFunction(() =>
-      document.body.innerText.includes("This role cannot change workforce"),
+      document.querySelector(".workspace-layer [role=alert]")?.textContent.includes("Your account does not have access to this action."),
     );
     assert.ok(await denied.$(".sidebar"));
+    assert.equal(writes, 3);
     assert.equal(applied, 1);
+    await denied.click(".workspace-layer-header button");
+    await denied.waitForSelector(".workspace-layer", { hidden: true });
     expired = true;
-    await clickText(
-      denied,
-      ".pending-action-tools button",
-      "Refresh server records",
-    );
+    await denied.click('[aria-label="Refresh workspace"]');
     await denied.waitForSelector(".auth-shell");
     assert.equal(await denied.$(".sidebar"), null);
     assert.equal(
