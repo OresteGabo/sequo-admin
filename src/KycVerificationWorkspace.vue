@@ -24,7 +24,7 @@ const props = defineProps<{
   actorId: string
   online: boolean
   payoutAccountsAvailable?: boolean
-  downloadRiderEvidence: (applicationId: string, attachment: RiderReviewAttachment) => Promise<Blob>
+  downloadEvidence: (applicationId: string, attachment: RiderReviewAttachment) => Promise<Blob>
 }>()
 const emit = defineEmits<{
   changed: [operation: PartnerOperation]
@@ -41,7 +41,7 @@ const pluralRoles: Record<PartnerKind, CopyPair> = {
   RIDER: ['Riders', 'Livreurs'], VENDOR: ['Vendors', 'Commerçants'], HUB: ['Relay hubs', 'Points relais'],
 }
 const modes: Record<KycMode, CopyPair> = {
-  IN_PERSON: ['In person', 'En personne'], IN_APP: ['In-app documents', 'Documents dans l’application'],
+  IN_PERSON: ['In person', 'En personne'], IN_APP: ['Online documents', 'Documents en ligne'],
   APPLICATION_ONLY: ['Application review', 'Examen de la candidature'],
 }
 const states: Record<KycState, CopyPair> = {
@@ -60,6 +60,7 @@ const actionLabels: Record<string, CopyPair> = {
   REJECT: ['Application declined', 'Candidature refusée'],
   REGISTER: ['Registration recorded', 'Inscription enregistrée'],
   VERIFY_IN_PERSON: ['Originals checked in person', 'Originaux vérifiés en personne'],
+  REQUEST_DOCUMENT_REPLACEMENT: ['Document replacement requested', 'Remplacement de document demandé'],
 }
 const tabs = computed(() => [
   { id: 'documents', label: t('Documents & checks', 'Documents et contrôles') },
@@ -96,7 +97,7 @@ let searchTimer: number | undefined
 const summary = computed(() => [
   { label: t('Pending review', 'À examiner'), count: queue.value?.counts.pending, icon: 'audit' },
   { label: t('In person', 'En personne'), count: queue.value?.counts.inPerson, icon: 'location_on' },
-  { label: t('In-app documents', 'Documents dans l’application'), count: queue.value?.counts.inApp, icon: 'inventory_2' },
+  { label: t('Online documents', 'Documents en ligne'), count: queue.value?.counts.inApp, icon: 'inventory_2' },
   { label: t('Approved today', 'Approuvées aujourd’hui'), count: queue.value?.counts.approvedToday, icon: 'check' },
 ])
 const selection = computed(() => queue.value?.applications.find(item => item.id === selectedId.value) ?? queue.value?.applications[0])
@@ -253,7 +254,7 @@ function searchNow() {
 
 function selectRole(kind: PartnerKind | '') {
   filters.kind = kind
-  if (kind && kind !== 'RIDER') {
+  if (kind && kind !== 'RIDER' && filters.mode === 'IN_PERSON') {
     filters.mode = ''
     filters.siteId = ''
   }
@@ -490,7 +491,7 @@ defineExpose({ loading, refreshQuietly, refreshVisibleApplications })
               </li>
             </ul>
             <RiderVerificationEvidence v-for="item in displayChecks" :key="item.id" :verification="item" :application-id="selection.id"
-              :state="selection.state" :download="downloadRiderEvidence" :disabled="!online" />
+              :state="selection.state" :download="downloadEvidence" :disabled="!online" />
             <template v-if="selectedDetail && !originalKinds.length && !displayChecks.length">
               <h3>{{ t('Submitted application', 'Candidature déposée') }}</h3>
               <dl class="kyc-facts">
@@ -507,8 +508,8 @@ defineExpose({ loading, refreshQuietly, refreshVisibleApplications })
               <p v-if="selectedDetail.kind === 'RIDER'" class="subtle">
                 {{ t('No verification photos are recorded for this application.', 'Aucune photo de vérification enregistrée pour cette candidature.') }}
               </p>
-              <PartnerApplicationChecks v-else class="kyc-application-checks" :kind="selectedDetail.kind" :state="selectedDetail.state"
-                :map-pin-url="hubMapUrl" :approved-pin-url="approvedHubPinUrl" />
+              <PartnerApplicationChecks v-else class="kyc-application-checks" :key="selectedDetail.id" :application="selectedDetail"
+                :download="downloadEvidence" :disabled="!online" :map-pin-url="hubMapUrl" :approved-pin-url="approvedHubPinUrl" />
             </template>
             <p v-if="awaitingInformation" class="status-pill warning">{{ t('Awaiting applicant response', 'Réponse de la personne candidate en attente') }}</p>
             <p v-if="latestDecision" class="subtle">{{ latestDecision }}</p>
@@ -527,6 +528,10 @@ defineExpose({ loading, refreshQuietly, refreshVisibleApplications })
                 {{ t('Review the requested rider evidence or record an in-person originals check, according to the selected method.', 'Examinez les justificatifs demandés ou enregistrez le contrôle des originaux sur place, selon le mode choisi.') }}
               </li>
               <li v-if="selection.kind === 'RIDER'">{{ t('Payout account verification is handled separately after rider approval.', 'Le compte de versement est vérifié séparément après l’approbation du livreur.') }}</li>
+              <li v-if="selectedDetail?.documentReview?.required">
+                {{ t('Review the required documents before approving the application.',
+                  'Examinez les documents requis avant d’approuver la candidature.') }}
+              </li>
               <li>{{ t('Record a reason when approving or declining the application.', 'Enregistrez un motif lors de l’approbation ou du refus.') }}</li>
             </ul>
           </template>
@@ -563,7 +568,7 @@ defineExpose({ loading, refreshQuietly, refreshVisibleApplications })
 
     <KycVisitLookup ref="visitLookup" :online="online" :lookup="reference => findRiderVisit(request, reference)" @found="openReview" />
     <PartnerOnboardingPanel :key="`${actorId}:${dialogKind}`" ref="reviewPanel" :kind="dialogKind" :actor-id="actorId"
-      :request="request" :download-rider-evidence="downloadRiderEvidence"
+      :request="request" :download-evidence="downloadEvidence"
       @changed="decisionRecorded" @manage="manageApplication" @review-updated="reviewUpdated" />
   </div>
 </template>

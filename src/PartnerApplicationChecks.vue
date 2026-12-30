@@ -1,19 +1,33 @@
 <script setup lang="ts">
 import AdminIcon from './AdminIcon.vue'
+import PartnerDocumentReview from './PartnerDocumentReview.vue'
 import { t } from './adminLocale'
-import type { PartnerApplication, PartnerKind } from './partnerOnboarding'
+import type { AdminControlRequest } from './adminControls'
+import type { PartnerApplication, RiderReviewAttachment } from './partnerOnboarding'
 
 defineProps<{
-  kind: Exclude<PartnerKind, 'RIDER'>
-  state: PartnerApplication['state']
+  application: PartnerApplication
+  download: (applicationId: string, attachment: RiderReviewAttachment) => Promise<Blob>
+  request?: AdminControlRequest
+  disabled?: boolean
+  refreshing?: boolean
   mapPinUrl?: string | null
   approvedPinUrl?: string | null
+}>()
+const emit = defineEmits<{
+  saved: [application: PartnerApplication]
+  working: [busy: boolean]
+  unconfirmed: [value: boolean]
+  refresh: []
 }>()
 </script>
 
 <template>
   <section class="partner-application-checks" :aria-label="t('Documents and verification', 'Documents et vérification')">
     <h4>{{ t('Documents and verification', 'Documents et vérification') }}</h4>
+    <PartnerDocumentReview v-if="application.documentReview" :key="application.id" :application="application" :download="download"
+      :request="request" :disabled="disabled" :refreshing="refreshing" @saved="emit('saved', $event)" @working="emit('working', $event)"
+      @unconfirmed="emit('unconfirmed', $event)" @refresh="emit('refresh')" />
     <ul class="partner-check-list">
       <li>
         <span class="partner-check-icon" aria-hidden="true"><AdminIcon name="badge" :size="19" /></span>
@@ -22,7 +36,7 @@ defineProps<{
           <p>{{ t('Check the submitted name and contact details.', 'Vérifiez le nom et les coordonnées déclarées.') }}</p>
         </div>
       </li>
-      <li v-if="kind === 'VENDOR'">
+      <li v-if="application.kind === 'VENDOR'">
         <span class="partner-check-icon" aria-hidden="true"><AdminIcon name="storefront" :size="19" /></span>
         <div>
           <strong>{{ t('Shop and pickup area', 'Commerce et zone de retrait') }}</strong>
@@ -41,14 +55,14 @@ defineProps<{
             <AdminIcon name="external" :size="14" aria-hidden="true" />
           </a>
           <p v-else class="partner-pin-note">
-            {{ state === 'PENDING'
+            {{ application.state === 'PENDING'
               ? t('No map pin was submitted. Add one during approval.', 'Aucun repère n’a été fourni. Ajoutez-en un lors de l’approbation.')
               : t('No map pin was submitted.', 'Aucun repère n’a été fourni.') }}
           </p>
         </div>
       </li>
     </ul>
-    <p class="partner-check-note">
+    <p v-if="!application.documentReview" class="partner-check-note">
       <AdminIcon name="info" :size="16" aria-hidden="true" />
       {{ t('No verification documents were uploaded with this application.',
         'Aucun justificatif n’a été téléversé avec cette candidature.') }}

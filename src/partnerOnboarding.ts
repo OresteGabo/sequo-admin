@@ -22,6 +22,22 @@ export type RiderReviewRequest = {
   attachments: RiderReviewAttachment[]
   requiredPhotoKinds?: RiderVerificationPhotoKind[]
 }
+const partnerDocumentKinds = ['IDENTITY_PHOTO', 'BUSINESS_REGISTRATION', 'PICKUP_SITE_PROOF', 'OPERATOR_IDENTITY', 'SITE_AUTHORIZATION', 'RELAY_SITE_PHOTO'] as const
+const partnerDocumentStates = ['MISSING', 'RECEIVED', 'REPLACEMENT_REQUESTED'] as const
+export type PartnerDocumentKind = typeof partnerDocumentKinds[number]
+export type PartnerDocument = {
+  kind: PartnerDocumentKind
+  state: typeof partnerDocumentStates[number]
+  revision: string
+  attachment?: RiderReviewAttachment | null
+  replacementReason?: string | null
+  canRequestReplacement: boolean
+}
+export type PartnerDocumentReplacementIntent = {
+  message: string
+  expectedApplicationUpdatedAt: string
+  idempotencyKey: string
+}
 export type PartnerApplication = {
   id: string
   kind: PartnerKind
@@ -37,6 +53,7 @@ export type PartnerApplication = {
   reviewRequests?: RiderReviewRequest[]
   canRequestInformation?: boolean
   verification?: RiderVerification | null
+  documentReview?: { required: boolean; documents: PartnerDocument[] } | null
 }
 export type PartnerIntent = { actorId: string; kind: PartnerKind; action: 'REGISTER' | 'APPROVE' | 'REJECT'; applicationId: string | null; body: { details?: PartnerDetails; expectedUserUpdatedAt?: string | null; expectedApplicationUpdatedAt?: string; workforceType?: string; reason: string; decisionMessage?: string; idempotencyKey: string } }
 export type RiderInformationIntent = {
@@ -47,6 +64,7 @@ export type RiderInformationIntent = {
 }
 
 export const riderReviewMessageLimit = 1000
+export const partnerDocumentReplacementLimit = 1000
 const riderReviewMaxFileBytes = 5 * 1024 * 1024
 const riderReviewFileExtensions: Readonly<Record<string, string>> = {
   'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png',
@@ -54,10 +72,46 @@ const riderReviewFileExtensions: Readonly<Record<string, string>> = {
 
 export function checkedPartnerApplication(data: PartnerApplication, id: string, kind: PartnerKind): PartnerApplication {
   if (data?.id !== id || data.kind !== kind || !Array.isArray(data.history) || !data.updatedAt ||
-      (data.reviewRequests !== undefined && !Array.isArray(data.reviewRequests))) {
+      (data.reviewRequests !== undefined && !Array.isArray(data.reviewRequests)) ||
+      (data.documentReview != null && (!Array.isArray(data.documentReview.documents) ||
+        data.documentReview.documents.some(document => !document || !partnerDocumentKinds.includes(document.kind) ||
+          !partnerDocumentStates.includes(document.state) || typeof document.revision !== 'string')))) {
     throw new AdminDisplayError('The application could not be verified.', 'Impossible de vérifier la candidature.')
   }
   return data
+}
+
+export function partnerDocumentsAwaitingApproval(application: PartnerApplication | null): boolean {
+  const review = application?.documentReview
+  return application?.state === 'PENDING' && Boolean(review?.required &&
+    (!review.documents.length || review.documents.some(document => document.state !== 'RECEIVED')))
+}
+
+export function partnerDocumentReplacementIntent(application: PartnerApplication, kind: PartnerDocumentKind, message: string,
+  key: string): PartnerDocumentReplacementIntent {
+  const document = application.documentReview?.documents.find(item => item.kind === kind)
+  if (application.kind === 'RIDER' || application.state !== 'PENDING' || document?.state !== 'RECEIVED' || !document.canRequestReplacement) {
+    throw new AdminDisplayError('Refresh the application before requesting a replacement.', 'Actualisez la candidature avant de demander un remplacement.')
+  }
+  const cleanMessage = message.replace(/[\r\n\t]+/g, ' ').trim()
+  if (!cleanMessage || cleanMessage.length > partnerDocumentReplacementLimit) {
+    throw new AdminDisplayError('Enter up to 1,000 characters for the applicant.', 'Indiquez un message de 1 000 caractères maximum pour la personne candidate.')
+  }
+  return Object.freeze({ message: cleanMessage, expectedApplicationUpdatedAt: application.updatedAt, idempotencyKey: key })
+}
+
+export async function requestPartnerDocumentReplacement(request: AdminControlRequest, application: PartnerApplication,
+  kind: PartnerDocumentKind, intent: PartnerDocumentReplacementIntent): Promise<PartnerApplication> {
+  const path = `/api/admin/web/partner-applications/${encodeURIComponent(application.id)}/documents/${encodeURIComponent(kind)}/request-replacement`
+  const updated = checkedPartnerApplication(await request<PartnerApplication>(path, true, 'POST', intent), application.id, application.kind)
+  const document = updated.documentReview?.documents.find(item => item.kind === kind)
+  const requestRecorded = document?.state === 'REPLACEMENT_REQUESTED' && document.replacementReason === intent.message
+  const alreadyReplaced = document?.state === 'RECEIVED' && updated.updatedAt !== intent.expectedApplicationUpdatedAt
+  if (!requestRecorded && !alreadyReplaced) {
+    throw new AdminDisplayError('The replacement request could not be confirmed. Retry the same request.',
+      'La demande de remplacement n’a pas pu être confirmée. Réessayez la même demande.')
+  }
+  return updated
 }
 
 export function riderInformationIntent(application: PartnerApplication, message: string, attachmentRequired: boolean, key: string): RiderInformationIntent {

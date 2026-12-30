@@ -5,7 +5,8 @@ import { computed } from 'vue'
 import { displayAdminError } from '../src/adminErrors.ts'
 import { adminLanguage, setAdminLanguage } from '../src/adminLocale.ts'
 import {
- blankPartnerDraft, draftFromDetails, parsePartnerMapPin, partnerDetails, partnerMapPinUrl,
+ blankPartnerDraft, draftFromDetails, parsePartnerMapPin, partnerDetails, partnerDocumentReplacementIntent,
+ partnerDocumentsAwaitingApproval, partnerMapPinUrl, requestPartnerDocumentReplacement,
  partnerRejectionEmailMessage, preparePartnerIntent, restorePartnerIntent, sendPartnerIntent, verifyPartnerOperation,
  readRiderReviewAttachment, requestRiderInformation, riderInformationIntent, riderReviewAttachmentUrl, riderReviewDownloadName,
 } from '../src/partnerOnboarding.ts'
@@ -31,6 +32,30 @@ test('signed-in Rider approval accepts missing locality while preserving legacy 
  assert.throws(() => partnerDetails('RIDER', draftFromDetails(withoutAddress)))
  assert.throws(() => partnerDetails('RIDER', draftFromDetails(withoutAddress), '', {...application, signedInRiderApplicant:false}))
  assert.throws(() => partnerDetails('VENDOR', {...draftFromDetails(withoutAddress), businessName:'Shop'}, '', application))
+})
+test('partner evidence blocks approval only for incomplete required document reviews', async () => {
+ const document = {kind:'BUSINESS_REGISTRATION', state:'RECEIVED', revision:'document-v1', canRequestReplacement:true}
+ const application = {id:applicationId, kind:'VENDOR', state:'PENDING', updatedAt:'2026-12-30T12:30:00Z', history:[],
+  documentReview:{required:true, documents:[document]}}
+ const intent = partnerDocumentReplacementIntent(application, 'BUSINESS_REGISTRATION', '  Retake the photo.  ', key)
+ assert.deepEqual(intent, {message:'Retake the photo.', expectedApplicationUpdatedAt:application.updatedAt, idempotencyKey:key})
+ assert.equal(partnerDocumentsAwaitingApproval(application), false)
+ assert.equal(partnerDocumentsAwaitingApproval({...application, documentReview:null}), false)
+ const requested = {...application, updatedAt:'2026-12-30T12:35:00Z', documentReview:{required:true,
+  documents:[{...document,state:'REPLACEMENT_REQUESTED', replacementReason:intent.message, canRequestReplacement:false}]}}
+ assert.equal(partnerDocumentsAwaitingApproval(requested), true)
+ assert.throws(() => partnerDocumentReplacementIntent(requested, document.kind, intent.message, key))
+ assert.throws(() => partnerDocumentReplacementIntent({...application,state:'APPROVED'}, document.kind, intent.message, key))
+ assert.throws(() => partnerDocumentReplacementIntent({...application,kind:'RIDER'}, document.kind, intent.message, key))
+ assert.throws(() => partnerDocumentReplacementIntent(application, document.kind, '   ', key))
+ assert.equal(await requestPartnerDocumentReplacement(async (path,retry,method,body) => {
+  assert.equal(path, `/api/admin/web/partner-applications/${applicationId}/documents/BUSINESS_REGISTRATION/request-replacement`)
+  assert.equal(method, 'POST')
+  assert.equal(retry, true)
+  assert.deepEqual(body, intent)
+  return requested
+ }, application, document.kind, intent), requested)
+ await assert.rejects(requestPartnerDocumentReplacement(async () => application, application, document.kind, intent))
 })
 test('merchant approval accepts an address without a pin and preserves a location the applicant supplied', () => {
  const merchant = {...draft(), businessName:'Fixture shop'}

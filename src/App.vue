@@ -1558,8 +1558,8 @@ async function fetchRiderReviewAttachment(applicationId: string, attachment: Rid
     response => readRiderReviewAttachment(response, attachment), attachment.contentType);
 }
 
-async function downloadRiderEvidence(applicationId: string, attachment: RiderReviewAttachment): Promise<Blob> {
-  if (!partnerReviewerId.value || (partnerEntry.value?.kind !== 'RIDER' && activeSection.value !== 'kyc-verification')) {
+async function downloadPartnerEvidence(applicationId: string, attachment: RiderReviewAttachment): Promise<Blob> {
+  if (!partnerReviewerId.value || (!partnerEntry.value && activeSection.value !== 'kyc-verification')) {
     throw new AdminRequestError(403);
   }
   return fetchRiderReviewAttachment(applicationId, attachment);
@@ -3887,7 +3887,7 @@ function onWorkspaceLocation() {
           <template v-else-if="active.id === 'kyc-verification'">
             <KycVerificationWorkspace v-if="partnerReviewerId" ref="kycWorkspace" :key="partnerReviewerId"
               :request="apiRequest" :actor-id="partnerReviewerId" :online="browserOnline"
-              :download-rider-evidence="downloadRiderEvidence"
+              :download-evidence="downloadPartnerEvidence"
               :payout-accounts-available="supportsWorkspaceFeature('rider-payout-accounts')"
               @changed="onPartnerOnboardingChanged" @manage="openKycPartnerSettings" @open-accounts="openKycAccounts" />
             <AdminPermissionNotice v-else>
@@ -4218,7 +4218,7 @@ function onWorkspaceLocation() {
             :pending-count="pendingApplicationCount(partnerEntry.kind)"
             :request="apiRequest"
             :actor-id="partnerReviewerId"
-            :download-rider-evidence="downloadRiderEvidence"
+            :download-evidence="downloadPartnerEvidence"
             @changed="onPartnerOnboardingChanged"
             @review-updated="onPartnerReviewUpdated"
             @manage="openPartnerSettings"

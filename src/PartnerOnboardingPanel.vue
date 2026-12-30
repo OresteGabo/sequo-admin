@@ -11,13 +11,13 @@ import type { AdminControlRequest } from './adminControls'
 import { formatAdminDateTime, t } from './adminLocale'
 import {
   blankPartnerDraft, checkedPartnerApplication, draftFromDetails, partnerDetails, partnerRejectionEmailMessage as rejectionEmailMessage,
-  parsePartnerMapPin, partnerMapPinUrl, preparePartnerIntent, restorePartnerIntent, riderReviewMessageLimit, sendPartnerIntent, verifyPartnerOperation,
+  parsePartnerMapPin, partnerDocumentsAwaitingApproval, partnerMapPinUrl, preparePartnerIntent, restorePartnerIntent, riderReviewMessageLimit, sendPartnerIntent, verifyPartnerOperation,
   type PartnerApplication, type PartnerIntent, type PartnerKind, type PartnerOperation, type PartnerPreview, type RiderReviewAttachment,
 } from './partnerOnboarding'
 
 const props = defineProps<{
   kind: PartnerKind; request: AdminControlRequest; actorId: string; pendingCount?: number
-  downloadRiderEvidence: (applicationId: string, attachment: RiderReviewAttachment) => Promise<Blob>
+  downloadEvidence: (applicationId: string, attachment: RiderReviewAttachment) => Promise<Blob>
 }>()
 const emit = defineEmits<{
   changed: [operation: PartnerOperation]
@@ -54,6 +54,7 @@ const actionLabels: Readonly<Record<string, readonly [string, string]>> = {
   REJECT: ['Declined', 'Candidature refusée'],
   REGISTER: ['Registered', 'Inscription enregistrée'],
   VERIFY_IN_PERSON: ['Originals checked in person', 'Originaux vérifiés en personne'],
+  REQUEST_DOCUMENT_REPLACEMENT: ['Document replacement requested', 'Remplacement de document demandé'],
 }
 const declineReasonLimit = 240
 const copyApplicationLabel = computed(() => t('Copy application ID', 'Copier l’identifiant de la candidature'))
@@ -89,7 +90,7 @@ const selectedVisitCode = computed(() => {
 })
 const applicationDetailStatus = ref<'idle' | 'loading' | 'ready' | 'failed'>('idle')
 const applicationDetailLoaded = ref(false)
-const riderRequestUnconfirmed = ref(false)
+const reviewRequestUnconfirmed = ref(false)
 const applicationDetailReady = computed(() => selected.value === null || applicationDetailStatus.value === 'ready')
 const awaitingRiderResponse = computed(() => selected.value?.kind === 'RIDER' && selected.value.state === 'PENDING' &&
   selected.value.reviewRequests?.some(item => !item.respondedAt))
@@ -146,7 +147,9 @@ const applicationSheet = computed(() =>
   (mode.value === 'APPLICATIONS' && step.value !== 'QUEUE') ||
   Boolean(pending.value?.applicationId || result.value?.applicationId),
 )
-const decisionUnavailable = computed(() => locked.value || !applicationDetailReady.value || riderRequestUnconfirmed.value)
+const decisionUnavailable = computed(() => locked.value || !applicationDetailReady.value || reviewRequestUnconfirmed.value)
+const awaitingPartnerDocuments = computed(() => partnerDocumentsAwaitingApproval(selected.value))
+const approvalWaitingForApplicant = computed(() => awaitingRiderResponse.value || awaitingPartnerDocuments.value)
 const applicantEmail = computed(() => selected.value?.details.email?.trim() || null)
 const signedInRiderApplicant = computed(() => selected.value?.kind === 'RIDER' && selected.value.signedInRiderApplicant === true)
 const reviewingApplication = computed(() => mode.value === 'APPLICATIONS' && selected.value !== null)
@@ -245,15 +248,17 @@ async function readApplicationDetail() {
   }
 }
 
-function applyRiderReviewAction(application: PartnerApplication, action: 'information' | 'in-person') {
-  if (!dialogOpen.value || selected.value?.kind !== 'RIDER' || selected.value.id !== application.id) return
+function applyApplicationReviewAction(application: PartnerApplication, action: 'information' | 'in-person' | 'replacement') {
+  if (!dialogOpen.value || selected.value?.kind !== application.kind || selected.value.id !== application.id) return
   selected.value = application
   scannedVisit.value = undefined
   queueNeedsRefresh = true
   emit('reviewUpdated', application)
   notice.value = () => action === 'in-person'
     ? t('Originals check recorded. Review the application to make a decision.', 'Vérification des originaux enregistrée. Examinez la candidature pour prendre une décision.')
-    : t('Information request recorded.', 'Demande de complément enregistrée.')
+    : action === 'replacement'
+      ? t('Replacement request recorded.', 'Demande de remplacement enregistrée.')
+      : t('Information request recorded.', 'Demande de complément enregistrée.')
 }
 
 async function refreshVisibleApplications(kinds: readonly PartnerKind[]) {
@@ -309,7 +314,7 @@ function chooseMode(next: typeof mode.value) {
   scannedVisit.value = undefined
   applicationDetailStatus.value = 'idle'
   applicationDetailLoaded.value = false
-  riderRequestUnconfirmed.value = false
+  reviewRequestUnconfirmed.value = false
   result.value = null
   notice.value = null
   error.value = null
@@ -369,7 +374,7 @@ function reviewApplication(application: PartnerApplication, visitCode?: string) 
   reviewChanged.value = false
   applicationDetailStatus.value = 'idle'
   applicationDetailLoaded.value = false
-  riderRequestUnconfirmed.value = false
+  reviewRequestUnconfirmed.value = false
   clearDraft()
   void refreshApplicationDetail()
   void focusView()
@@ -380,7 +385,7 @@ async function refreshApplicationDetail() {
 }
 function showDecision(next: 'APPROVE' | 'DECLINE') {
   if (decisionUnavailable.value || selected.value?.state !== 'PENDING' ||
-      (next === 'APPROVE' && awaitingRiderResponse.value)) return
+      (next === 'APPROVE' && approvalWaitingForApplicant.value)) return
   error.value = null
   reason.value = ''
   decisionMessage.value = ''
@@ -398,7 +403,7 @@ function returnToQueue(later = false) {
   scannedVisit.value = undefined
   applicationDetailStatus.value = 'idle'
   applicationDetailLoaded.value = false
-  riderRequestUnconfirmed.value = false
+  reviewRequestUnconfirmed.value = false
   step.value = 'QUEUE'
   error.value = null
   clearDraft()
@@ -414,7 +419,7 @@ function returnToQueue(later = false) {
   void focusView()
 }
 async function review() {
-  if (locked.value || reviewChanged.value || (reviewingApplication.value && (!applicationDetailReady.value || awaitingRiderResponse.value))) return
+  if (locked.value || reviewChanged.value || (reviewingApplication.value && (!applicationDetailReady.value || approvalWaitingForApplicant.value))) return
   error.value = null
   notice.value = null
   const current = generation
@@ -597,7 +602,7 @@ watch(() => [props.actorId, props.kind], () => {
   applicationOpenedByCaller.value = false
   applicationDetailStatus.value = 'idle'
   applicationDetailLoaded.value = false
-  riderRequestUnconfirmed.value = false
+  reviewRequestUnconfirmed.value = false
   mode.value = 'DIRECT'
   step.value = 'QUEUE'
   state.value = 'PENDING'
@@ -866,16 +871,23 @@ defineExpose({ open, openApplication, busy, refreshVisibleApplications })
       <p v-if="applicationDetailStatus === 'loading' && !applicationDetailLoaded" role="status" class="subtle">
         {{ t('Loading application details…', 'Chargement du dossier de candidature…') }}
       </p>
-      <PartnerApplicationChecks v-if="kind !== 'RIDER' && applicationDetailLoaded" :kind="kind" :state="selected.state"
-        :map-pin-url="applicationPinUrl" :approved-pin-url="approvedPinUrl" />
+      <PartnerApplicationChecks v-if="dialogOpen && kind !== 'RIDER' && applicationDetailLoaded" :key="selected.id" :application="selected"
+        :download="downloadEvidence" :request="request" :disabled="locked || !applicationDetailReady"
+        :refreshing="applicationDetailStatus === 'loading'" :map-pin-url="applicationPinUrl" :approved-pin-url="approvedPinUrl"
+        @working="busy = $event" @unconfirmed="reviewRequestUnconfirmed = $event"
+        @saved="applyApplicationReviewAction($event, 'replacement')" @refresh="refreshApplicationDetail" />
+      <p v-if="awaitingPartnerDocuments && applicationDetailLoaded" class="subtle">
+        {{ t('Approval is available once the required documents are received.',
+          'L’approbation est possible une fois les documents requis reçus.') }}
+      </p>
       <template v-if="kind === 'RIDER'">
         <div v-if="dialogOpen && applicationDetailLoaded && selected.reviewRequests !== undefined &&
           (signedInRiderApplicant || selected.canRequestInformation || selected.reviewRequests.length)" class="rider-application-evidence">
           <RiderApplicationReview :key="selected.id" ref="riderApplicationReview" compact
-            :application="selected" :request="request" :download="downloadRiderEvidence" :visit-code="selectedVisitCode"
+            :application="selected" :request="request" :download="downloadEvidence" :visit-code="selectedVisitCode"
             :disabled="locked || !applicationDetailReady" :refreshing="applicationDetailStatus === 'loading'"
-            @working="busy = $event" @unconfirmed="riderRequestUnconfirmed = $event"
-            @saved="applyRiderReviewAction($event, 'information')" @verified="applyRiderReviewAction($event, 'in-person')"
+            @working="busy = $event" @unconfirmed="reviewRequestUnconfirmed = $event"
+            @saved="applyApplicationReviewAction($event, 'information')" @verified="applyApplicationReviewAction($event, 'in-person')"
             @refresh="refreshApplicationDetail" />
         </div>
         <p v-if="awaitingRiderResponse" class="subtle">
@@ -908,7 +920,7 @@ defineExpose({ open, openApplication, busy, refreshVisibleApplications })
           <button type="button" class="secondary partner-sheet-decline" :disabled="decisionUnavailable" @click="showDecision('DECLINE')">
             {{ t('Decline application', 'Refuser la candidature') }}
           </button>
-          <button type="button" class="partner-sheet-approve" :disabled="decisionUnavailable || awaitingRiderResponse" @click="showDecision('APPROVE')">
+          <button type="button" class="partner-sheet-approve" :disabled="decisionUnavailable || approvalWaitingForApplicant" @click="showDecision('APPROVE')">
             <AdminIcon name="check" :size="17" />{{ t('Approve application', 'Approuver la candidature') }}
           </button>
         </template>
