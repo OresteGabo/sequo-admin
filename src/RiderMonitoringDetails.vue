@@ -115,14 +115,15 @@ defineExpose({ refresh })
       </section>
       <section>
         <h3>{{ t('Offline queue & sync', 'File hors ligne et synchronisation') }}</h3>
-        <p class="queue-state">{{ t('Queue and sync status unavailable.', 'État de la file et de la synchronisation indisponible.') }}</p>
+        <p class="queue-state"><AdminIcon name="info" :size="15" />{{ t('Queue and sync status unavailable.', 'État de la file et de la synchronisation indisponible.') }}</p>
       </section>
     </template>
   </div>
 </template>
 
 <style scoped>
-.rider-monitor { display: grid; gap: 14px; }
+.rider-monitor { display: grid; gap: 12px; }
+.rider-monitor section + section { border-block-start: 1px solid var(--line); padding-block-start: 10px; }
 .rider-monitor h3 { margin: 0 0 7px; color: var(--ink); font-size: 13px; }
 .rider-monitor p { margin: 0; color: var(--muted); }
 .rider-monitor .error-text { color: var(--red); }
@@ -135,5 +136,13 @@ defineExpose({ refresh })
 .device-facts > div:last-child { grid-column: 1 / -1; }
 .device-facts dt { display: flex; align-items: center; gap: 5px; color: var(--muted); }
 .device-facts dd { margin: 3px 0 0 20px; color: var(--ink); overflow-wrap: anywhere; }
-.queue-state { padding: 8px 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface-soft); }
+.queue-state {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-soft);
+}
 </style>

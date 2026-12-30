@@ -318,25 +318,26 @@ defineExpose({ refreshQuietly })
           <p v-else-if="loaded && !visibleRiders.length" role="status">{{ t('No riders match these filters.', 'Aucun livreur ne correspond à ces filtres.') }}</p>
 
           <div v-if="visibleRiders.length" class="resource-table-wrap roster-table-wrap" role="region" :aria-labelledby="rosterHeadingId" tabindex="0">
-            <table class="resource-table" :aria-labelledby="rosterHeadingId">
-              <thead>
-                <tr>
-                  <th scope="col">{{ t('Rider', 'Livreur') }}</th>
-                  <th scope="col">{{ t('Vehicle / employment type', 'Véhicule / statut professionnel') }}</th>
-                  <th scope="col">{{ t('Assignment', 'Mission') }}</th>
-                  <th scope="col">{{ t('Assignment status', 'Statut d’affectation') }}</th>
-                  <th scope="col">{{ t('Completed', 'Terminées') }}</th>
+            <table class="resource-table" role="table" :aria-labelledby="rosterHeadingId">
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th scope="col" role="columnheader">{{ t('Rider', 'Livreur') }}</th>
+                  <th scope="col" role="columnheader">{{ t('Vehicle / employment type', 'Véhicule / statut professionnel') }}</th>
+                  <th scope="col" role="columnheader">{{ t('Assignment', 'Mission') }}</th>
+                  <th scope="col" role="columnheader">{{ t('Assignment status', 'Statut d’affectation') }}</th>
+                  <th scope="col" role="columnheader">{{ t('Completed', 'Terminées') }}</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody role="rowgroup">
                 <tr
                   v-for="rider in visibleRiders"
                   :key="rider.id"
                   class="roster-row"
                   :class="{ 'row-selected': selectedRider?.id === rider.id }"
+                  role="row"
                   @click="selectedId = rider.id; revealStackedRecord($event)"
                 >
-                  <td>
+                  <td role="cell">
                     <button
                       class="text-button roster-rider-button"
                       type="button"
@@ -346,11 +347,12 @@ defineExpose({ refreshQuietly })
                       <small>{{ riderReference(rider) }}</small>
                     </button>
                   </td>
-                  <td>
+                  <td role="cell">
                     {{ label(vehicles, riderFilterValue(rider.vehicleType)) }}
                     <small>{{ label(workforces, riderFilterValue(rider.workforceType)) }}</small>
                   </td>
-                  <td>
+                  <td role="cell" class="roster-mission">
+                    <span class="roster-field-label" aria-hidden="true">{{ t('Assignment', 'Mission') }}</span>
                     <template v-if="rider.missions[0]">
                       {{ missionReference(rider.missions[0]) }}
                       <small v-if="rider.missions.length > 1">
@@ -360,8 +362,11 @@ defineExpose({ refreshQuietly })
                     </template>
                     <template v-else>—</template>
                   </td>
-                  <td><span class="status-pill" :class="states[rider.dispatchStatus].tone">{{ stateLabel(rider.dispatchStatus) }}</span></td>
-                  <td class="roster-count">{{ count(rider.completedMissionCount) }}</td>
+                  <td role="cell" class="roster-state"><span class="status-pill" :class="states[rider.dispatchStatus].tone">{{ stateLabel(rider.dispatchStatus) }}</span></td>
+                  <td role="cell" class="roster-count">
+                    <span class="roster-field-label" aria-hidden="true">{{ t('Completed', 'Terminées') }}</span>
+                    {{ count(rider.completedMissionCount) }}
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -455,46 +460,66 @@ defineExpose({ refreshQuietly })
 </template>
 
 <style scoped>
-.rider-roster { container-type: inline-size; }
+.rider-roster { container-type: inline-size; --roster-panel-padding: 14px; }
 .roster-summary {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  margin-bottom: 16px;
+  gap: 10px;
+  margin-bottom: 14px;
 }
 .roster-summary .roster-summary-card {
   display: grid;
   justify-content: start;
+  justify-items: start;
   align-content: space-between;
-  min-height: 84px;
-  padding: 10px 14px;
+  gap: 8px;
+  min-height: 74px;
+  padding: 9px 13px;
   border-color: var(--line);
-  border-radius: 3px;
+  border-radius: 6px;
   color: var(--ink);
   text-align: start;
+  font-weight: 550;
 }
 .roster-summary .roster-summary-card[aria-pressed='true'] {
   background: var(--dispatch-attention);
   border-color: var(--dispatch-row-marker);
 }
-.roster-summary-card span { display: flex; align-items: center; gap: 8px; }
-.roster-summary-card strong { font-size: 24px; font-variant-numeric: tabular-nums; line-height: 1.15; }
-.roster-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin-bottom: 16px; }
-.roster-filters label { flex: 1 1 104px; min-width: 0; gap: 4px; }
-.roster-filters .roster-search { flex: 2 1 175px; }
-.roster-filters :is(input, select) { width: 100%; }
-.roster-clear { min-height: 38px; }
-.roster-layout { display: grid; align-items: start; gap: 16px; }
+.roster-summary-card span { display: flex; align-items: center; gap: 7px; }
+.roster-summary-card strong { font-size: 23px; font-variant-numeric: tabular-nums; line-height: 1.15; }
+.roster-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 9px; margin-bottom: 13px; }
+.roster-filters label { flex: 1 1 104px; min-width: 0; gap: 4px; font-weight: 550; }
+.roster-filters .roster-search { flex: 3 1 185px; }
+.roster-filters :is(input, select) { width: 100%; font-weight: 450; padding-block: 6px; min-height: 34px; }
+.roster-clear { min-height: 34px; }
+.roster-layout { display: grid; align-items: start; gap: 14px; }
 .roster-list, .roster-profile { min-width: 0; }
+.rider-roster :is(.roster-directory, .roster-profile) {
+  padding: var(--roster-panel-padding);
+  border-radius: var(--dispatch-panel-radius);
+  box-shadow: var(--dispatch-panel-shadow);
+}
+.roster-directory .panel-heading { margin-block-end: 10px; }
 .roster-table-wrap:focus-visible { outline: 2px solid var(--dispatch-focus); outline-offset: 3px; }
 .roster-table-wrap table { min-width: 490px; }
+.roster-table-wrap .resource-table :is(th, td) { padding: 7px 8px; }
+.roster-field-label { display: none; }
 .roster-table-wrap th:last-child, .roster-count { text-align: end; font-variant-numeric: tabular-nums; }
 .roster-row { cursor: pointer; }
-.roster-rider-button { display: grid; gap: 2px; text-align: start; justify-content: start; }
+.roster-row .roster-rider-button {
+  display: grid;
+  gap: 2px;
+  min-height: 36px;
+  padding-block: 0;
+  text-align: start;
+  justify-content: start;
+  overflow-wrap: anywhere;
+}
 .roster-rider-button small { font-weight: 400; }
-.roster-profile .roster-profile-heading { align-items: flex-start; justify-content: space-between; gap: 8px; }
+.roster-profile .roster-profile-heading { align-items: center; justify-content: space-between; gap: 6px; margin-block-end: 8px; }
 .roster-identity { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .roster-identity-text { min-width: 0; overflow-wrap: anywhere; }
+.roster-identity-text p { margin-block-start: 2px; }
 .roster-avatar {
   display: grid;
   place-items: center;
@@ -508,11 +533,13 @@ defineExpose({ refreshQuietly })
 .roster-tabs {
   display: flex;
   overflow-x: auto;
+  margin-inline: calc(-1 * var(--roster-panel-padding));
+  padding-inline: var(--roster-panel-padding);
   border-block-end: 1px solid var(--line);
 }
 .roster-tabs .roster-tab {
   flex: 1 0 auto;
-  min-height: 36px;
+  min-height: 35px;
   padding: 5px 6px;
   border: 0;
   border-block-end: 2px solid transparent;
@@ -546,7 +573,40 @@ defineExpose({ refreshQuietly })
 .roster-assignments li button { justify-content: start; text-align: start; }
 .roster-assignments li :is(span, time) { color: var(--muted); font-size: 12px; }
 .roster-actions, .roster-history-actions { display: flex; flex-wrap: wrap; gap: 6px 8px; }
-.roster-actions { padding-block-start: 10px; border-block-start: 1px solid var(--line); }
+.roster-actions {
+  margin-inline: calc(-1 * var(--roster-panel-padding));
+  padding: 9px var(--roster-panel-padding) 0;
+  border-block-start: 1px solid var(--line);
+}
+.roster-actions button { min-height: 34px; padding: 5px 10px; }
+@container (max-width: 460px) {
+  .roster-filters .roster-search { flex-basis: 100%; }
+}
+@container (max-width: 560px) {
+  .roster-table-wrap table, .roster-table-wrap tbody { display: block; min-width: 0; }
+  .roster-table-wrap thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .roster-table-wrap .roster-row {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    align-items: start;
+    gap: 5px 8px;
+    padding: 8px 10px;
+    border-block-start: 1px solid var(--line);
+  }
+  .roster-table-wrap .resource-table .roster-row td { padding: 0; border: 0; box-shadow: none; }
+  .roster-row.row-selected { box-shadow: inset 3px 0 0 var(--dispatch-row-marker); }
+  .roster-row .roster-state { grid-area: 1 / 2; justify-self: end; padding-block-start: 2px; }
+  .roster-state .status-pill { white-space: normal; }
+  .roster-row .roster-mission { grid-area: 3 / 1 / auto / -1; }
+  .roster-field-label { display: inline; margin-inline-end: 4px; color: var(--muted); font-size: 11px; }
+}
 @container (min-width: 670px) {
   .roster-summary { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
