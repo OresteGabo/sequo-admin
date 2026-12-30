@@ -143,7 +143,8 @@ function phaseTone(phase: unknown): string {
         <p>{{ t('Manage account provisioning, access and recorded activity.', 'Gérez la création des comptes, les accès et l’activité enregistrée.') }}</p>
       </div>
       <div class="account-tools-actions">
-        <label class="workspace-tool-picker">
+        <label class="workspace-tool-picker account-tools-picker">
+          <AdminIcon name="settings" :size="15" />
           <span class="sr-only">{{ t('Choose a tool', 'Choisir un outil') }}</span>
           <select value="" @change="open(($event.target as HTMLSelectElement).value)">
             <option value="" disabled>{{ t('All tools & utilities', 'Tous les outils') }}</option>
@@ -171,7 +172,8 @@ function phaseTone(phase: unknown): string {
         </div>
         <p>{{ t(item.description[0], item.description[1]) }}</p>
         <span v-if="awaitingReview(item.tool.id)" class="status-pill warning">{{ t('Pending action', 'Action en attente') }}</span>
-        <button type="button" class="secondary" :disabled="!item.tool.supported" @click="open(item.tool.id)">
+        <button type="button" class="secondary account-tool-action" :class="{ 'account-tool-action--primary': item.tool.id === 'owner-create-personnel' }"
+          :disabled="!item.tool.supported" @click="open(item.tool.id)">
           {{ t(item.action[0], item.action[1]) }}<AdminIcon name="arrow_forward" :size="14" />
         </button>
       </article>
@@ -225,7 +227,9 @@ function phaseTone(phase: unknown): string {
 .account-tools-heading-text :slotted(h1) { margin: 0 0 3px; font-size: 25px; letter-spacing: -.025em; }
 .account-tools-toolbar p { margin: 0; color: var(--muted); font-size: 13px; }
 .account-tools-actions .workspace-tool-picker { width: auto; margin: 0; }
-.account-tools-actions select { max-width: 100%; }
+.account-tools-actions .account-tools-picker { position: relative; }
+.account-tools-picker > .admin-icon { position: absolute; inset-block-start: 50%; inset-inline-start: 9px; transform: translateY(-50%); pointer-events: none; color: var(--muted); }
+.account-tools-actions select { max-width: 100%; padding-inline-start: 29px; }
 .account-tools-tabs {
   display: flex;
   flex-wrap: wrap;
@@ -253,18 +257,21 @@ function phaseTone(phase: unknown): string {
   align-items: start;
   gap: 8px;
   min-width: 0;
-  padding: 12px;
+  padding: 14px;
   border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--dispatch-tint);
+  border-radius: var(--dispatch-card-radius);
+  background: var(--dispatch-header-wash);
+  box-shadow: var(--dispatch-card-shadow);
 }
 .account-tool-heading { display: flex; align-items: center; gap: 8px; }
 .account-tool-heading h2, .account-activity-heading h2 { margin: 0; color: var(--ink); font-size: 14px; font-weight: 680; }
 .account-tool-icon { display: grid; place-items: center; flex: 0 0 29px; width: 29px; height: 29px; border-radius: 6px; background: var(--surface); color: var(--ink-soft); }
 .account-tool-card p { margin: 0 0 3px; color: var(--ink-soft); font-size: 13px; }
-.account-tool-card .secondary { justify-content: space-between; width: 100%; margin-top: auto; min-height: 32px; padding: 4px 8px; text-align: start; }
-.account-tools-activity { margin-top: 15px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); }
-.account-activity-heading { border-radius: 7px 7px 0 0; background: var(--dispatch-tint); }
+.account-tool-card .account-tool-action { justify-content: center; gap: 8px; width: 100%; margin-top: auto; min-height: 31px; padding: 4px 8px; text-align: center; }
+.account-tool-card .account-tool-action--primary { border-color: var(--dispatch-bar); background: var(--dispatch-bar); color: #fffdfa; }
+.account-tool-card .account-tool-action--primary:hover:not(:disabled) { background: var(--ink-soft); color: #fffdfa; }
+.account-tools-activity { margin-top: 16px; border: 1px solid var(--line); border-radius: var(--dispatch-card-radius); background: var(--surface); box-shadow: var(--dispatch-card-shadow); }
+.account-activity-heading { border-radius: var(--dispatch-card-radius) var(--dispatch-card-radius) 0 0; background: var(--dispatch-header-wash); }
 .account-activity-heading, .account-activity-heading > div { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 9px; }
 .account-activity-heading { justify-content: space-between; padding: 7px 11px; }
 .account-activity-heading button { min-height: 29px; padding: 3px 6px; font-size: 12px; }

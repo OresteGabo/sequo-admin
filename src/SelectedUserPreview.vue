@@ -69,16 +69,17 @@ const publicReference = computed(() => referenceText({
 </template>
 
 <style scoped>
-.selected-user-preview { border: 1px solid var(--line); border-top: 3px solid var(--dispatch-bar, var(--ink)); border-radius: 7px; background: var(--dispatch-paper); }
+.selected-user-preview { border: 1px solid var(--line); border-top: 3px solid var(--dispatch-bar, var(--ink)); border-radius: var(--dispatch-card-radius); background: var(--surface); box-shadow: var(--dispatch-card-shadow); }
 .selected-user-preview :is(h3, p, dd) { margin: 0; overflow-wrap: anywhere; }
-.user-summary-heading { flex: 0 0 auto; display: grid; justify-items: start; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); background: var(--surface-soft); }
+.user-summary-heading { flex: 0 0 auto; display: grid; justify-items: start; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); background: var(--dispatch-header-wash); }
 .user-summary-caption { padding: 2px 6px; border-radius: 4px; background: var(--dispatch-selected); color: var(--ink-soft); font-size: 10px; font-weight: 680; text-transform: uppercase; }
 .user-summary-identity { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 9px; min-width: 0; }
 .user-summary-identity h3 { margin: 0 0 1px; color: var(--ink); font-size: 15px; line-height: 1.3; }
 .user-summary-reference { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-.user-summary-heading .status-pill { padding: 1px 6px; font-size: 11px; }
+.user-summary-heading .status-pill { padding: 1px 7px; border-radius: 999px; font-size: 11px; }
 .selected-user-preview .user-summary-action {
-  justify-content: space-between;
+  justify-content: center;
+  gap: 8px;
   min-height: 34px;
   width: 100%;
   padding: 5px 9px;

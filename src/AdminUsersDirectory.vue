@@ -184,7 +184,9 @@ function selectUser(id: string, event: Event) {
 .users-directory .users-search { min-width: 0; }
 .users-directory .users-search input { width: 100%; min-width: 0; }
 .users-directory-filters select { max-width: 20ch; height: 36px; }
-.users-table { border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.users-table { border: 1px solid var(--line); border-radius: var(--dispatch-card-radius); background: var(--surface); box-shadow: var(--dispatch-card-shadow); }
+.users-table thead th { background: var(--dispatch-header-wash); }
+.users-table tbody tr:nth-child(even):not(.row-selected, :hover) { background: var(--dispatch-table-wash); }
 .users-table th[scope="row"] { border-top: 0; text-align: start; white-space: normal; }
 .users-table th, .users-table td { vertical-align: middle; }
 .users-table tbody tr:last-child > * { border-bottom: 0; }
@@ -199,6 +201,7 @@ function selectUser(id: string, event: Event) {
   text-align: start;
 }
 .user-row-identity { display: grid; gap: 2px; min-width: 0; }
+.user-row-identity strong { font-weight: 650; }
 .user-row-identity small { color: var(--muted); font-weight: 400; }
 .user-role-list { display: flex; flex-wrap: wrap; gap: 3px; align-items: baseline; }
 .user-role-chip { padding: 2px 6px; border: 1px solid var(--line); border-radius: 999px; background: var(--dispatch-paper); font-size: 11px; line-height: 1.25; }
