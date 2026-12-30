@@ -5,11 +5,13 @@ import AdminProductMediaPanel from './AdminProductMediaPanel.vue'
 import CatalogOptionsEditor from './CatalogOptionsEditor.vue'
 import OperationsControlPanel from './OperationsControlPanel.vue'
 import RiderPayHistory from './RiderPayHistory.vue'
+import RiderPayoutAccountReview from './RiderPayoutAccountReview.vue'
 import { t } from './adminLocale'
 import { controlRefreshAreas } from './adminLiveCoverage'
 import type { AdminOperationsArea } from './adminOperationsRealtime'
-import { isOwner } from './adminPermissions'
+import { canManagePersonnel, isOwner } from './adminPermissions'
 import type { AdminControlRequest } from './adminControls'
+import type { RiderReviewAttachment } from './partnerOnboarding'
 import type { RiderRosterPane } from './riderRoster'
 
 const props = defineProps<{
@@ -20,6 +22,7 @@ const props = defineProps<{
   actorId: string
   roles: readonly string[]
   request: AdminControlRequest
+  downloadPayoutIdentityPhoto: (applicationId: string, attachment: RiderReviewAttachment) => Promise<Blob>
   refreshKey?: number
   initialPane?: 'options' | RiderRosterPane
 }>()
@@ -33,7 +36,8 @@ const controls = ref<InstanceType<typeof OperationsControlPanel>>()
 const media = ref<InstanceType<typeof AdminProductMediaPanel>>()
 const options = ref<InstanceType<typeof CatalogOptionsEditor>>()
 const payHistory = ref<InstanceType<typeof RiderPayHistory>>()
-const working = computed(() => Boolean(controls.value?.working || media.value?.working || options.value?.working))
+const payoutReview = ref<InstanceType<typeof RiderPayoutAccountReview>>()
+const working = computed(() => Boolean(controls.value?.working || media.value?.working || options.value?.working || payoutReview.value?.working))
 const isProduct = computed(() => props.category === 'catalog')
 const panes = computed(() => isProduct.value ? [
   { id: 'details', label: t('Product details', 'Détails du produit') },
@@ -95,7 +99,10 @@ function shouldRefresh(areas: ReadonlySet<AdminOperationsArea>) {
 function refreshVisible(areas: ReadonlySet<AdminOperationsArea>) {
   if (isProduct.value && pane.value === 'photos') return media.value?.refreshQuietly()
   if (isProduct.value && pane.value === 'options') return options.value?.refreshQuietly()
-  if (!isProduct.value && pane.value === 'pay' && areas.has('PAYMENTS')) void payHistory.value?.refreshQuietly()
+  if (!isProduct.value && pane.value === 'pay' && areas.has('PAYMENTS')) {
+    void payHistory.value?.refreshQuietly()
+    void payoutReview.value?.refreshQuietly()
+  }
   return controls.value?.refreshQuietly([controlId.value])
 }
 defineExpose({ working, shouldRefresh, refreshVisible })
@@ -139,6 +146,8 @@ defineExpose({ working, shouldRefresh, refreshVisible })
         :initial-values="isProduct ? { includeArchived: true } : undefined" :record-values="recordValues"
         :action-ids="isProduct ? ['edit', 'archive'] : undefined" :open-records="pane === 'deliveries'"
         tool-layer @changed="emit('changed')" @record-opened="openHistoryMission" />
+      <RiderPayoutAccountReview v-if="pane === 'pay' && canManagePersonnel(roles)" ref="payoutReview"
+        :courier-id="recordId" :actor-id="actorId" :request="request" :download-identity-photo="downloadPayoutIdentityPhoto" />
       <RiderPayHistory v-if="pane === 'pay'" ref="payHistory" :courier-id="recordId" :request="request" />
     </template>
   </section>

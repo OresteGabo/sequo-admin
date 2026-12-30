@@ -1514,10 +1514,21 @@ async function requestDeliveryIncidentPhoto(missionId: string, photo: DeliveryIn
     response => readDeliveryIncidentPhoto(response, photo), 'image/jpeg');
 }
 
-async function downloadRiderEvidence(applicationId: string, attachment: RiderReviewAttachment): Promise<Blob> {
-  if (!partnerReviewerId.value || partnerEntry.value?.kind !== 'RIDER') throw new AdminRequestError(403);
+async function fetchRiderReviewAttachment(applicationId: string, attachment: RiderReviewAttachment): Promise<Blob> {
   return apiRequest(riderReviewAttachmentUrl(applicationId, attachment.id), true, 'GET', undefined,
     response => readRiderReviewAttachment(response, attachment), attachment.contentType);
+}
+
+async function downloadRiderEvidence(applicationId: string, attachment: RiderReviewAttachment): Promise<Blob> {
+  if (!partnerReviewerId.value || partnerEntry.value?.kind !== 'RIDER') throw new AdminRequestError(403);
+  return fetchRiderReviewAttachment(applicationId, attachment);
+}
+
+async function downloadPayoutIdentityPhoto(applicationId: string, attachment: RiderReviewAttachment): Promise<Blob> {
+  if (!canManagePersonnel(currentUser.value?.roles ?? []) || attachment.photoKind !== 'IDENTITY_PHOTO') {
+    throw new AdminRequestError(403);
+  }
+  return fetchRiderReviewAttachment(applicationId, attachment);
 }
 
 async function refreshSession(): Promise<boolean> {
@@ -4125,6 +4136,7 @@ function onWorkspaceLocation() {
               :merchant-name="workspaceLayer.merchantName"
               :initial-pane="workspaceLayer.initialPane"
               :request="apiRequest"
+              :download-payout-identity-photo="downloadPayoutIdentityPhoto"
               :actor-id="currentUser.id"
               :roles="currentUser.roles"
               @changed="onControlChanged"
