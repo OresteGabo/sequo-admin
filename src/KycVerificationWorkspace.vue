@@ -364,28 +364,28 @@ defineExpose({ loading, refreshQuietly, refreshVisibleApplications })
 
     <div class="kyc-filters">
       <form class="kyc-search" @submit.prevent="searchNow">
-        <label>{{ t('Search', 'Recherche') }}
-          <span><AdminIcon name="search" :size="16" />
-            <input v-model="searchInput" type="search" maxlength="160" :placeholder="t('Name, application ID or phone', 'Nom, identifiant ou téléphone')" />
+        <label><span class="sr-only">{{ t('Search', 'Recherche') }}</span>
+          <span class="kyc-search-field"><AdminIcon name="search" :size="16" />
+            <input v-model="searchInput" type="search" maxlength="160" :placeholder="t('Name, reference or phone', 'Nom, référence ou téléphone')" />
           </span>
         </label>
       </form>
-      <label>
-        {{ t('Mode', 'Mode') }}
+      <label class="kyc-select">
+        <span>{{ t('Mode', 'Mode') }}</span>
         <select v-model="filters.mode" @change="selectMode">
           <option value="">{{ t('All modes', 'Tous les modes') }}</option>
           <option v-for="mode in kycModes" :key="mode" :value="mode">{{ t(...modes[mode]) }}</option>
         </select>
       </label>
-      <label>
-        {{ t('Verification site', 'Lieu de vérification') }}
+      <label class="kyc-select">
+        <span>{{ t('Verification site', 'Lieu de vérification') }}</span>
         <select v-model="filters.siteId" @change="page = 0">
           <option value="">{{ t('All sites', 'Tous les lieux') }}</option>
           <option v-for="site in queue?.sites ?? []" :key="site.id" :value="site.id">{{ site.name }}</option>
         </select>
       </label>
-      <label>
-        {{ t('Status', 'Statut') }}
+      <label class="kyc-select">
+        <span>{{ t('Status', 'Statut') }}</span>
         <select v-model="filters.state" @change="page = 0">
           <option value="">{{ t('All statuses', 'Tous les statuts') }}</option>
           <option v-for="state in kycStates" :key="state" :value="state">{{ t(...states[state]) }}</option>
@@ -559,17 +559,24 @@ defineExpose({ loading, refreshQuietly, refreshVisibleApplications })
 </template>
 
 <style scoped>
-.kyc-workspace { container-type: inline-size; }
+.kyc-workspace {
+  --kyc-panel-wash: color-mix(in srgb, var(--surface) 72%, var(--surface-soft));
+  container-type: inline-size;
+}
+.kyc-workspace :is(.kyc-summary-card, .kyc-queue, .kyc-case, .kyc-empty-case) {
+  border-radius: var(--dispatch-panel-radius, 8px);
+  box-shadow: var(--dispatch-panel-shadow, 0 1px 2px #26261f0a);
+}
 .kyc-strip, .kyc-top-actions, .kyc-case-badges, .kyc-case-foot, .kyc-identity, .kyc-actions, .kyc-feedback {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 7px;
 }
-.kyc-strip { justify-content: space-between; margin-block-end: 11px; border-block-end: 1px solid var(--line); padding-block-end: 6px; }
+.kyc-strip { justify-content: space-between; margin-block-end: 10px; border-block-end: 1px solid var(--line); padding-block-end: 4px; }
 .kyc-kind-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
 .kyc-kind-tabs .kyc-kind-tab {
-  min-height: 36px;
+  min-height: 34px;
   padding: 5px 8px;
   border: 0;
   border-block-end: 2px solid transparent;
@@ -581,16 +588,16 @@ defineExpose({ loading, refreshQuietly, refreshVisibleApplications })
 .kyc-kind-tabs .kyc-kind-tab:hover { background: var(--dispatch-tint); color: var(--ink); }
 .kyc-kind-tabs .kyc-kind-tab[aria-pressed='true'] { border-block-end-color: var(--dispatch-row-marker); color: var(--ink); }
 .kyc-kind-count { font-variant-numeric: tabular-nums; color: var(--muted); font-weight: 500; }
-.kyc-top-actions > button { padding: 5px 8px; }
+.kyc-top-actions > button { min-height: 34px; padding: 5px 9px; border-radius: 6px; }
 .kyc-new-menu { position: relative; }
 .kyc-new-trigger {
   display: flex;
   align-items: center;
   gap: 5px;
-  min-height: 36px;
-  padding: 5px 8px;
+  min-height: 34px;
+  padding: 5px 9px;
   list-style: none;
-  border-radius: 4px;
+  border-radius: 6px;
   background: var(--green);
   color: #fff;
   cursor: pointer;
@@ -607,67 +614,100 @@ defineExpose({ loading, refreshQuietly, refreshVisibleApplications })
   gap: 3px;
   padding: 4px;
   border: 1px solid var(--line-strong);
-  border-radius: 4px;
+  border-radius: 6px;
   background: var(--surface);
+  box-shadow: 0 4px 12px #26261f14;
 }
-.kyc-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin-block-end: 12px; }
+.kyc-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-block-end: 10px; }
 .kyc-summary .kyc-summary-card {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  align-content: space-between;
+  align-content: start;
   align-items: start;
-  gap: 4px;
+  gap: 4px 8px;
   padding: 10px 12px;
   min-height: 69px;
   color: var(--muted);
+  font-size: 12px;
+  line-height: 1.35;
 }
-.kyc-summary-card strong { color: var(--ink); font-size: 23px; font-variant-numeric: tabular-nums; }
+.kyc-summary-card strong { color: var(--ink); font-size: 21px; line-height: 1.18; font-variant-numeric: tabular-nums; }
 .kyc-summary-card svg { color: var(--green); }
-.kyc-filters { display: flex; flex-wrap: wrap; gap: 7px; align-items: flex-end; margin-block-end: 12px; }
-.kyc-filters label { flex: 1 1 120px; min-width: 0; gap: 3px; }
-.kyc-filters select { text-overflow: ellipsis; }
-.kyc-search { flex: 2 1 195px; }
-.kyc-search span { position: relative; }
+.kyc-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-block-end: 12px; }
+.kyc-search { flex: 1 1 230px; }
+.kyc-search label { min-width: 0; }
+.kyc-search-field { position: relative; }
 .kyc-search svg { position: absolute; inset-inline-start: 9px; top: 50%; translate: 0 -50%; color: var(--muted); pointer-events: none; }
-.kyc-search input { padding-inline-start: 30px; }
-.kyc-refreshed { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-height: 38px; margin: 0; color: var(--muted); font-size: 11px; }
+.kyc-search input { min-height: 34px; padding: 5px 9px 5px 30px; border-radius: 6px; }
+.kyc-select {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  min-width: 0;
+  gap: 5px;
+  padding-inline-start: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--surface);
+}
+.kyc-select > span { flex: 0 0 auto; color: var(--muted); font-size: 11px; }
+.kyc-filters .kyc-select select {
+  width: auto;
+  min-width: 0;
+  min-height: 32px;
+  max-width: 15ch;
+  padding: 3px 4px;
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+  text-overflow: ellipsis;
+}
+.kyc-select:focus-within { border-color: var(--dispatch-focus); box-shadow: 0 0 0 2px #ab762e29; }
+.kyc-filters .kyc-select select:focus { box-shadow: none; }
+.kyc-refreshed { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin: 0; color: var(--muted); font-size: 11px; }
 .kyc-layout { display: grid; align-items: start; gap: 12px; }
 .kyc-layout .kyc-queue, .kyc-layout .kyc-case { padding: 0; min-width: 0; }
-.kyc-panel-heading, .kyc-pagination { padding: 10px 12px; border-block-end: 1px solid var(--line); }
-.kyc-panel-heading h2 { margin: 0; color: var(--ink); font-size: 15px; }
+.kyc-panel-heading, .kyc-pagination { padding: 9px 12px; border-block-end: 1px solid var(--line); }
+.kyc-panel-heading { background: var(--kyc-panel-wash); border-start-start-radius: inherit; border-start-end-radius: inherit; }
+.kyc-panel-heading h2 { margin: 0; color: var(--ink); font-size: 14px; }
 .kyc-panel-heading p { margin: 2px 0 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .kyc-empty, .kyc-application-id { padding: 10px 12px; margin: 0; color: var(--muted); }
 .kyc-empty-case { display: grid; justify-items: center; align-content: center; min-height: 160px; color: var(--muted); text-align: center; }
-.kyc-list { display: grid; gap: 6px; max-height: 500px; overflow: auto; margin: 0; padding: 9px; list-style: none; }
+.kyc-list { display: grid; gap: 6px; max-height: 500px; overflow: auto; margin: 0; padding: 8px; list-style: none; }
 .kyc-list .kyc-case-row {
   display: grid;
   justify-content: stretch;
-  gap: 4px;
+  gap: 3px;
   width: 100%;
   min-width: 0;
-  padding: 8px;
+  padding: 6px 8px;
   border: 1px solid var(--line);
-  background: var(--surface);
+  border-radius: 6px;
+  background: var(--kyc-panel-wash);
   color: var(--ink);
   text-align: start;
+  line-height: 1.35;
   overflow-wrap: anywhere;
 }
-.kyc-case-row:hover { background: var(--dispatch-row-hover); }
+.kyc-list .kyc-case-row:hover { background: var(--dispatch-row-hover); }
+.kyc-case-row:focus-visible { outline-offset: -3px; }
 .kyc-list .kyc-case-row[aria-pressed='true'] { background: var(--dispatch-attention); border-color: var(--dispatch-row-marker); }
 .kyc-case-row .kyc-case-badges, .kyc-case-foot, .kyc-detail-heading, .kyc-pagination { justify-content: space-between; }
+.kyc-case-row > strong { font-weight: 650; }
 .kyc-case-foot { color: var(--muted); font-size: 11px; font-weight: 500; }
-.kyc-case-foot .status-pill { font-size: 11px; }
+.kyc-workspace :is(.kyc-case-badges, .kyc-case-foot, .kyc-check-list) .status-pill { padding: 1px 6px; font-size: 11px; }
 .kyc-role { display: inline-flex; padding: 2px 6px; border-radius: 4px; background: var(--dispatch-tint); color: var(--green-ink); font-size: 11px; font-weight: 650; }
-.kyc-role[data-kind='RIDER'] { background: var(--mint); }
+.kyc-role[data-kind='RIDER'] { background: var(--mint); color: var(--dispatch-positive); }
 .kyc-role[data-kind='VENDOR'] { background: var(--amber-soft); color: var(--amber); }
 .kyc-pagination { display: flex; align-items: center; gap: 6px; border-block: 1px solid var(--line) 0; color: var(--muted); }
 .kyc-pagination button { min-height: 30px; padding: 3px 7px; }
 .kyc-detail-heading { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.kyc-identity-icon { display: grid; place-items: center; width: 35px; height: 35px; border-radius: 50%; background: var(--dispatch-attention); color: var(--green-ink); }
+.kyc-identity { flex-wrap: nowrap; }
+.kyc-identity-icon { display: grid; flex: 0 0 34px; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--mint); color: var(--dispatch-positive); }
 .kyc-detail-tabs { display: flex; overflow-x: auto; max-width: 100%; padding-inline: 8px; border-block-end: 1px solid var(--line); }
 .kyc-detail-tabs .kyc-detail-tab {
   flex: 0 0 auto;
-  min-height: 39px;
+  min-height: 35px;
   padding: 5px 8px;
   border: 0;
   border-block-end: 2px solid transparent;
@@ -676,29 +716,42 @@ defineExpose({ loading, refreshQuietly, refreshVisibleApplications })
   color: var(--muted);
   font-size: 12px;
 }
-.kyc-detail-tab:hover { background: var(--dispatch-tint); color: var(--ink); }
+.kyc-detail-tabs .kyc-detail-tab:hover { background: var(--dispatch-tint); color: var(--ink); }
 .kyc-detail-tabs .kyc-detail-tab[aria-selected='true'] { border-block-end-color: var(--dispatch-row-marker); color: var(--ink); font-weight: 700; }
 .kyc-detail-tab:focus-visible { outline-offset: -3px; }
-.kyc-tab-panel { min-height: 130px; padding: 12px; }
+.kyc-tab-panel { min-height: 130px; padding: 11px 12px; }
 .kyc-tab-panel h3 { margin: 0 0 8px; font-size: 13px; color: var(--ink); }
 .kyc-tab-panel:focus-visible { outline: 2px solid var(--dispatch-focus); outline-offset: -2px; }
-.kyc-visit-summary { display: flex; align-items: flex-start; gap: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--dispatch-attention); }
-.kyc-visit-summary p { margin: 2px 0 0; color: var(--ink-soft); }
-.kyc-check-list { list-style: none; padding: 0; margin: 8px 0; }
-.kyc-check-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; padding: 8px 0; border-block-end: 1px solid var(--line); }
+.kyc-visit-summary { display: flex; align-items: flex-start; gap: 8px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--dispatch-attention); }
+.kyc-visit-summary > svg { color: var(--green); }
+.kyc-visit-summary p { margin: 2px 0 0; color: var(--ink-soft); font-size: 12px; }
+.kyc-check-list { list-style: none; padding: 0; margin: 6px 0 0; }
+.kyc-check-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; padding: 7px 0; }
+.kyc-check-list li + li { border-block-start: 1px solid var(--line); }
+.kyc-check-list li > strong { font-weight: 600; }
 .kyc-check-list li .status-pill { margin-inline-start: auto; }
 .kyc-facts > div { grid-template-columns: minmax(0, 115px) minmax(0, 1fr); gap: 6px; padding: 6px 0; border-color: var(--line); }
 .kyc-facts dt { color: var(--muted); }
 .kyc-facts dd { color: var(--ink); }
 .kyc-requirements { padding-inline-start: 20px; margin: 0; }
 .kyc-requirements li + li { margin-block-start: 5px; }
-.kyc-actions { justify-content: flex-end; padding: 10px 12px; border-block-start: 1px solid var(--line); }
+.kyc-actions {
+  justify-content: flex-end;
+  padding: 8px 12px;
+  border-block-start: 1px solid var(--line);
+  border-end-start-radius: inherit;
+  border-end-end-radius: inherit;
+  background: var(--kyc-panel-wash);
+}
+.kyc-actions > button { min-height: 34px; padding: 5px 10px; border-radius: 6px; font-size: 12px; }
 .kyc-feedback { margin-block: 7px; }
 .kyc-feedback p { margin: 0; }
 @container (min-width: 610px) {
   .kyc-summary { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .kyc-search { flex: 0 1 240px; }
 }
 @container (min-width: 790px) {
   .kyc-layout { grid-template-columns: minmax(255px, 35%) minmax(0, 1fr); }
+  .kyc-refreshed { margin-inline-start: auto; }
 }
 </style>
