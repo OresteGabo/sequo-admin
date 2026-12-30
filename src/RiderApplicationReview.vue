@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
 import AdminIcon from './AdminIcon.vue'
+import RiderVerificationEvidence from './RiderVerificationEvidence.vue'
 import { AdminRequestError, displayAdminError } from './adminErrors'
 import { formatAdminDateTime, t } from './adminLocale'
 import type { AdminControlRequest } from './adminControls'
@@ -21,7 +22,8 @@ const emit = defineEmits<{
   unconfirmed: [value: boolean]
   refresh: []
 }>()
-const requests = computed(() => props.application.reviewRequests ?? [])
+const verifications = computed(() => props.application.reviewRequests?.filter(item => item.requiredPhotoKinds?.length) ?? [])
+const requests = computed(() => props.application.reviewRequests?.filter(item => !item.requiredPhotoKinds?.length) ?? [])
 const showForm = ref(false)
 const message = ref('')
 const attachmentRequired = ref(false)
@@ -111,6 +113,8 @@ async function downloadAttachment(attachment: RiderReviewAttachment) {
 </script>
 
 <template>
+  <RiderVerificationEvidence v-for="verification in verifications" :key="verification.id" :verification="verification"
+    :application-id="application.id" :state="application.state" :download="download" :disabled="disabled" />
   <section class="rider-review-requests" :aria-label="t('Information requests', 'Demandes de complément')">
     <header class="rider-review-header">
       <h4>{{ t('Information requests', 'Demandes de complément') }}</h4>

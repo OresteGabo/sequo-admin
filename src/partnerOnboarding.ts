@@ -1,5 +1,6 @@
 import { t } from './adminLocale.ts'
 import { AdminDisplayError, readAdminRequestError } from './adminErrors.ts'
+import { readProtectedAdminFile } from './adminProtectedMedia.ts'
 import type { AdminControlRequest } from './adminControls'
 export const partnerKinds = ['VENDOR', 'RIDER', 'HUB'] as const
 export type PartnerKind = typeof partnerKinds[number]
@@ -8,7 +9,8 @@ export type PartnerDetails = { displayName: string; email: string | null; phoneN
 export type PartnerPreview = { details: PartnerDetails; existingAccount: { id: string; publicReference: string; displayName: string | null; email: string | null; phoneNumber: string | null; roles: string[]; updatedAt: string } | null }
 export type PartnerRejectionEmailStatus = 'QUEUED' | 'SENT' | 'FAILED' | 'NO_EMAIL' | 'NOT_QUEUED'
 export type PartnerOperation = { id: string; action: string; kind: PartnerKind; actorUserId: string | null; actorReference: string | null; applicationId: string | null; userId: string | null; userReference: string | null; entityId: string | null; entityReference: string | null; reason: string; details: PartnerDetails; createdAt: string; rejectionEmailStatus?: PartnerRejectionEmailStatus | null }
-export type RiderReviewAttachment = { id: string; fileName: string; contentType: string; byteSize: number }
+export type RiderVerificationPhotoKind = 'IDENTITY_PHOTO' | 'DRIVING_LICENCE' | 'VEHICLE_DOCUMENT' | 'PROFILE_PHOTO'
+export type RiderReviewAttachment = { id: string; fileName: string; contentType: string; byteSize: number; photoKind?: RiderVerificationPhotoKind | null }
 export type RiderReviewRequest = {
   id: string
   message: string
@@ -17,6 +19,7 @@ export type RiderReviewRequest = {
   respondedAt: string | null
   responseNote: string | null
   attachments: RiderReviewAttachment[]
+  requiredPhotoKinds?: RiderVerificationPhotoKind[]
 }
 export type PartnerApplication = {
   id: string
@@ -91,35 +94,9 @@ export function riderReviewDownloadName(attachment: RiderReviewAttachment): stri
 export async function readRiderReviewAttachment(response: Response, attachment: RiderReviewAttachment): Promise<Blob> {
   if (!response.ok) throw await readAdminRequestError(response)
   riderReviewDownloadName(attachment)
-  const contentType = response.headers.get('Content-Type')?.split(';')[0]?.trim()
-  if (response.redirected || contentType !== attachment.contentType) {
-    throw new AdminDisplayError('The attachment format could not be verified.', 'Impossible de vérifier le format du document.')
-  }
-  const reportedLength = response.headers.get('Content-Length')
-  if (reportedLength != null && Number(reportedLength) !== attachment.byteSize) {
-    throw new AdminDisplayError('The attachment size could not be verified.', 'Impossible de vérifier la taille du document.')
-  }
-  const reader = response.body?.getReader()
-  const sizeError = () => new AdminDisplayError('The attachment size could not be verified.', 'Impossible de vérifier la taille du document.')
-  if (!reader) throw sizeError()
-  const bytes = new Uint8Array(attachment.byteSize)
-  let received = 0
-  try {
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      if (received + value.byteLength > bytes.byteLength) {
-        await reader.cancel()
-        throw sizeError()
-      }
-      bytes.set(value, received)
-      received += value.byteLength
-    }
-  } finally {
-    reader.releaseLock()
-  }
-  if (received !== bytes.byteLength) throw sizeError()
-  return new Blob([bytes], { type: contentType })
+  return readProtectedAdminFile(response, attachment,
+    () => new AdminDisplayError('The attachment format could not be verified.', 'Impossible de vérifier le format du document.'),
+    () => new AdminDisplayError('The attachment size could not be verified.', 'Impossible de vérifier la taille du document.'))
 }
 
 export const blankPartnerDraft = (): PartnerDraft => ({ displayName:'', email:'', phoneNumber:'', businessName:'', city:'', neighborhood:'', landmark:'', latitude:'', longitude:'', vehicleType:'' })
