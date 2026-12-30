@@ -185,6 +185,8 @@ const taskLabel = computed(() => {
   display: grid;
   grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
   border-block-end: 1px solid var(--line);
+  background: var(--dispatch-header-wash);
+  border-radius: var(--dispatch-card-radius) var(--dispatch-card-radius) 0 0;
 }
 .overview-tabs .overview-tab {
   justify-content: center;
@@ -201,8 +203,10 @@ const taskLabel = computed(() => {
   font-weight: 630;
   text-align: center;
 }
+.overview-tabs .overview-tab:first-child { border-start-start-radius: calc(var(--dispatch-card-radius) - 1px); }
+.overview-tabs .overview-tab:last-child { border-start-end-radius: calc(var(--dispatch-card-radius) - 1px); }
 .overview-tabs .overview-tab:hover { background: var(--dispatch-tint); }
-.overview-tabs .overview-tab[aria-selected="true"] { border-block-end-color: var(--dispatch-row-marker); color: var(--ink); }
+.overview-tabs .overview-tab[aria-selected="true"] { border-block-end-color: var(--dispatch-bar); background: var(--surface); color: var(--ink); }
 .overview-tabs .overview-tab:focus-visible { outline-offset: -3px; }
 .overview-attention-badge {
   display: inline-flex;
@@ -227,10 +231,10 @@ const taskLabel = computed(() => {
 .overview-rail-actions { display: flex; flex-wrap: wrap; }
 .overview-task-card {
   border: 1px solid var(--line);
-  border-radius: 5px;
+  border-radius: 6px;
   background: var(--surface);
 }
-.overview-task-card.has-tasks { border-color: var(--dispatch-selected); background: var(--dispatch-attention); }
+.overview-task-card.has-tasks { border-color: #e8d8ae; background: #fcf7e8; }
 .overview-task-card button.attention-item.overview-task-button {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
@@ -274,7 +278,8 @@ button.attention-item.overview-task-button .overview-task-count {
   align-items: center;
   gap: 6px;
   margin: 0 8px 8px 10px;
-  padding: 4px 7px;
+  min-height: 28px;
+  padding: 3px 7px;
   border: 1px solid var(--dispatch-selected);
   background: var(--surface);
   color: var(--green-ink);

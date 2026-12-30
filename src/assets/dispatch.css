@@ -5,6 +5,10 @@
   --dispatch-bar-line: #4b4a3f;
   --dispatch-rail: #f3f0e9;
   --dispatch-paper: #fffdf9;
+  --dispatch-card-radius: 8px;
+  --dispatch-card-shadow: 0 1px 2px #26261f0a;
+  --dispatch-header-wash: #f9f7f1;
+  --dispatch-table-wash: #fbf9f4;
   --dispatch-tint: #f2efe8;
   --dispatch-selected: #e5ddcb;
   --dispatch-attention: #f6edde;
@@ -436,9 +440,9 @@
   flex-direction: column;
   min-width: 0;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--dispatch-card-radius);
   background: var(--surface);
-  box-shadow: 0 1px 2px #26261f09;
+  box-shadow: var(--dispatch-card-shadow);
 }
 .admin-shell .overview-rail .overview-rail-panel { min-block-size: 0; }
 .admin-shell .overview-rail .overview-quick-panel { display: flex; flex-direction: column; }
@@ -466,15 +470,19 @@
   margin-bottom: 0;
 }
 .admin-shell .dispatch-overview :is(.metric-card, .recent-orders, .activity-panel) {
-  border-radius: 8px;
-  box-shadow: 0 1px 2px #26261f09;
+  border-radius: var(--dispatch-card-radius);
+  box-shadow: var(--dispatch-card-shadow);
 }
 .admin-shell .dispatch-overview .metric-card {
-  padding: 12px 13px;
+  display: grid;
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+  row-gap: 4px;
+  padding: 13px 15px;
   background: var(--surface);
 }
 .admin-shell .dispatch-overview .metric-card > strong {
-  margin-block: 4px;
+  margin-block: 2px 0;
   font-size: 27px;
   font-weight: 680;
   font-variant-numeric: tabular-nums;
@@ -482,7 +490,6 @@
 .admin-shell .dispatch-overview :is(.metric-card > p, .metric-label, .chart-summary span, .period-chip) { color: var(--muted); }
 .admin-shell .dispatch-overview .metric-label {
   align-items: start;
-  min-height: 2lh;
   gap: 5px;
   font-size: 11px;
 }
@@ -508,7 +515,7 @@
 .admin-shell .dispatch-overview .recent-orders .overview-order-trigger:focus-visible { outline-offset: -2px; }
 .admin-shell .dispatch-overview .recent-orders tbody tr { cursor: pointer; }
 .admin-shell .dispatch-overview .recent-orders tbody tr:nth-child(even):not(:hover,.row-selected) { background: var(--surface); }
-.admin-shell .dispatch-overview .recent-orders .resource-table thead { background: var(--surface-soft); }
+.admin-shell .dispatch-overview .recent-orders .resource-table thead { background: var(--dispatch-header-wash); }
 @media (min-width: 921px) and (min-height: 480px) {
   .admin-shell .dispatch-overview .recent-orders,
   .admin-shell .dispatch-overview .recent-orders .resource-table-wrap { overflow: visible; }
