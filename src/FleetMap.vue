@@ -207,12 +207,12 @@ function pathsByClass(features: Feature[], classes: string[], close: boolean) {
 }
 
 const roadPaint = [
-  { kind: 'path', color: '#e6e2d7', width: 0.55 },
-  { kind: 'local', color: '#ddd8cb', width: 0.72 },
-  { kind: 'water', color: '#b8d2dc', width: 1.15 },
-  { kind: 'secondary', color: '#d8d1c1', width: 1.45 },
-  { kind: 'arterial', color: '#c7bcaa', width: 2.45 },
-  { kind: 'major', color: '#bcb09d', width: 3.2 },
+  { kind: 'path', color: '#e8e4da', width: 0.55 },
+  { kind: 'local', color: '#e0dccf', width: 0.68 },
+  { kind: 'water', color: '#bad1db', width: 1.15 },
+  { kind: 'secondary', color: '#dad5c8', width: 1.25 },
+  { kind: 'arterial', color: '#cdc6b7', width: 2.15 },
+  { kind: 'major', color: '#beb5a4', width: 2.8 },
 ]
 
 function drawMap() {
@@ -234,7 +234,7 @@ function drawMap() {
   ctx.translate(width / 2, height / 2)
   ctx.scale(current.scale, current.scale)
   ctx.translate(-current.x, -current.y)
-  ctx.fillStyle = '#f6f3eb'
+  ctx.fillStyle = '#f7f5ef'
   const coverageWidth = coverage.right - coverage.left
   const coverageHeight = coverage.bottom - coverage.top
   ctx.fillRect(coverage.left, coverage.top, coverageWidth, coverageHeight)
@@ -345,8 +345,9 @@ const markerIcons: Record<FleetMapMarker['kind'], string> = {
 <style scoped>
 .fleet-map {
   position: relative;
+  flex: 1 0 auto;
   min-inline-size: 0;
-  min-block-size: clamp(360px, 52vh, 550px);
+  min-block-size: clamp(300px, 50vh, 460px);
   overflow: hidden;
   isolation: isolate;
   background-color: #edeae2;
@@ -384,7 +385,7 @@ const markerIcons: Record<FleetMapMarker['kind'], string> = {
   border-radius: 50%;
   color: #fff;
   background: var(--marker-fill);
-  box-shadow: 0 1px 5px #29231335;
+  box-shadow: 0 1px 4px #2923132b;
   transform: translate(-50%, -50%);
 }
 .fleet-map-marker[data-kind='hub'] { --marker-fill: #275b45; }
@@ -404,7 +405,7 @@ const markerIcons: Record<FleetMapMarker['kind'], string> = {
   width: max-content;
   padding: 4px 7px;
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: 6px;
   background: var(--surface);
   color: var(--ink);
   box-shadow: 0 2px 6px #2923131a;
@@ -421,9 +422,16 @@ const markerIcons: Record<FleetMapMarker['kind'], string> = {
   inset-block-start: 10px;
   inset-inline-end: 10px;
   display: grid;
-  gap: 4px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  box-shadow: 0 1px 5px #2923131a;
 }
-.fleet-map-controls button { width: 33px; height: 33px; min-height: 33px; padding: 0; font-size: 18px; }
+.fleet-map-controls .secondary { width: 32px; height: 32px; min-height: 32px; padding: 0; border: 0; border-radius: 0; font-size: 18px; }
+.fleet-map-controls .secondary + .secondary { border-block-start: 1px solid var(--line); }
+.fleet-map-controls .secondary:first-child { border-start-start-radius: 5px; border-start-end-radius: 5px; }
+.fleet-map-controls .secondary:last-child { border-end-start-radius: 5px; border-end-end-radius: 5px; }
+.fleet-map-controls button:focus-visible { z-index: 1; outline-offset: -2px; }
 .fleet-map-attribution {
   position: absolute;
   z-index: 4;

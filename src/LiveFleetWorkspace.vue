@@ -66,6 +66,11 @@ function missionStatus(mission: FleetMission) {
   return pendingDispatch(mission) ? t('Awaiting dispatch', 'En attente d’affectation') : statusLabel(mission.status)
 }
 
+function missionSubtitle(mission: FleetMission) {
+  const zone = mission.pickupZoneId ? zones.value.get(mission.pickupZoneId) : undefined
+  return zone ? `${missionStatus(mission)} · ${zone}` : missionStatus(mission)
+}
+
 function tone(value: string) {
   if (value === 'AVAILABLE') return 'positive'
   if (value === 'INCIDENT' || value === 'PROBLEM_REPORTED') return 'negative'
@@ -263,24 +268,25 @@ defineExpose({ loading, refreshQuietly })
           </select>
         </label>
       </div>
-      <div class="fleet-layer-options" role="group" :aria-label="t('Map layers', 'Calques de la carte')">
-        <label><input v-model="layers.deliveries" type="checkbox" />{{ t('Delivery stops', 'Étapes de livraison') }}</label>
-        <label><input v-model="layers.hubs" type="checkbox" />{{ t('Hubs', 'Relais') }}</label>
-        <label><input v-model="layers.incidents" type="checkbox" />{{ t('Incidents', 'Incidents') }}</label>
+      <div class="fleet-toolbar-meta">
+        <div class="fleet-layer-options" role="group" :aria-label="t('Map layers', 'Calques de la carte')">
+          <label><input v-model="layers.deliveries" type="checkbox" />{{ t('Delivery stops', 'Étapes de livraison') }}</label>
+          <label><input v-model="layers.hubs" type="checkbox" />{{ t('Hubs', 'Relais') }}</label>
+          <label><input v-model="layers.incidents" type="checkbox" />{{ t('Incidents', 'Incidents') }}</label>
+        </div>
+        <p class="fleet-readback">
+          <span class="status-pill" :class="live && online && !failed ? 'positive' : 'neutral'">
+            <span class="fleet-status-dot" aria-hidden="true"></span>
+            {{ !online ? t('Offline', 'Hors ligne') : failed ? t('Showing last update', 'Dernière mise à jour affichée') : live ? t('Live updates', 'Mises à jour en direct') : t('Periodic updates', 'Mises à jour périodiques') }}
+          </span>
+          <span class="fleet-updated-at">{{ t('Updated', 'Actualisé') }} <time :datetime="fleet.updatedAt">{{ formatAdminDateTime(fleet.updatedAt) }}</time></span>
+        </p>
       </div>
     </div>
 
-    <div class="fleet-update">
-      <p v-if="fleet" class="fleet-readback">
-        <span class="status-pill" :class="live && online && !failed ? 'positive' : 'neutral'">
-          <span class="fleet-status-dot" aria-hidden="true"></span>
-          {{ !online ? t('Offline', 'Hors ligne') : failed ? t('Showing last update', 'Dernière mise à jour affichée') : live ? t('Live updates', 'Mises à jour en direct') : t('Periodic updates', 'Mises à jour périodiques') }}
-        </span>
-        {{ t('Updated', 'Actualisé') }}
-        <time :datetime="fleet.updatedAt">{{ formatAdminDateTime(fleet.updatedAt) }}</time>
-      </p>
-      <p v-else-if="loading" role="status">{{ t('Loading fleet…', 'Chargement de la flotte…') }}</p>
-      <p v-else-if="!online" role="status">{{ t('Reconnect to load the fleet.', 'Reconnectez-vous pour charger la flotte.') }}</p>
+    <div v-if="failed || (!fleet && (loading || !online))" class="fleet-update">
+      <p v-if="!fleet && loading" role="status">{{ t('Loading fleet…', 'Chargement de la flotte…') }}</p>
+      <p v-else-if="!fleet && !online" role="status">{{ t('Reconnect to load the fleet.', 'Reconnectez-vous pour charger la flotte.') }}</p>
       <template v-if="failed">
         <p class="error-text" role="status">{{ failed() }}</p>
         <button type="button" class="secondary" :disabled="loading || !online" @click="refreshQuietly">
@@ -303,7 +309,7 @@ defineExpose({ loading, refreshQuietly })
                 <button type="button" class="fleet-row" :aria-pressed="activeSelection?.kind === 'mission' && activeSelection.id === mission.id"
                   @click="selected = { kind: 'mission', id: mission.id }">
                   <span><strong>{{ missionLabel(mission) }}</strong>
-                    <small>{{ missionStatus(mission) }}<template v-if="mission.pickupZoneId && zones.has(mission.pickupZoneId)"> · {{ zones.get(mission.pickupZoneId) }}</template></small>
+                    <small :title="missionSubtitle(mission)">{{ missionSubtitle(mission) }}</small>
                   </span>
                   <AdminIcon name="chevron_right" :size="15" />
                 </button>
@@ -404,44 +410,47 @@ defineExpose({ loading, refreshQuietly })
 
 <style scoped>
 .fleet-workspace { container-type: inline-size; }
-.fleet-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; }
-.fleet-filters, .fleet-layer-options { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
-.fleet-filters { flex: 1 1 530px; }
-.fleet-filters label { flex: 1 1 110px; min-width: 0; gap: 3px; }
-.fleet-filters .fleet-search { flex: 2 1 180px; }
-.fleet-filters select { text-overflow: ellipsis; }
+.fleet-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 14px; margin-block-end: 12px; }
+.fleet-filters { display: grid; flex: 1 1 490px; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 8px; }
+.fleet-filters label { min-width: 0; gap: 3px; color: var(--ink-soft); font-size: 11px; }
+.fleet-filters select, .fleet-search input { font-weight: 500; }
+.fleet-filters select { padding-inline-start: 10px; text-overflow: ellipsis; }
 .fleet-search span { position: relative; }
 .fleet-search svg { position: absolute; inset-inline-start: 9px; top: 50%; translate: 0 -50%; color: var(--muted); pointer-events: none; }
 .fleet-search input { padding-inline-start: 30px; }
-.fleet-layer-options { align-items: center; min-height: 38px; gap: 8px 13px; }
-.fleet-layer-options label { display: flex; align-items: center; gap: 5px; font-size: 12px; }
+.fleet-toolbar-meta { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 7px 14px; }
+.fleet-layer-options { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 12px; }
+.fleet-layer-options label { display: flex; align-items: center; gap: 5px; font-size: 12px; white-space: nowrap; }
 .fleet-layer-options input { width: 15px; min-height: 15px; margin: 0; accent-color: var(--green); }
-.fleet-update { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block: 10px 12px; color: var(--muted); }
+.fleet-update { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block: 0 12px; color: var(--muted); }
 .fleet-update p { margin: 0; }
-.fleet-readback { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; font-size: 12px; }
-.fleet-readback .status-pill { margin-inline-end: 4px; }
+.fleet-readback { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 7px; margin: 0; color: var(--muted); font-size: 11px; }
+.fleet-updated-at { font-variant-numeric: tabular-nums; }
 .fleet-status-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .fleet-layout {
   display: grid;
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 5px;
+  border-radius: var(--dispatch-panel-radius, 8px);
   background: var(--surface);
+  box-shadow: var(--dispatch-panel-shadow, 0 1px 2px #26261f0a);
 }
 .fleet-queue, .fleet-map-panel, .fleet-details { min-width: 0; }
 .fleet-queue { display: flex; flex-direction: column; border-block-end: 1px solid var(--line); }
 .fleet-map-panel { display: flex; flex-direction: column; border-block-end: 1px solid var(--line); }
-.fleet-map-note { display: flex; align-items: flex-start; gap: 6px; margin: 0; padding: 8px 10px; font-size: 12px; color: var(--muted); }
-.fleet-section-title { padding: 13px 12px; border-block-end: 1px solid var(--line); }
-.fleet-section-title h2, .fleet-detail-heading h3 { margin: 0; color: var(--ink); font-size: 14px; }
-.fleet-queue-scroll { max-height: 310px; overflow: auto; }
+.fleet-map-note { display: flex; align-items: flex-start; gap: 6px; margin: 0; padding: 8px 11px; border-block-start: 1px solid var(--line); background: var(--surface); font-size: 11px; color: var(--muted); }
+.fleet-map-note svg { flex: none; }
+.fleet-section-title { padding: 11px 13px; border-block-end: 1px solid var(--line); background: var(--dispatch-header-wash, var(--surface)); }
+.fleet-section-title h2 { margin: 0; color: var(--ink); font-size: 13px; line-height: 1.4; }
+.fleet-detail-heading h3 { margin: 0; color: var(--ink); font-size: 14px; overflow-wrap: anywhere; }
+.fleet-queue-scroll { max-height: 270px; overflow: auto; }
 .fleet-group-title {
   display: flex;
   justify-content: space-between;
   align-items: center;
   margin: 0;
-  padding: 7px 12px;
+  padding: 5px 13px;
   border-block-end: 1px solid var(--line);
   background: var(--dispatch-tint);
   color: var(--ink-soft);
@@ -451,48 +460,54 @@ defineExpose({ loading, refreshQuietly })
 .fleet-list { margin: 0; padding: 0; list-style: none; }
 .fleet-row {
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  gap: 5px;
+  gap: 6px;
   width: 100%;
   min-width: 0;
-  padding: 9px 12px;
+  padding: 5px 13px;
   border: 0;
   border-block-end: 1px solid var(--line);
   border-radius: 0;
   background: var(--surface);
   color: var(--ink);
   text-align: start;
+  line-height: 1.35;
 }
 .fleet-queue .fleet-row { border-radius: 0; }
 .fleet-row > span:first-child { min-width: 0; overflow-wrap: anywhere; }
-.fleet-row strong { display: block; font-size: 13px; font-weight: 650; }
-.fleet-row small { display: block; color: var(--muted); font-size: 11px; font-weight: 450; }
+.fleet-row strong { display: block; font-size: 12px; font-weight: 650; }
+.fleet-row small { display: block; overflow: hidden; margin-block-start: 2px; color: var(--muted); font-size: 11px; font-weight: 450; white-space: nowrap; text-overflow: ellipsis; }
+.fleet-row > svg { flex: none; color: var(--muted); }
 .fleet-row .status-pill { font-size: 10.5px; }
 .fleet-row:hover { background: var(--dispatch-row-hover); }
 .fleet-row[aria-pressed='true'] { background: var(--dispatch-row-selected); box-shadow: inset 3px 0 var(--dispatch-row-marker); }
 .fleet-row:focus-visible { outline-offset: -3px; }
 .fleet-empty { margin: 0; padding: 9px 12px; color: var(--muted); font-size: 12px; }
-.fleet-detail-body { display: grid; align-content: start; gap: 11px; margin: 0; padding: 13px 12px; }
+.fleet-detail-body { display: grid; align-content: start; gap: 10px; min-width: 0; margin: 0; padding: 12px 13px 14px; }
 .fleet-detail-body p { margin: 0; }
 .fleet-detail-heading { display: flex; flex-wrap: wrap; gap: 5px 8px; align-items: center; }
 .fleet-facts > div {
   display: block;
-  padding: 7px 0;
+  padding: 6px 0;
   border-block-end: 1px solid var(--line);
 }
 .fleet-facts dt { color: var(--muted); }
-.fleet-facts dd { margin-block-start: 2px; color: var(--ink-soft); }
+.fleet-facts dd { margin-block-start: 2px; color: var(--ink-soft); overflow-wrap: anywhere; }
 .fleet-availability { display: flex; align-items: center; gap: 7px; color: var(--ink-soft); }
 .fleet-availability strong { margin-inline-start: auto; }
 .fleet-primary { justify-self: start; }
 @container (min-width: 680px) {
+  .fleet-filters { grid-template-columns: minmax(155px, 1.45fr) minmax(115px, 1.15fr) repeat(2, minmax(88px, 1fr)); }
   .fleet-layout { grid-template-columns: minmax(205px, 1fr) minmax(0, 2fr); }
   .fleet-queue { border-inline-end: 1px solid var(--line); }
-  .fleet-queue-scroll { max-height: 510px; }
+  .fleet-queue-scroll { max-height: 400px; }
   .fleet-details { grid-column: 1 / -1; }
 }
 @container (min-width: 950px) {
-  .fleet-layout { grid-template-columns: minmax(220px, .75fr) minmax(0, 1.65fr) minmax(225px, .75fr); min-height: 480px; }
+  .fleet-toolbar-meta { justify-content: space-between; min-height: 38px; }
+  .fleet-readback { flex-direction: column; align-items: flex-start; margin-inline-start: auto; }
+  .fleet-layout { grid-template-columns: minmax(230px, 1fr) minmax(0, 1.92fr) minmax(235px, 1fr); min-height: 428px; }
   .fleet-queue, .fleet-map-panel { border-block-end: 0; border-inline-end: 1px solid var(--line); }
   .fleet-details { grid-column: auto; }
 }
