@@ -593,11 +593,12 @@ onMounted(() => { void run(() => readback(pending.value?.returnId ?? props.initi
   grid-template-columns: minmax(0, 1fr) auto;
   align-content: start;
   gap: 5px 8px;
-  min-height: 92px;
+  min-height: 86px;
   padding: 11px 13px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--dispatch-card-radius);
   background: var(--surface);
+  box-shadow: var(--dispatch-card-shadow);
   color: var(--ink);
   text-align: start;
 }
@@ -605,7 +606,7 @@ onMounted(() => { void run(() => readback(pending.value?.returnId ?? props.initi
   border-color: var(--line-strong);
   background: var(--dispatch-row-hover);
 }
-.return-metric-label { font-size: 13px; font-weight: 580; }
+.return-metric-label { color: var(--ink-soft); font-size: 12px; font-weight: 560; }
 .return-metric svg { color: var(--muted); }
 .return-metric strong {
   grid-column: 1 / -1;
@@ -638,9 +639,11 @@ onMounted(() => { void run(() => readback(pending.value?.returnId ?? props.initi
 .return-queue-tabs .record-tab:focus-visible { outline-offset: -3px; }
 .return-stage-count {
   display: inline-block;
+  min-inline-size: 19px;
   margin-inline-start: 4px;
   padding: 1px 5px;
-  border-radius: 5px;
+  border-radius: 999px;
+  text-align: center;
   background: var(--dispatch-tint);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
@@ -672,17 +675,20 @@ onMounted(() => { void run(() => readback(pending.value?.returnId ?? props.initi
   box-shadow: var(--shadow);
 }
 .return-operations .return-lookup-form, .return-lookup-form label { margin: 0; }
-.return-results, .return-queue-empty { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
-.return-table-wrap { overflow-x: auto; border-radius: 6px 6px 0 0; }
+.return-results, .return-queue-empty { background: var(--surface); border: 1px solid var(--line); border-radius: var(--dispatch-card-radius); }
+.return-results { box-shadow: var(--dispatch-card-shadow); }
+.return-table-wrap { overflow-x: auto; border-radius: var(--dispatch-card-radius) var(--dispatch-card-radius) 0 0; }
 .return-queue-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-.return-queue-table th { text-align: start; }
-.return-queue-table th, .return-queue-table td { border-bottom: 1px solid var(--line); padding: 8px; }
+.return-queue-table th { text-align: start; background: var(--dispatch-header-wash); }
+.return-queue-table th, .return-queue-table td { border-bottom: 1px solid var(--line); padding: 6px 9px; }
+.return-queue-table tbody tr:nth-child(even):not(:hover) { background: var(--dispatch-table-wash); }
+.return-queue-table .status-pill { border-radius: 999px; }
 .return-queue-table tbody tr:last-child > * { border-bottom: 0; }
 .return-queue-table .return-amount { text-align: end; font-variant-numeric: tabular-nums; }
 .return-reference-button, .return-row-action button { white-space: nowrap; }
 .return-operations .return-reference-button { padding: 2px 0; color: var(--ink); font-weight: 640; }
 .return-row-action { text-align: end; }
-.return-operations .return-row-action button { padding: 4px 8px; font-size: 12px; }
+.return-operations .return-row-action button { min-height: 29px; padding: 3px 8px; font-size: 12px; }
 .return-pagination, .return-pagination nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .return-pagination { border-block-start: 1px solid var(--line); padding: 10px; justify-content: space-between; color: var(--muted); font-size: 12px; }
 .return-pagination button { padding: 4px 8px; }
