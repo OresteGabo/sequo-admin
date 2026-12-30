@@ -16,6 +16,7 @@ const props = defineProps<{
   request: AdminControlRequest
   download: (applicationId: string, attachment: RiderReviewAttachment) => Promise<Blob>
   disabled: boolean
+  visitCode?: string
 }>()
 const emit = defineEmits<{
   saved: [application: PartnerApplication]
@@ -117,7 +118,7 @@ async function downloadAttachment(attachment: RiderReviewAttachment) {
 </script>
 
 <template>
-  <RiderInPersonReview v-if="inPerson" :application="application" :request="request" :disabled="disabled"
+  <RiderInPersonReview v-if="inPerson" :application="application" :request="request" :disabled="disabled" :visit-code="visitCode"
     @verified="emit('verified', $event)" @working="emit('working', $event)" @unconfirmed="emit('unconfirmed', $event)"
     @refresh="emit('refresh')" />
   <RiderVerificationEvidence v-for="verification in verifications" :key="verification.id" :verification="verification"

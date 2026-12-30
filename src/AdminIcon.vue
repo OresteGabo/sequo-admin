@@ -32,6 +32,7 @@ const icons: Record<string, string> = {
   close: "M6 6l12 12M6 18 18 6",
   menu: "M4 6h16M4 12h16M4 18h16",
   logout: "M9 3H4v18h5M13 8l5 4-5 4M8 12h13",
+  badge: "M3 5h18v14H3zM10 10a2 2 0 1 1-4 0 2 2 0 0 1 4 0zM5 16a3 3 0 0 1 6 0M14 9h4M14 13h4",
   shield: "M12 2 3 6v6c0 6 9 10 9 10s9-4 9-10V6zM8 12l3 3 5-6",
   lock: "M6 10h12v11H6zM8 10V6a4 4 0 0 1 8 0v4M12 14v3",
   mail: "M3 5h18v14H3zM3 6l9 7 9-7",

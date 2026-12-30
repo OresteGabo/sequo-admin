@@ -142,6 +142,8 @@ const french: Readonly<Record<string, string>> = {
   "Incidents & SOS": "Incidents et SOS",
   "Incident & SOS Dispatch Queue": "File de traitement des incidents et SOS",
   "Review rider reports, verify incident evidence and coordinate delivery recovery.": "Consultez les signalements des livreurs, vérifiez les preuves et coordonnez la reprise des livraisons.",
+  "KYC & Verification": "KYC et vérification",
+  "Review partner applications and verify rider documents or in-person checks.": "Examinez les candidatures des partenaires et vérifiez les documents des livreurs ou les contrôles en personne.",
   "Live Fleet Map": "Carte de la flotte en direct",
   "See rider availability, active deliveries and relay points across Lomé.": "Suivez les disponibilités des livreurs, les livraisons en cours et les points relais à Lomé.",
   "Add rider": "Ajouter un livreur",

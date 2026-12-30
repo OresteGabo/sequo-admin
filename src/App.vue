@@ -47,6 +47,8 @@ import AdminIcon from "./AdminIcon.vue";
 import DeliveryQueue from "./DeliveryQueue.vue";
 import LiveFleetWorkspace from "./LiveFleetWorkspace.vue";
 import IncidentQueueWorkspace from "./IncidentQueueWorkspace.vue";
+import KycVerificationWorkspace from "./KycVerificationWorkspace.vue";
+import AdminPermissionNotice from "./AdminPermissionNotice.vue";
 import AdminSummaryTables from "./AdminSummaryTables.vue";
 import OperationsControlPanel from "./OperationsControlPanel.vue";
 import LocalFixtureGuide from "./LocalFixtureGuide.vue";
@@ -581,6 +583,13 @@ const sections: Section[] = [
     description:
       "Effective business parameters and available configuration workflows.",
     icon: "tune",
+    statusLabel: "Ready",
+  },
+  {
+    id: "kyc-verification",
+    label: "KYC & Verification",
+    description: "Review partner applications and verify rider documents or in-person checks.",
+    icon: "badge",
     statusLabel: "Ready",
   },
 ];
@@ -1538,7 +1547,9 @@ async function fetchRiderReviewAttachment(applicationId: string, attachment: Rid
 }
 
 async function downloadRiderEvidence(applicationId: string, attachment: RiderReviewAttachment): Promise<Blob> {
-  if (!partnerReviewerId.value || partnerEntry.value?.kind !== 'RIDER') throw new AdminRequestError(403);
+  if (!partnerReviewerId.value || (partnerEntry.value?.kind !== 'RIDER' && activeSection.value !== 'kyc-verification')) {
+    throw new AdminRequestError(403);
+  }
   return fetchRiderReviewAttachment(applicationId, attachment);
 }
 
@@ -1937,6 +1948,7 @@ const groupedDeliveries = ref<InstanceType<typeof ConsolidationPanel>>();
 const deliveryQueue = ref<InstanceType<typeof DeliveryQueue>>();
 const liveFleetWorkspace = ref<InstanceType<typeof LiveFleetWorkspace>>();
 const incidentQueueWorkspace = ref<InstanceType<typeof IncidentQueueWorkspace>>();
+const kycWorkspace = ref<InstanceType<typeof KycVerificationWorkspace>>();
 const riderRoster = ref<InstanceType<typeof RiderRoster>>();
 const ordersWorkspace = ref<InstanceType<typeof AdminOrdersWorkspace>>();
 const recordOperations = ref<InstanceType<typeof RecordOperationsWorkspace>>();
@@ -2030,6 +2042,9 @@ watch([liveAccount, accessToken], ([account, token], [previousAccount, previousT
 watch([liveAccount, accessToken, refreshToken], () => scheduleSessionRenewal(), { flush: "post" });
 watch([liveAccount, liveConnected, browserOnline, () => Boolean(visibleOperationsRefresh(liveAreas))],
   scheduleLiveFallback, { flush: "post" });
+const visibleSections = computed(() => sections.filter(section =>
+  section.id !== "kyc-verification" || Boolean(partnerReviewerId.value),
+));
 const navigationGroups = computed(() =>
   [
     {
@@ -2044,16 +2059,16 @@ const navigationGroups = computed(() =>
       label: "Commerce",
       ids: ["payments", "commissions", "negotiations", "benefits"],
     },
-    { label: "Administration", ids: ["notifications", "audit", "settings"] },
+    { label: "Administration", ids: ["notifications", "audit", "settings", "kyc-verification"] },
   ].map((group) => ({
     label: group.label,
     items: group.ids
-      .map((id) => sections.find((section) => section.id === id)!)
+      .map((id) => visibleSections.value.find((section) => section.id === id)!)
       .filter(Boolean),
   })),
 );
 const commandResults = computed(() =>
-  sections.filter((section) =>
+  visibleSections.value.filter((section) =>
     `${w(section.label)} ${w(section.description)} ${section.label} ${section.description}`
       .toLowerCase()
       .includes(commandQuery.value.trim().toLowerCase()),
@@ -2092,7 +2107,9 @@ const activeLoading = computed(() =>
             ? usersLoading.value
             : activeSection.value === "incidents"
               ? incidentQueueWorkspace.value?.loading ?? false
-              : sectionLoading.value,
+              : activeSection.value === "kyc-verification"
+                ? kycWorkspace.value?.loading ?? false
+                : sectionLoading.value,
 );
 const workspaceRefreshNotice = computed(() => {
   if (!browserOnline.value) return t(
@@ -2701,6 +2718,9 @@ function scheduleLiveWorkspaceRefresh() {
       if (changedPartnerKinds.length && partnerReviewerId.value) {
         void loadPendingApplications();
         void partnerOnboarding.value?.refreshVisibleApplications(changedPartnerKinds);
+        if (activeSection.value === "kyc-verification" && !refresh) {
+          void kycWorkspace.value?.refreshVisibleApplications(changedPartnerKinds);
+        }
       }
     } finally {
       retryLiveRead = undefined;
@@ -2771,6 +2791,11 @@ function visibleOperationsRefresh(areas: ReadonlySet<AdminOperationsArea>): (() 
       return;
     case "incidents":
       if (changed("DELIVERIES", "USERS")) return () => { void incidentQueueWorkspace.value?.refreshQuietly(); };
+      return;
+    case "kyc-verification":
+      if (partnerReviewerId.value && changed("USERS", "PAYMENTS")) {
+        return () => { void kycWorkspace.value?.refreshQuietly(); };
+      }
       return;
     case "deliveries":
       if (changed("DELIVERIES")) return () => { void deliveryQueue.value?.refreshQuietly(); };
@@ -2930,13 +2955,25 @@ function onPartnerOnboardingChanged(operation: PartnerOperation) {
   else refreshWorkspace();
 }
 
-async function openPartnerSettings(operation: PartnerOperation, pane?: 'availability') {
+async function openPartnerSettings(operation: PartnerOperation, pane?: 'availability' | 'pay') {
   if (!operation.entityId || !partnerReviewerId.value || partnerEntry.value?.kind !== operation.kind) return;
   if (operation.kind === 'HUB') await relayAdministration.value?.openSite(operation.entityId, 'relay-site-detail');
   else if (operation.kind === 'RIDER') openCatalogRiderRecord({
     id: operation.entityId, displayName: operation.details.displayName, userId: operation.userId,
   }, pane);
   else await openWorkspaceControl('merchant-store-settings', { merchantId: operation.entityId });
+}
+async function openKycPartnerSettings(operation: PartnerOperation, pane?: 'availability' | 'pay') {
+  if (!partnerReviewerId.value || !operation.entityId) return;
+  const section = operation.kind === 'RIDER' ? 'riders' : operation.kind === 'HUB' ? 'relay' : 'merchants';
+  selectSection(section);
+  await nextTick();
+  if (activeSection.value === section) await openPartnerSettings(operation, pane);
+}
+function openKycAccounts() {
+  if (!partnerReviewerId.value) return;
+  selectSection("users");
+  openWorkspaceTools();
 }
 function onControlChanged() {
   refreshWorkspace();
@@ -3459,6 +3496,9 @@ function onWorkspaceLocation() {
             <span v-else-if="active.id === 'incidents'" class="workspace-sticker" data-kind="INCIDENT" aria-hidden="true">
               <AdminIcon name="warning" :size="26" />
             </span>
+            <span v-else-if="active.id === 'kyc-verification'" class="workspace-sticker" data-kind="KYC" aria-hidden="true">
+              <AdminIcon name="badge" :size="26" />
+            </span>
             <div>
               <h1 ref="workspaceHeading" tabindex="-1">{{ w(active.id === "dashboard" ? "Operations overview" : active.title ?? active.label) }}</h1>
               <p>{{ w(active.description) }}</p>
@@ -3546,7 +3586,7 @@ function onWorkspaceLocation() {
               </button>
             </template>
             <button
-              v-else
+              v-else-if="active.id !== 'kyc-verification' || partnerReviewerId"
               type="button"
               class="secondary"
               :class="{ 'icon-button': active.id !== 'dashboard' }"
@@ -3771,6 +3811,16 @@ function onWorkspaceLocation() {
             :request-incident-photo="requestDeliveryIncidentPhoto"
             @open-delivery="openDelivery"
           />
+          <template v-else-if="active.id === 'kyc-verification'">
+            <KycVerificationWorkspace v-if="partnerReviewerId" ref="kycWorkspace" :key="partnerReviewerId"
+              :request="apiRequest" :actor-id="partnerReviewerId" :online="browserOnline"
+              :download-rider-evidence="downloadRiderEvidence"
+              @changed="onPartnerOnboardingChanged" @manage="openKycPartnerSettings" @open-accounts="openKycAccounts" />
+            <AdminPermissionNotice v-else>
+              {{ t('Only staff managers and owners can review verification applications.',
+                'Seuls les responsables du personnel et les propriétaires peuvent examiner les dossiers de vérification.') }}
+            </AdminPermissionNotice>
+          </template>
           <DeliveryQueue
             v-else-if="active.id === 'deliveries'"
             ref="deliveryQueue"
@@ -4097,7 +4147,7 @@ function onWorkspaceLocation() {
             @changed="active.id === 'notifications' ? queueNotificationRefresh() : onControlChanged()"
           />
           <OperationsControlPanel
-            v-if="!['live-map', 'incidents', 'relay', 'catalog', 'riders', 'cooperatives', 'negotiations', 'benefits', 'settings'].includes(active.id) && !layeredSections.has(active.id)"
+            v-if="!['live-map', 'incidents', 'kyc-verification', 'relay', 'catalog', 'riders', 'cooperatives', 'negotiations', 'benefits', 'settings'].includes(active.id) && !layeredSections.has(active.id)"
             ref="serviceControls"
             :key="`${currentUser?.id}:${activeSection}`"
             :category="activeSection"

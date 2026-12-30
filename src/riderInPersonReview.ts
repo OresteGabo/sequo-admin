@@ -51,6 +51,11 @@ export function activeRiderInPersonVisit(application: PartnerApplication): Rider
   return visit
 }
 
+export function normalizeRiderVisitCode(value?: string): string | undefined {
+  const code = value?.trim().toUpperCase()
+  return code && /^RV(?:-[0-9A-HJKMNP-TV-Z]{4}){3}$/.test(code) ? code : undefined
+}
+
 export function riderInPersonIntent(
   application: PartnerApplication, visitReference: string, checked: readonly RiderVerificationPhotoKind[], key: string,
 ): RiderInPersonIntent {
@@ -58,8 +63,8 @@ export function riderInPersonIntent(
   if (!visit || !application.updatedAt || !key) {
     throw new AdminDisplayError('Refresh the application before recording the visit.', 'Actualisez la candidature avant d’enregistrer la visite.')
   }
-  const reference = visitReference.trim().toUpperCase()
-  if (!/^RV(?:-[0-9A-HJKMNP-TV-Z]{4}){3}$/.test(reference)) {
+  const reference = normalizeRiderVisitCode(visitReference)
+  if (!reference) {
     throw new AdminDisplayError('Enter the visit reference shown by the applicant.', 'Saisissez la référence de visite présentée par la personne candidate.')
   }
   if (checked.length !== visit.requiredOriginalKinds.length || !visit.requiredOriginalKinds.every(kind => checked.includes(kind))) {

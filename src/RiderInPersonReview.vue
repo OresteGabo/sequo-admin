@@ -8,7 +8,7 @@ import { partnerMapPinUrl, type PartnerApplication, type RiderVerificationPhotoK
 import { activeRiderInPersonVisit, recordRiderInPersonReview, riderInPersonIntent, riderOriginalLabel,
   type RiderInPersonIntent } from './riderInPersonReview'
 
-const props = defineProps<{ application: PartnerApplication; request: AdminControlRequest; disabled: boolean }>()
+const props = defineProps<{ application: PartnerApplication; request: AdminControlRequest; disabled: boolean; visitCode?: string }>()
 const emit = defineEmits<{
   verified: [application: PartnerApplication]
   working: [busy: boolean]
@@ -45,6 +45,7 @@ function resetForm() {
 
 function openForm() {
   reviewedRevision.value = props.application.updatedAt
+  reference.value = props.visitCode ?? ''
   reviewChanged.value = false
   showForm.value = true
 }

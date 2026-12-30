@@ -478,9 +478,10 @@ function deposit() {
 function discard() {
   if (pending.value && window.confirm(t('Forget the saved retry? Check the history before starting another action. Any completed action stays recorded.', 'Abandonner la relance enregistrée ? Consultez l’historique avant toute nouvelle action. Les actions terminées restent enregistrées.'))) { save(null); refresh() }
 }
+let initialLoad: Promise<void> | undefined
 onMounted(() => {
   siteId.value = pending.value?.siteId ?? ''
-  refresh()
+  initialLoad = run(() => load(), true).finally(() => { initialLoad = undefined })
 })
 async function enterSite(id: string, showView: () => void) {
   if (busy.value || pending.value || navigationLocked.value || slotDialog.value?.open) return
@@ -495,7 +496,9 @@ async function enterSite(id: string, showView: () => void) {
     else siteHeading.value?.focus()
   })
 }
-function openSite(id: string, initialControl = 'relay-parcels') {
+async function openSite(id: string, initialControl = 'relay-parcels') {
+  if (initialLoad) await initialLoad
+  if (disposed) return
   return enterSite(id, () => openControl(initialControl))
 }
 function switchSite(id: string) {

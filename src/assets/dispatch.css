@@ -382,6 +382,7 @@
 .admin-shell .workspace-sticker[data-kind="RIDER"] { background: #dce5d2; color: #365634; transform: rotate(4deg) }
 .admin-shell .workspace-sticker[data-kind="VENDOR"] { background: #f0dfc5; color: #684728 }
 .admin-shell .workspace-sticker[data-kind="INCIDENT"] { background: var(--red); color: #fff }
+.admin-shell .workspace-sticker[data-kind="KYC"] { background: var(--mint); color: var(--dispatch-positive) }
 .admin-shell .page-actions .add-partner { gap: 7px; padding-inline: 11px; }
 .admin-shell .partner-plus { font-size: 19px; line-height: 1; font-weight: 450; }
 .admin-shell .partner-count {
