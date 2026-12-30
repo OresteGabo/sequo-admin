@@ -58,7 +58,8 @@ import AdminAccountTools from "./AdminAccountTools.vue";
 import { adminControlCatalog, permitsControlRole } from "./adminControls";
 import { revealStackedRecord } from "./recordPreview";
 import OwnerAppleLinkDialog from "./OwnerAppleLinkDialog.vue";
-import { canManagePersonnel, hasAdminRole, isOwner } from "./adminPermissions";
+import { canManagePersonnel, hasAdminAccess, hasAdminRole, isOwner } from "./adminPermissions";
+import { deliveryIncidentPhotoUrl, readDeliveryIncidentPhoto, type DeliveryIncidentPhotoEvidence } from "./deliveryIncidentEvidence";
 import PartnerOnboardingPanel from "./PartnerOnboardingPanel.vue";
 import MerchantReportsPanel from "./MerchantReportsPanel.vue";
 import MerchantShopDetails, { type MerchantShopSummary } from "./MerchantShopDetails.vue";
@@ -1505,6 +1506,12 @@ async function readProductLibraryPhoto(path: string): Promise<Blob> {
     }
     return image
   }, 'image/jpeg')
+}
+
+async function requestDeliveryIncidentPhoto(missionId: string, photo: DeliveryIncidentPhotoEvidence): Promise<Blob> {
+  if (!hasAdminAccess(currentUser.value?.roles ?? [])) throw new AdminRequestError(403);
+  return apiRequest(deliveryIncidentPhotoUrl(missionId, photo.id), true, 'GET', undefined,
+    response => readDeliveryIncidentPhoto(response, photo), 'image/jpeg');
 }
 
 async function downloadRiderEvidence(applicationId: string, attachment: RiderReviewAttachment): Promise<Blob> {
@@ -4060,6 +4067,7 @@ function onWorkspaceLocation() {
               :control-ids="(accountAuditLayer || active.id === 'notifications' || active.id === 'audit' || active.id === 'settings') && workspaceLayer.control ? [workspaceLayer.control] : undefined"
               :record-values="accountAuditLayer ? accountAuditScope : undefined"
               :delivery-mission="workspaceLayer.deliveryMission"
+              :request-delivery-incident-photo="requestDeliveryIncidentPhoto"
               tool-layer
               @changed="onControlChanged"
               @order-cancellation-opened="openOrderCancellationReview"

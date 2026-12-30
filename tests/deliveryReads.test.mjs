@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { localizeAdminReadGroup, readAdminSection } from '../src/adminReads.ts'
+import { deliveryIncidentPhotoEvidence, deliveryIncidentPhotoUrl, readDeliveryIncidentPhoto } from '../src/deliveryIncidentEvidence.ts'
 
 test('delivery view renders the refreshed API state for the same order', async () => {
   for (const [status, caption] of [
@@ -76,4 +77,21 @@ test('relay reports distinguish a customer pickup, rider collection, and return 
   assert.deepEqual(rows.map(row => row.details[0]?.label), ['Customer collection', 'Collected by the rider', 'Returned to merchant'])
   assert.deepEqual(rows.map(row => row.details.length), [1, 1, 1])
   assert.doesNotMatch(JSON.stringify(rows.map(row => [row.cells, row.details])), /private-/)
+})
+
+test('incident photo previews require the current mission and bounded JPEG evidence', async () => {
+  const bytes = Uint8Array.of(0xff, 0xd8, 0xff, 0xd9)
+  const photo = { id: 'fixture-photo', contentType: 'image/jpeg', byteSize: bytes.byteLength }
+  const headers = { 'Content-Type': 'image/jpeg' }
+  assert.deepEqual(deliveryIncidentPhotoEvidence(photo), photo)
+  assert.equal(deliveryIncidentPhotoUrl('fixture-mission', photo.id), '/api/delivery/missions/fixture-mission/incident-photo/fixture-photo')
+  assert.throws(() => deliveryIncidentPhotoUrl('..', photo.id))
+  assert.equal(deliveryIncidentPhotoEvidence({ ...photo, byteSize: 1_048_577 }), undefined)
+  assert.equal(deliveryIncidentPhotoEvidence({ ...photo, contentType: 'image/svg+xml' }), undefined)
+  const image = await readDeliveryIncidentPhoto(new Response(bytes, { headers }), photo)
+  assert.equal(image.type, 'image/jpeg')
+  assert.deepEqual(new Uint8Array(await image.arrayBuffer()), bytes)
+  await assert.rejects(readDeliveryIncidentPhoto(new Response('{}', { status: 403 }), photo), error => error.status === 403)
+  await assert.rejects(readDeliveryIncidentPhoto(new Response('<p>x', { headers }), photo))
+  await assert.rejects(readDeliveryIncidentPhoto(new Response(bytes, { headers }), { ...photo, byteSize: 3 }))
 })

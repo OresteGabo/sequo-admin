@@ -3,7 +3,7 @@ import { AdminDisplayError, AdminRequestError, displayAdminError } from './admin
 import { orderStatusMessage } from './orderStatusCopy'
 import { localDeadline, useVisibleDeadline } from './adminVisibleDeadline'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, useId, watch } from "vue";
-import { accountAccessNotice, accountAccessShortcut, canChangeAccountAccess, canChangeAccountRoles, canManageAccount, grantableRoles, isOwner } from "./adminPermissions";
+import { accountAccessNotice, accountAccessShortcut, canChangeAccountAccess, canChangeAccountRoles, canManageAccount, grantableRoles, hasAdminAccess, isOwner } from "./adminPermissions";
 import AdminActionReasonField from "./AdminActionReasonField.vue";
 import AdminPermissionNotice from "./AdminPermissionNotice.vue";
 import { adminReasonSuggestions } from "./adminActionReasons";
@@ -16,6 +16,8 @@ import AdminReferenceInput from "./AdminReferenceInput.vue";
 import AdminOrderDetails from "./AdminOrderDetails.vue";
 import AdminOrderLookup from "./AdminOrderLookup.vue";
 import AdminDeliveryJourney from "./AdminDeliveryJourney.vue";
+import DeliveryIncidentPhoto from "./DeliveryIncidentPhoto.vue";
+import { deliveryIncidentPhotoEvidence, type DeliveryIncidentPhotoEvidence } from "./deliveryIncidentEvidence";
 import AdminRecordSections from "./AdminRecordSections.vue";
 import { actionResultDetails, adminRecordDetails, type DisplayFact, type DisplaySection, type RecordFormat, type RecordSection } from "./adminRecordDetails";
 import { hasAdminReference, referenceText, referenceDisplayValue, referenceForId, referenceSearchQuery } from "./adminReferences";
@@ -55,6 +57,7 @@ const props = defineProps<{
   actionOnly?: boolean;
   initialValues?: AdminControlValues;
   deliveryMission?: string;
+  requestDeliveryIncidentPhoto?: (missionId: string, photo: DeliveryIncidentPhotoEvidence) => Promise<Blob>;
   controlIds?: readonly string[];
   actionIds?: readonly string[];
   recordId?: string;
@@ -604,7 +607,11 @@ const selectedIncident = computed(() => {
   const canResolveBeforePickup = readAt(mission, 'incident.canResolveBeforePickup') === true;
   const note = readAt(mission, 'incident.note') ?? mission.problemMetadata;
   const reasonCode = String(readAt(mission, 'incident.reasonCode') ?? '');
+  const photo = selected.value?.id === 'delivery-mission-detail' && hasAdminAccess(props.roles)
+    ? deliveryIncidentPhotoEvidence(readAt(mission, 'incident.photoEvidence')) : undefined;
   return {
+    missionId: typeof mission.id === 'string' ? mission.id : '',
+    photo,
     holder,
     canResolveBeforePickup,
     holderLabel: incidentHolders[holder] ?? "Unconfirmed",
@@ -1538,8 +1545,15 @@ defineExpose({ refresh, refreshQuietly, openControl, working, activeControlId })
         <aside v-if="selectedIncident" class="notice-text" :aria-label="t('Reported delivery problem', 'Problème de livraison signalé')">
           <strong>{{ controlCopy(selectedIncident.reason) }}</strong>
           <p>{{ t("Parcel holder:", "Détenteur du colis :") }} {{ controlCopy(selectedIncident.holderLabel) }}</p>
-          <p v-if="selectedIncident.note">{{ selectedIncident.note }}</p>
+          <p v-if="selectedIncident.note" class="incident-report-note">{{ selectedIncident.note }}</p>
           <p>{{ controlCopy(selectedIncident.instruction) }}</p>
+          <DeliveryIncidentPhoto
+            v-if="selectedIncident.missionId && selectedIncident.photo && requestDeliveryIncidentPhoto && !loading && !error"
+            :key="`${actorId}:${selectedIncident.missionId}:${selectedIncident.photo.id}`"
+            :mission-id="selectedIncident.missionId"
+            :photo="selectedIncident.photo"
+            :request-photo="requestDeliveryIncidentPhoto"
+          />
         </aside>
         <slot v-if="selectedRecord && !loading && !error" name="record-context" :record="selectedRecord" />
         <div
@@ -1828,6 +1842,7 @@ defineExpose({ refresh, refreshQuietly, openControl, working, activeControlId })
 </template>
 
 <style scoped>
+.incident-report-note { white-space: pre-wrap; overflow-wrap: anywhere; }
 .order-control-workspace { padding: 0; }
 .record-refresh { display: flex; gap: .6rem; align-items: center; }
 .catalog-delivery-inline { grid-column: 1 / -1; }
