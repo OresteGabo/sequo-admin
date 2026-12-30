@@ -423,6 +423,12 @@
   transform: none;
 }
 .admin-shell .workspace-content--compact > .page-heading .workspace-sticker .admin-icon { width: 23px; height: 23px }
+@media (max-width: 740px) {
+  .admin-shell .workspace-content--compact > .page-heading:has(.page-actions > .icon-button:only-child) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}
 .admin-shell .page-actions .add-partner { gap: 7px; padding-inline: 11px; }
 .admin-shell .partner-plus { font-size: 19px; line-height: 1; font-weight: 450; }
 .admin-shell .partner-count {

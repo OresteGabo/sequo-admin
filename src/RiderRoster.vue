@@ -601,6 +601,7 @@ defineExpose({ refreshQuietly })
     border-block-start: 1px solid var(--line);
   }
   .roster-table-wrap .resource-table .roster-row td { padding: 0; border: 0; box-shadow: none; }
+  .roster-table-wrap .resource-table > tbody > .roster-row.row-selected > td:first-child { box-shadow: none; }
   .roster-row.row-selected { box-shadow: inset 3px 0 0 var(--dispatch-row-marker); }
   .roster-row .roster-state { grid-area: 1 / 2; justify-self: end; padding-block-start: 2px; }
   .roster-state .status-pill { white-space: normal; }
