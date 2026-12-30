@@ -25,6 +25,7 @@ const props = defineProps<{
   online: boolean
   live: boolean
   lastSync: string
+  apiRefreshIncomplete: boolean
   order?: OrderQueueRow
   signals: ReturnType<typeof describeOrderSignals>
   request: AdminControlRequest
@@ -156,10 +157,11 @@ const taskLabel = computed(() => {
         <div class="overview-rail-connectivity" role="status">
           <span class="overview-connection" :class="{ 'is-online': online }">
             <span aria-hidden="true" />
-            {{ online ? t('Online', 'En ligne') : t('Offline', 'Hors ligne') }}
+            {{ online ? t('Browser online', 'Navigateur en ligne') : t('Browser offline', 'Navigateur hors ligne') }}
           </span>
-          <p v-if="online && live">{{ t('Live updates connected', 'Actualisation en direct connectée') }}</p>
-          <p v-if="lastSync">{{ lastSync }}</p>
+          <p>{{ online && live ? t('Live updates connected', 'Actualisation en direct connectée') : t('Live updates disconnected', 'Actualisation en direct déconnectée') }}</p>
+          <p v-if="apiRefreshIncomplete">{{ t('API refresh incomplete', 'Actualisation API incomplète') }}</p>
+          <p>{{ lastSync }}</p>
         </div>
       </section>
     </div>

@@ -1909,6 +1909,9 @@ const lastSyncLabel = computed(() => {
   });
   return t(`Last synced ${time}`, `Dernière actualisation à ${time}`);
 });
+const lastApiReadLabel = computed(() => lastUpdatedAt.value
+  ? t(`API · ${lastSyncLabel.value}`, `API · ${lastSyncLabel.value}`)
+  : t("Waiting for API data", "En attente des données de l’API"));
 const LiveFallbackMs = 90_000;
 const WorkspaceStaleAfterMs = 60_000;
 let liveFallbackTimer: number | undefined;
@@ -2141,14 +2144,18 @@ const orderActivity = computed(() => {
 const chartTotal = computed(() =>
   orderActivity.value.reduce((total, day) => total + day.count, 0),
 );
-const activityChartLabel = computed(() =>
-  orderActivity.value
-    .map((day) => dailyOrdersLabel(day))
-    .join(", "),
-);
+const sampledOrderActivity = computed(() => dashboardOrders.value !== undefined &&
+  dashboardOrders.value.total > adminOrders.value.length);
+const orderActivitySampleLabel = computed(() => t(`Based on the latest ${formatCount(adminOrders.value.length)} orders.`,
+  `D’après les ${formatCount(adminOrders.value.length)} dernières commandes.`));
+const activityChartLabel = computed(() => {
+  const dailyCounts = orderActivity.value.map(dailyOrdersLabel).join(", ");
+  return sampledOrderActivity.value ? `${orderActivitySampleLabel.value} ${dailyCounts}` : dailyCounts;
+});
 function dailyOrdersLabel(day: { label: string; count: number }): string {
-  return t(`${day.label}: ${day.count} ${day.count === 1 ? "order" : "orders"}`,
+  const orders = t(`${day.label}: ${day.count} ${day.count === 1 ? "order" : "orders"}`,
     `${day.label} : ${day.count} ${day.count === 1 ? "commande" : "commandes"}`);
+  return sampledOrderActivity.value ? t(`${orders} in the sample`, `${orders} dans l’échantillon`) : orders;
 }
 const exportRows = computed<Record<string, unknown>[]>(() =>
   activeSection.value === "users"
@@ -3606,7 +3613,8 @@ function onWorkspaceLocation() {
             <AdminOverviewRail v-model:tab="overviewRailTab" :quick-view-id="overviewQuickViewId"
               :order="overviewOrder" :signals="overviewOrderSignals" :request="apiRequest"
               :items="priorityActions" :has-oldest-order="Boolean(oldestPreparationOrder)"
-              :can-add-merchant="Boolean(partnerReviewerId)" :online="browserOnline" :live="liveConnected" :last-sync="lastSyncLabel"
+              :can-add-merchant="Boolean(partnerReviewerId)" :online="browserOnline" :live="liveConnected"
+              :last-sync="lastApiReadLabel" :api-refresh-incomplete="Boolean(dashboardError || ordersError || workspaceConnectionError)"
               @open-order="openOrder" @close-order="closeOverviewOrder" @queue="openDashboardQueue"
               @open-oldest="oldestPreparationOrder && openService('orders', 'order-detail', { orderId: oldestPreparationOrder })"
               @dispatch="selectSection('deliveries')" @add-merchant="openMerchantOnboarding" />
@@ -3614,10 +3622,7 @@ function onWorkspaceLocation() {
               <div class="panel-heading">
                 <div>
                   <h2>{{ w("Order activity") }}</h2>
-                  <p v-if="dashboardOrders && dashboardOrders.total > adminOrders.length">
-                    {{ t(`Based on the latest ${formatCount(adminOrders.length)} orders.`,
-                      `D’après les ${formatCount(adminOrders.length)} dernières commandes.`) }}
-                  </p>
+                  <p v-if="sampledOrderActivity">{{ orderActivitySampleLabel }}</p>
                   <p v-else>{{ t("Orders from the last seven days", "Commandes des sept derniers jours") }}</p>
                 </div>
                 <span class="period-chip">{{ w("Last 7 days") }}</span>
@@ -3639,7 +3644,7 @@ function onWorkspaceLocation() {
               <template v-else
                 ><div class="chart-summary">
                   <strong>{{ formatCount(chartTotal) }}</strong
-                  ><span>{{ w("orders in this period") }}</span>
+                  ><span>{{ sampledOrderActivity ? t("orders in the sample", "commandes dans l’échantillon") : w("orders in this period") }}</span>
                 </div>
                 <div
                   class="activity-chart"
