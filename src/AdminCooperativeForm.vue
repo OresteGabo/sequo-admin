@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import AdminIcon from './AdminIcon.vue'
 import CooperativeMerchantPicker from './CooperativeMerchantPicker.vue'
 import CooperativeCreationSummary from './CooperativeCreationSummary.vue'
 import type { AdminControlRequest } from './adminControls'
@@ -161,11 +162,14 @@ defineExpose({ busy, refreshMerchants: () => merchantPicker.value?.refreshQuietl
             </label>
             <label>
               <span>{{ t('City', 'Ville') }} <span class="required-mark" aria-hidden="true">*</span></span>
-              <select v-model="cityChoice" required>
-                <option value="" disabled>{{ t('Choose a city', 'Choisir une ville') }}</option>
-                <option v-for="suggestion in cities" :key="suggestion" :value="suggestion">{{ suggestion }}</option>
-                <option :value="otherCityOption">{{ t('Other city', 'Autre ville') }}</option>
-              </select>
+              <span class="cooperative-city-field">
+                <AdminIcon name="location_on" :size="16" />
+                <select v-model="cityChoice" required>
+                  <option value="" disabled>{{ t('Choose a city', 'Choisir une ville') }}</option>
+                  <option v-for="suggestion in cities" :key="suggestion" :value="suggestion">{{ suggestion }}</option>
+                  <option :value="otherCityOption">{{ t('Other city', 'Autre ville') }}</option>
+                </select>
+              </span>
             </label>
             <label v-if="cityChoice === otherCityOption">
               {{ t('City name', 'Nom de la ville') }}
@@ -231,12 +235,15 @@ defineExpose({ busy, refreshMerchants: () => merchantPicker.value?.refreshQuietl
 .cooperative-creation-grid { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 14px; }
 .cooperative-form-content { min-width: 0; }
 .cooperative-creation-grid .cooperative-form-content { display: grid; gap: 12px; }
-.cooperative-form-content .panel { padding: 14px; border-radius: 7px; }
+.cooperative-form-content .panel { padding: 14px; border-radius: var(--dispatch-card-radius); box-shadow: var(--dispatch-card-shadow); }
 .cooperative-form h2 { margin: 0 0 .45rem; color: var(--ink); font-size: 15px; font-weight: 680; }
 .cooperative-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem 10px; }
 .cooperative-name { grid-column: 1 / -1; }
 .cooperative-fields label, .membership-role { display: grid; align-content: start; gap: .3rem; }
 .cooperative-fields :is(input, select) { width: 100%; }
+.cooperative-city-field { position: relative; }
+.cooperative-city-field > .admin-icon { position: absolute; inset-block-start: 50%; inset-inline-start: 10px; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+.cooperative-city-field > select { padding-inline-start: 32px; }
 .required-mark { color: #974d46; }
 .cooperative-merchant-section p { margin: 0 0 .55rem; }
 .cooperative-merchant-section p.cooperative-email-note { margin: .65rem 0 0; font-size: 12px; }

@@ -61,7 +61,9 @@ const missing = computed(() => steps.value.filter(step => !step.complete))
             <dl>
               <div v-for="field in step.fields" :key="field.label">
                 <dt>{{ field.label }}</dt>
-                <dd :class="{ 'cooperative-field-missing': field.missing }">{{ field.value }}</dd>
+                <dd :class="{ 'cooperative-field-missing': field.missing }">
+                  <AdminIcon v-if="field.missing" name="warning" :size="13" />{{ field.value }}
+                </dd>
               </div>
             </dl>
           </div>
@@ -69,6 +71,7 @@ const missing = computed(() => steps.value.filter(step => !step.complete))
       </ol>
       <div v-if="missing.length" class="cooperative-missing-list" aria-live="polite">
         <h3>
+          <AdminIcon name="warning" :size="14" />
           {{ t(
             missing.length === 1 ? '1 item missing before creation' : `${missing.length} items missing before creation`,
             missing.length === 1 ? '1 élément manquant avant la création' : `${missing.length} éléments manquants avant la création`,
@@ -87,7 +90,7 @@ const missing = computed(() => steps.value.filter(step => !step.complete))
 </template>
 
 <style scoped>
-.cooperative-progress { border: 1px solid var(--line); border-radius: 7px; background: var(--surface); }
+.cooperative-progress { border: 1px solid var(--line); border-radius: var(--dispatch-card-radius); background: var(--surface); box-shadow: var(--dispatch-card-shadow); }
 .cooperative-progress-header, .cooperative-progress-actions {
   display: flex; flex: 0 0 auto; align-items: center; flex-wrap: wrap; padding: 11px 12px; gap: 7px 10px;
 }
@@ -107,7 +110,7 @@ const missing = computed(() => steps.value.filter(step => !step.complete))
 }
 .cooperative-step-marker {
   display: grid; place-items: center; inline-size: 19px; block-size: 19px; border: 1px solid var(--line);
-  border-radius: 50%; background: var(--dispatch-tint); color: var(--muted); font-size: 11px; font-weight: 700;
+  border-radius: 50%; border-color: #e5cea0; background: #fbf2da; color: #765523; font-size: 11px; font-weight: 700;
 }
 .is-complete .cooperative-step-marker { background: #e8f3eb; border-color: #cfe0d4; color: #355b42; }
 .is-complete:not(:last-child)::after { border-inline-start-color: #a6c2ae; }
@@ -117,10 +120,15 @@ const missing = computed(() => steps.value.filter(step => !step.complete))
 }
 .cooperative-step-content dt { color: var(--muted); font-size: 12px; }
 .cooperative-step-content dd { color: var(--ink-soft); text-align: end; font-size: 12px; overflow-wrap: anywhere; }
-.cooperative-step-content dd.cooperative-field-missing { color: var(--green-ink); font-weight: 650; }
-.cooperative-missing-list { margin-top: 10px; padding: 8px 9px; border: 1px solid var(--line); border-radius: 5px; background: var(--dispatch-tint); }
-.cooperative-missing-list h3 { font-size: 12px; }
-.cooperative-missing-list ul { display: grid; gap: 3px; margin: 4px 0 0; padding-inline-start: 14px; color: var(--ink-soft); font-size: 12px; }
+.cooperative-step-content dd.cooperative-field-missing { display: inline-flex; align-items: center; justify-self: end; gap: 4px; color: #765523; font-weight: 650; }
+.cooperative-missing-list { margin-top: 10px; padding: 9px; border: 1px solid #e8d8ae; border-radius: 6px; background: #fcf7e8; }
+.cooperative-missing-list h3 { display: flex; gap: 5px; align-items: center; color: #654214; font-size: 12px; }
+.cooperative-missing-list ul { display: grid; gap: 3px; margin: 5px 0 0; padding: 0; list-style: none; color: var(--ink-soft); font-size: 12px; }
+.cooperative-missing-list li { display: flex; align-items: baseline; gap: 7px; }
+.cooperative-missing-list li::before { content: ''; flex: 0 0 10px; height: 10px; border: 1px solid #ab946e; border-radius: 2px; }
 .cooperative-progress-actions { justify-content: flex-end; border-top: 1px solid var(--line); }
 .cooperative-progress-actions button { min-height: 33px; padding: 5px 9px; }
+.cooperative-progress-actions button[type="submit"] { background: #315746; border-color: #315746; color: #fffdfa; }
+.cooperative-progress-actions button[type="submit"]:hover:not(:disabled) { background: #244737; }
+.cooperative-progress-actions button[type="submit"]:disabled { background: #e6ede8; border-color: #d6e1d8; color: #53675b; opacity: 1; }
 </style>
