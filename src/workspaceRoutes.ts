@@ -1,5 +1,5 @@
 export const workspaceSections = [
-  'dashboard', 'live-map', 'users', 'merchants', 'orders', 'deliveries', 'payments', 'commissions', 'returns',
+  'dashboard', 'live-map', 'incidents', 'users', 'merchants', 'orders', 'deliveries', 'payments', 'commissions', 'returns',
   'relay', 'settings', 'catalog', 'riders', 'negotiations', 'cooperatives', 'benefits', 'notifications', 'audit',
 ] as const
 

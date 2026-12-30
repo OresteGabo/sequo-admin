@@ -46,6 +46,7 @@ import CommissionOverridePanel from "./CommissionOverridePanel.vue";
 import AdminIcon from "./AdminIcon.vue";
 import DeliveryQueue from "./DeliveryQueue.vue";
 import LiveFleetWorkspace from "./LiveFleetWorkspace.vue";
+import IncidentQueueWorkspace from "./IncidentQueueWorkspace.vue";
 import AdminSummaryTables from "./AdminSummaryTables.vue";
 import OperationsControlPanel from "./OperationsControlPanel.vue";
 import LocalFixtureGuide from "./LocalFixtureGuide.vue";
@@ -76,6 +77,7 @@ const MerchantSupportLibraryOffer = defineAsyncComponent(() => import("./Merchan
 type Section = {
   id: SectionId;
   label: string;
+  title?: string;
   statusLabel: "Ready" | "View only" | "Setup needed";
   description: string;
   icon: string;
@@ -484,6 +486,14 @@ const sections: Section[] = [
     description:
       "Follow returns from customer request to inspection and refund instruction.",
     icon: "assignment_return",
+    statusLabel: "Ready",
+  },
+  {
+    id: "incidents",
+    label: "Incidents & SOS",
+    title: "Incident & SOS Dispatch Queue",
+    description: "Review rider reports, verify incident evidence and coordinate delivery recovery.",
+    icon: "warning",
     statusLabel: "Ready",
   },
   {
@@ -1926,6 +1936,7 @@ const catalogWorkspace = ref<InstanceType<typeof AdminCatalogWorkspace>>();
 const groupedDeliveries = ref<InstanceType<typeof ConsolidationPanel>>();
 const deliveryQueue = ref<InstanceType<typeof DeliveryQueue>>();
 const liveFleetWorkspace = ref<InstanceType<typeof LiveFleetWorkspace>>();
+const incidentQueueWorkspace = ref<InstanceType<typeof IncidentQueueWorkspace>>();
 const riderRoster = ref<InstanceType<typeof RiderRoster>>();
 const ordersWorkspace = ref<InstanceType<typeof AdminOrdersWorkspace>>();
 const recordOperations = ref<InstanceType<typeof RecordOperationsWorkspace>>();
@@ -2023,7 +2034,7 @@ const navigationGroups = computed(() =>
   [
     {
       label: "Operations",
-      ids: ["dashboard", "live-map", "orders", "deliveries", "relay", "returns"],
+      ids: ["dashboard", "live-map", "orders", "deliveries", "relay", "returns", "incidents"],
     },
     {
       label: "Network",
@@ -2079,7 +2090,9 @@ const activeLoading = computed(() =>
           ? merchantsLoading.value
           : activeSection.value === "users"
             ? usersLoading.value
-            : sectionLoading.value,
+            : activeSection.value === "incidents"
+              ? incidentQueueWorkspace.value?.loading ?? false
+              : sectionLoading.value,
 );
 const workspaceRefreshNotice = computed(() => {
   if (!browserOnline.value) return t(
@@ -2755,6 +2768,9 @@ function visibleOperationsRefresh(areas: ReadonlySet<AdminOperationsArea>): (() 
       return;
     case "live-map":
       if (changed("DELIVERIES", "USERS", "LOCKERS", "ORDERS")) return () => { void liveFleetWorkspace.value?.refreshQuietly(); };
+      return;
+    case "incidents":
+      if (changed("DELIVERIES", "USERS")) return () => { void incidentQueueWorkspace.value?.refreshQuietly(); };
       return;
     case "deliveries":
       if (changed("DELIVERIES")) return () => { void deliveryQueue.value?.refreshQuietly(); };
@@ -3440,8 +3456,11 @@ function onWorkspaceLocation() {
             <span v-else-if="active.id === 'live-map'" class="workspace-sticker" data-kind="RIDER" aria-hidden="true">
               <AdminIcon name="map" :size="26" />
             </span>
+            <span v-else-if="active.id === 'incidents'" class="workspace-sticker" data-kind="INCIDENT" aria-hidden="true">
+              <AdminIcon name="warning" :size="26" />
+            </span>
             <div>
-              <h1 ref="workspaceHeading" tabindex="-1">{{ w(active.id === "dashboard" ? "Operations overview" : active.label) }}</h1>
+              <h1 ref="workspaceHeading" tabindex="-1">{{ w(active.id === "dashboard" ? "Operations overview" : active.title ?? active.label) }}</h1>
               <p>{{ w(active.description) }}</p>
               <div v-if="active.id === 'dashboard'" class="overview-toolbar">
                 <AdminIcon name="calendar" :size="15" />
@@ -3740,6 +3759,17 @@ function onWorkspaceLocation() {
             :live="liveConnected"
             @open-delivery="openDelivery"
             @open-rider="openCatalogRiderRecord({ id: $event })"
+          />
+          <IncidentQueueWorkspace
+            v-else-if="active.id === 'incidents' && currentUser"
+            ref="incidentQueueWorkspace"
+            :key="currentUser.id"
+            :request="apiRequest"
+            :active="!workspaceLayer"
+            :online="browserOnline"
+            :live="liveConnected"
+            :request-incident-photo="requestDeliveryIncidentPhoto"
+            @open-delivery="openDelivery"
           />
           <DeliveryQueue
             v-else-if="active.id === 'deliveries'"
@@ -4067,7 +4097,7 @@ function onWorkspaceLocation() {
             @changed="active.id === 'notifications' ? queueNotificationRefresh() : onControlChanged()"
           />
           <OperationsControlPanel
-            v-if="!['live-map', 'relay', 'catalog', 'riders', 'cooperatives', 'negotiations', 'benefits', 'settings'].includes(active.id) && !layeredSections.has(active.id)"
+            v-if="!['live-map', 'incidents', 'relay', 'catalog', 'riders', 'cooperatives', 'negotiations', 'benefits', 'settings'].includes(active.id) && !layeredSections.has(active.id)"
             ref="serviceControls"
             :key="`${currentUser?.id}:${activeSection}`"
             :category="activeSection"
