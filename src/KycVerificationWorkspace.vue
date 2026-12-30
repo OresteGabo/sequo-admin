@@ -22,6 +22,7 @@ const props = defineProps<{
   request: AdminControlRequest
   actorId: string
   online: boolean
+  payoutAccountsAvailable?: boolean
   downloadRiderEvidence: (applicationId: string, attachment: RiderReviewAttachment) => Promise<Blob>
 }>()
 const emit = defineEmits<{
@@ -531,7 +532,7 @@ defineExpose({ loading, refreshQuietly, refreshVisibleApplications })
         </section>
 
         <footer class="kyc-actions">
-          <button v-if="selectedDetail?.state === 'APPROVED' && selectedDetail.kind === 'RIDER' && selectedDetail.operation?.entityId"
+          <button v-if="payoutAccountsAvailable && selectedDetail?.state === 'APPROVED' && selectedDetail.kind === 'RIDER' && selectedDetail.operation?.entityId"
             type="button" class="secondary" :disabled="!online" @click="emit('manage', selectedDetail.operation, 'pay')">
             <AdminIcon name="payments" :size="16" />{{ t('Review payout account', 'Vérifier le compte de versement') }}
           </button>

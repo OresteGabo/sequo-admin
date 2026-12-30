@@ -21,7 +21,7 @@ import {
   type RiderRosterRow,
 } from './riderRoster'
 
-const props = defineProps<{ request: AdminControlRequest; refreshKey?: number; active?: boolean }>()
+const props = defineProps<{ request: AdminControlRequest; refreshKey?: number; active?: boolean; monitoringAvailable?: boolean }>()
 const emit = defineEmits<{
   openRider: [rider: RiderRosterRow, pane: RiderRosterPane]
   openMission: [missionId: string]
@@ -35,11 +35,17 @@ const tab = ref<ProfileTab>('overview')
 const focusedTab = ref<ProfileTab>()
 const tabs = computed(() => [
   { id: 'overview', label: t('Overview', 'Aperçu') },
-  { id: 'zones', label: t('Zones & Vehicle', 'Zones et véhicule') },
-  { id: 'device', label: t('Device & Queue', 'Appareil et file') },
+  ...(props.monitoringAvailable ? [
+    { id: 'zones', label: t('Zones & Vehicle', 'Zones et véhicule') },
+    { id: 'device', label: t('Device & Queue', 'Appareil et file') },
+  ] as const : []),
   { id: 'actions', label: t('Actions', 'Actions') },
 ] as const)
 const inactiveTabs = computed(() => tabs.value.filter(item => item.id !== tab.value))
+watch(tabs, visible => {
+  if (!visible.some(item => item.id === tab.value)) tab.value = 'overview'
+  if (focusedTab.value && !visible.some(item => item.id === focusedTab.value)) focusedTab.value = undefined
+})
 
 function tabId(value: ProfileTab) {
   return `${selectedHeadingId}-tab-${value}`
@@ -422,7 +428,7 @@ defineExpose({ refreshQuietly })
               </ul>
             </section>
           </template>
-          <RiderMonitoringDetails v-else-if="tab === 'zones' || tab === 'device'" ref="monitoringDetails"
+          <RiderMonitoringDetails v-else-if="monitoringAvailable && (tab === 'zones' || tab === 'device')" ref="monitoringDetails"
             :view="tab" :courier-id="selectedRider.id" :request="request" :active="active !== false"
             :vehicle="label(vehicles, riderFilterValue(selectedRider.vehicleType))" />
           <div v-else class="roster-history-actions">

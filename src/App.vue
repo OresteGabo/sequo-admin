@@ -49,6 +49,7 @@ import DeliveryQueue from "./DeliveryQueue.vue";
 import LiveFleetWorkspace from "./LiveFleetWorkspace.vue";
 import IncidentQueueWorkspace from "./IncidentQueueWorkspace.vue";
 import KycVerificationWorkspace from "./KycVerificationWorkspace.vue";
+import { useWorkspaceCapabilities, type WorkspaceFeature } from "./workspaceCapabilities";
 import AdminPermissionNotice from "./AdminPermissionNotice.vue";
 import AdminSummaryTables from "./AdminSummaryTables.vue";
 import OperationsControlPanel from "./OperationsControlPanel.vue";
@@ -2006,8 +2007,10 @@ const workspaceRealtime = liveUrl ? createAdminOperationsRealtime({
   onSubscribed: () => {
     liveConnected.value = true;
     stopLiveFallback();
-    if (liveSubscriptionStarted) queueWorkspaceCatchup();
-    else {
+    if (liveSubscriptionStarted) {
+      void refreshWorkspaceCapabilities();
+      queueWorkspaceCatchup();
+    } else {
       if (visibleOperationsRefresh(liveAreas)) queueLiveWorkspaceRefresh(liveAreas);
       queueNotificationRefresh();
       if (partnerApplicationChangesAvailable.value) queuePartnerApplicationRefresh(partnerKinds);
@@ -2022,6 +2025,21 @@ const workspaceRealtime = liveUrl ? createAdminOperationsRealtime({
   onPartnerApplicationsChanged: queuePartnerApplicationRefresh,
 }) : null;
 const liveAccount = computed(() => isAuthenticated.value ? currentUser.value?.id ?? "" : "");
+const {
+  loading: workspaceCapabilitiesLoading,
+  refresh: refreshWorkspaceCapabilities,
+  supports: supportsWorkspaceFeature,
+} = useWorkspaceCapabilities(liveAccount, browserOnline, apiRequest);
+const workspaceFeaturesBySection: Partial<Record<SectionId, WorkspaceFeature>> = {
+  "live-map": "live-map",
+  incidents: "incidents",
+  "kyc-verification": "kyc-verification",
+  settlements: "settlements",
+};
+function isWorkspaceFeatureAvailable(section: SectionId) {
+  const feature = workspaceFeaturesBySection[section];
+  return !feature || supportsWorkspaceFeature(feature);
+}
 watch([liveAccount, accessToken], ([account, token], [previousAccount, previousToken]) => {
   if (account !== previousAccount) {
     pauseWorkspaceRealtime();
@@ -2053,7 +2071,8 @@ watch([liveAccount, accessToken, refreshToken], () => scheduleSessionRenewal(), 
 watch([liveAccount, liveConnected, browserOnline, () => Boolean(visibleOperationsRefresh(liveAreas))],
   scheduleLiveFallback, { flush: "post" });
 const visibleSections = computed(() => sections.filter(section =>
-  section.id !== "kyc-verification" || Boolean(partnerReviewerId.value),
+  isWorkspaceFeatureAvailable(section.id) &&
+    (section.id !== "kyc-verification" || Boolean(partnerReviewerId.value)),
 ));
 const navigationGroups = computed(() =>
   [
@@ -2951,7 +2970,9 @@ function onWorkspacePageHide() {
 }
 
 function refreshWorkspace() {
-  if (isAuthenticated.value && browserOnline.value) queueWorkspaceCatchup();
+  if (!isAuthenticated.value || !browserOnline.value) return;
+  void refreshWorkspaceCapabilities();
+  queueWorkspaceCatchup();
 }
 
 function openPartnerOnboarding() {
@@ -3808,8 +3829,22 @@ function onWorkspaceLocation() {
         <template v-else>
           <div v-show="!workspaceLayer" class="workspace-primary">
           <!-- Existing guarded domain workflows and live record tables. -->
+          <section
+            v-if="!isWorkspaceFeatureAvailable(active.id) && (active.id !== 'kyc-verification' || partnerReviewerId)"
+            class="panel" :aria-busy="workspaceCapabilitiesLoading"
+          >
+            <p role="status">
+              {{ workspaceCapabilitiesLoading
+                ? t('Checking workspace availability…', 'Vérification de la disponibilité de cet espace…')
+                : t('This workspace is unavailable on the current API release.', 'Cet espace est indisponible avec la version actuelle de l’API.') }}
+            </p>
+            <button type="button" class="secondary" :disabled="!browserOnline || workspaceCapabilitiesLoading"
+              @click="refreshWorkspaceCapabilities">
+              {{ t('Check availability again', 'Vérifier de nouveau la disponibilité') }}
+            </button>
+          </section>
           <LiveFleetWorkspace
-            v-if="active.id === 'live-map' && currentUser"
+            v-else-if="active.id === 'live-map' && currentUser"
             ref="liveFleetWorkspace"
             :key="currentUser.id"
             :request="apiRequest"
@@ -3834,6 +3869,7 @@ function onWorkspaceLocation() {
             <KycVerificationWorkspace v-if="partnerReviewerId" ref="kycWorkspace" :key="partnerReviewerId"
               :request="apiRequest" :actor-id="partnerReviewerId" :online="browserOnline"
               :download-rider-evidence="downloadRiderEvidence"
+              :payout-accounts-available="supportsWorkspaceFeature('rider-payout-accounts')"
               @changed="onPartnerOnboardingChanged" @manage="openKycPartnerSettings" @open-accounts="openKycAccounts" />
             <AdminPermissionNotice v-else>
               {{ t('Only staff managers and owners can review verification applications.',
@@ -3855,7 +3891,7 @@ function onWorkspaceLocation() {
             :online="browserOnline"
             :active="!workspaceLayer"
             :live="liveConnected"
-            :can-review-accounts="canManagePartnerPersonnel"
+            :can-review-accounts="canManagePartnerPersonnel && supportsWorkspaceFeature('rider-payout-accounts')"
             @open-rider="openCatalogRiderRecord({ id: $event.id, displayName: $event.displayName }, 'pay')"
             @open-finance="showWorkspaceLayer({ kind: 'finance' })"
           />
@@ -4158,6 +4194,7 @@ function onWorkspaceLocation() {
             :active="!workspaceLayer"
             :key="currentUser.id"
             :request="apiRequest"
+            :monitoring-available="supportsWorkspaceFeature('rider-monitor')"
             @open-rider="openCatalogRiderRecord"
             @open-mission="openDelivery"
             @open-directory="showWorkspaceLayer({ kind: 'rider-directory' })"
@@ -4276,6 +4313,7 @@ function onWorkspaceLocation() {
               :initial-pane="workspaceLayer.initialPane"
               :request="apiRequest"
               :download-payout-identity-photo="downloadPayoutIdentityPhoto"
+              :payout-accounts-available="supportsWorkspaceFeature('rider-payout-accounts')"
               :actor-id="currentUser.id"
               :roles="currentUser.roles"
               @changed="onControlChanged"

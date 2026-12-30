@@ -23,6 +23,7 @@ const props = defineProps<{
   roles: readonly string[]
   request: AdminControlRequest
   downloadPayoutIdentityPhoto: (applicationId: string, attachment: RiderReviewAttachment) => Promise<Blob>
+  payoutAccountsAvailable?: boolean
   refreshKey?: number
   initialPane?: 'options' | RiderRosterPane
 }>()
@@ -146,7 +147,7 @@ defineExpose({ working, shouldRefresh, refreshVisible })
         :initial-values="isProduct ? { includeArchived: true } : undefined" :record-values="recordValues"
         :action-ids="isProduct ? ['edit', 'archive'] : undefined" :open-records="pane === 'deliveries'"
         tool-layer @changed="emit('changed')" @record-opened="openHistoryMission" />
-      <RiderPayoutAccountReview v-if="pane === 'pay' && canManagePersonnel(roles)" ref="payoutReview"
+      <RiderPayoutAccountReview v-if="pane === 'pay' && payoutAccountsAvailable && canManagePersonnel(roles)" ref="payoutReview"
         :courier-id="recordId" :actor-id="actorId" :request="request" :download-identity-photo="downloadPayoutIdentityPhoto" />
       <RiderPayHistory v-if="pane === 'pay'" ref="payHistory" :courier-id="recordId" :request="request" />
     </template>
