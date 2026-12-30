@@ -45,6 +45,7 @@ import PaymentProviderUpdates from "./PaymentProviderUpdates.vue";
 import CommissionOverridePanel from "./CommissionOverridePanel.vue";
 import AdminIcon from "./AdminIcon.vue";
 import DeliveryQueue from "./DeliveryQueue.vue";
+import LiveFleetWorkspace from "./LiveFleetWorkspace.vue";
 import AdminSummaryTables from "./AdminSummaryTables.vue";
 import OperationsControlPanel from "./OperationsControlPanel.vue";
 import LocalFixtureGuide from "./LocalFixtureGuide.vue";
@@ -446,6 +447,13 @@ const sections: Section[] = [
     description:
       "Track customer orders and day-to-day operations.",
     icon: "dashboard",
+    statusLabel: "Ready",
+  },
+  {
+    id: "live-map",
+    label: "Live Fleet Map",
+    description: "See rider availability, active deliveries and relay points across Lomé.",
+    icon: "map",
     statusLabel: "Ready",
   },
   {
@@ -1917,6 +1925,7 @@ const catalogRiderRecord = ref<InstanceType<typeof CatalogRiderRecord>>();
 const catalogWorkspace = ref<InstanceType<typeof AdminCatalogWorkspace>>();
 const groupedDeliveries = ref<InstanceType<typeof ConsolidationPanel>>();
 const deliveryQueue = ref<InstanceType<typeof DeliveryQueue>>();
+const liveFleetWorkspace = ref<InstanceType<typeof LiveFleetWorkspace>>();
 const riderRoster = ref<InstanceType<typeof RiderRoster>>();
 const ordersWorkspace = ref<InstanceType<typeof AdminOrdersWorkspace>>();
 const recordOperations = ref<InstanceType<typeof RecordOperationsWorkspace>>();
@@ -2014,7 +2023,7 @@ const navigationGroups = computed(() =>
   [
     {
       label: "Operations",
-      ids: ["dashboard", "orders", "deliveries", "relay", "returns"],
+      ids: ["dashboard", "live-map", "orders", "deliveries", "relay", "returns"],
     },
     {
       label: "Network",
@@ -2062,13 +2071,15 @@ const isLegacyDataSection = computed(() =>
 const activeLoading = computed(() =>
   activeSection.value === "dashboard"
     ? dashboardLoading.value || ordersLoading.value
-    : activeSection.value === "orders"
-      ? dashboardQueue.value === "merchant-preparation" ? dashboardLoading.value : ordersWorkspace.value?.loading ?? false
-      : activeSection.value === "merchants"
-        ? merchantsLoading.value
-        : activeSection.value === "users"
-          ? usersLoading.value
-          : sectionLoading.value,
+    : activeSection.value === "live-map"
+      ? liveFleetWorkspace.value?.loading ?? false
+      : activeSection.value === "orders"
+        ? dashboardQueue.value === "merchant-preparation" ? dashboardLoading.value : ordersWorkspace.value?.loading ?? false
+        : activeSection.value === "merchants"
+          ? merchantsLoading.value
+          : activeSection.value === "users"
+            ? usersLoading.value
+            : sectionLoading.value,
 );
 const workspaceRefreshNotice = computed(() => {
   if (!browserOnline.value) return t(
@@ -2418,7 +2429,7 @@ function accountProvider(record: Record<string, unknown>): string | undefined {
 }
 
 function openCatalogRiderRecord(row: Record<string, unknown>, initialPane?: RiderRosterPane) {
-  const category = activeSection.value;
+  const category = activeSection.value === "live-map" ? "riders" : activeSection.value;
   if ((category !== "catalog" && category !== "riders") || typeof row.id !== "string" || !row.id) return;
   const name = category === "catalog" ? row.name : row.displayName;
   showWorkspaceLayer({
@@ -2741,6 +2752,9 @@ function visibleOperationsRefresh(areas: ReadonlySet<AdminOperationsArea>): (() 
         return dashboardQueue.value === "merchant-preparation" ? loadPreparationQueue
           : () => { void ordersWorkspace.value?.refreshQuietly(); };
       }
+      return;
+    case "live-map":
+      if (changed("DELIVERIES", "USERS", "LOCKERS", "ORDERS")) return () => { void liveFleetWorkspace.value?.refreshQuietly(); };
       return;
     case "deliveries":
       if (changed("DELIVERIES")) return () => { void deliveryQueue.value?.refreshQuietly(); };
@@ -3423,6 +3437,9 @@ function onWorkspaceLocation() {
             <span v-if="partnerEntry" class="workspace-sticker" :data-kind="partnerEntry.kind" aria-hidden="true">
               <AdminIcon :name="partnerEntry.icon" :size="26" />
             </span>
+            <span v-else-if="active.id === 'live-map'" class="workspace-sticker" data-kind="RIDER" aria-hidden="true">
+              <AdminIcon name="map" :size="26" />
+            </span>
             <div>
               <h1 ref="workspaceHeading" tabindex="-1">{{ w(active.id === "dashboard" ? "Operations overview" : active.label) }}</h1>
               <p>{{ w(active.description) }}</p>
@@ -3713,8 +3730,19 @@ function onWorkspaceLocation() {
         <template v-else>
           <div v-show="!workspaceLayer" class="workspace-primary">
           <!-- Existing guarded domain workflows and live record tables. -->
+          <LiveFleetWorkspace
+            v-if="active.id === 'live-map' && currentUser"
+            ref="liveFleetWorkspace"
+            :key="currentUser.id"
+            :request="apiRequest"
+            :active="!workspaceLayer"
+            :online="browserOnline"
+            :live="liveConnected"
+            @open-delivery="openDelivery"
+            @open-rider="openCatalogRiderRecord({ id: $event })"
+          />
           <DeliveryQueue
-            v-if="active.id === 'deliveries'"
+            v-else-if="active.id === 'deliveries'"
             ref="deliveryQueue"
             :key="currentUser?.id"
             :request="apiRequest"
@@ -4039,7 +4067,7 @@ function onWorkspaceLocation() {
             @changed="active.id === 'notifications' ? queueNotificationRefresh() : onControlChanged()"
           />
           <OperationsControlPanel
-            v-if="!['relay', 'catalog', 'riders', 'cooperatives', 'negotiations', 'benefits', 'settings'].includes(active.id) && !layeredSections.has(active.id)"
+            v-if="!['live-map', 'relay', 'catalog', 'riders', 'cooperatives', 'negotiations', 'benefits', 'settings'].includes(active.id) && !layeredSections.has(active.id)"
             ref="serviceControls"
             :key="`${currentUser?.id}:${activeSection}`"
             :category="activeSection"

@@ -3,6 +3,7 @@ import { computed } from "vue";
 const props = defineProps<{ name: string; size?: number }>();
 const icons: Record<string, string> = {
   dashboard: "M3 3h7v7H3zM14 3h7v4h-7zM14 11h7v10h-7zM3 14h7v7H3z",
+  map: "M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15",
   receipt_long: "M6 3h12v19l-3-2-3 2-3-2-3 2zM9 7h6M9 11h6M9 15h4",
   local_shipping:
     "M3 6h11v11H3zM14 10h4l3 4v3h-7M5 17a2 2 0 1 0 4 0M16 17a2 2 0 1 0 4 0",

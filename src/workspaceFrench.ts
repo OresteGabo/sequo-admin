@@ -139,6 +139,8 @@ const french: Readonly<Record<string, string>> = {
   "Effective business parameters and available configuration workflows.": "Paramètres opérationnels en vigueur et options de configuration.",
   "Operations overview": "Vue d’ensemble des opérations",
   "Track customer orders and day-to-day operations.": "Suivez les commandes clients et les opérations du jour.",
+  "Live Fleet Map": "Carte de la flotte en direct",
+  "See rider availability, active deliveries and relay points across Lomé.": "Suivez les disponibilités des livreurs, les livraisons en cours et les points relais à Lomé.",
   "Add rider": "Ajouter un livreur",
   "Add merchant": "Ajouter un commerçant",
   "Add hub": "Ajouter un point relais",
