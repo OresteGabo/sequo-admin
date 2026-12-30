@@ -99,13 +99,18 @@ watch(() => [props.orderId, props.events, retry.value] as const, async ([orderId
 </template>
 
 <style scoped>
-.cancellation-reviews { display: grid; gap: 9px; margin-block-start: 13px; padding-block-start: 11px; border-block-start: 1px solid var(--line); }
+.cancellation-reviews { display: grid; min-width: 0; gap: 8px; }
 .cancellation-task {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 9px 11px;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 7px 10px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--dispatch-header-wash);
 }
+.cancellation-task > button { grid-column: 2; justify-self: start; }
 .task-icon {
   display: grid;
   place-items: center;
@@ -116,10 +121,10 @@ watch(() => [props.orderId, props.events, retry.value] as const, async ([orderId
   color: var(--ink-soft);
 }
 .task-details { min-width: 0; overflow-wrap: anywhere; }
-.task-heading, .task-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.task-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
 .task-heading h3 { margin: 0; color: var(--ink); font-size: 13px; font-weight: 680; }
-.task-meta { margin-block-start: 2px; color: var(--muted); font-size: 12px; }
-.task-meta > :not(:first-child)::before { content: "·"; margin-inline-end: 8px; }
+.task-meta { display: grid; gap: 2px; margin-block-start: 2px; color: var(--muted); font-size: 12px; }
+.task-meta time { font-size: 11px; }
 .task-reason { margin: 0; color: var(--ink-soft); }
 .task-status {
   padding: 1px 6px;
@@ -132,8 +137,5 @@ watch(() => [props.orderId, props.events, retry.value] as const, async ([orderId
 }
 .task-button.secondary { min-height: 31px; padding: 4px 8px; color: var(--ink); font-size: 12px; white-space: normal; }
 .task-unavailable p { margin: 0; color: var(--muted); font-size: 12px; }
-@container (max-width: 560px) {
-  .cancellation-task { grid-template-columns: auto minmax(0, 1fr); align-items: start; }
-  .cancellation-task button { grid-column: 2; justify-self: start; }
-}
+
 </style>

@@ -57,7 +57,7 @@ details[open] .lookup-chevron { transform: rotate(180deg); }
   position: absolute;
   z-index: 4;
   inset-block-start: calc(100% + 6px);
-  inset-inline-end: 0;
+  inset-inline-start: 0;
   width: min(430px, calc(100vw - 42px));
   margin: 0;
   padding: 12px;

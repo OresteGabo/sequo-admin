@@ -232,16 +232,16 @@ function moveTabs(event: KeyboardEvent) {
             <span v-else-if="lastReadTime">{{ t('Updated', 'Mis à jour à') }} {{ lastReadTime }}</span>
           </div>
           <p v-if="orderNote" class="order-note">{{ orderNote }}</p>
+          <div class="order-heading-actions">
+            <button class="secondary order-refresh-button" type="button" :disabled="refreshing" @click="emit('refresh')">
+              <AdminIcon name="refresh" :size="15" :class="{ spinning: refreshing }" />{{ t('Refresh', 'Actualiser') }}
+            </button>
+            <slot name="lookup" />
+          </div>
         </div>
-        <div class="order-heading-actions">
-          <button class="secondary order-refresh-button" type="button" :disabled="refreshing" @click="emit('refresh')">
-            <AdminIcon name="refresh" :size="15" :class="{ spinning: refreshing }" />{{ t('Refresh', 'Actualiser') }}
-          </button>
-          <slot name="lookup" />
-        </div>
+        <OrderCancellationReviews v-if="canReadCancellation" ref="cancellationReviews" class="order-heading-review" :order-id="orderId"
+          :events="history" :request="request" :can-decide="canDecideCancellation" @review="emit('reviewCancellation', $event)" />
       </div>
-      <OrderCancellationReviews v-if="canReadCancellation" ref="cancellationReviews" :order-id="orderId"
-        :events="history" :request="request" :can-decide="canDecideCancellation" @review="emit('reviewCancellation', $event)" />
     </header>
 
     <div class="order-toolbar">
@@ -394,11 +394,15 @@ function moveTabs(event: KeyboardEvent) {
   position: relative;
   padding: clamp(12px, 2cqw, 18px);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--dispatch-card-radius);
   background: var(--surface);
+  box-shadow: var(--dispatch-card-shadow);
 }
-.order-heading-row { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 18px; }
-.order-heading-main { display: grid; gap: 5px; flex: 1 1 335px; min-width: 0; }
+.order-heading-row { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 12px 18px; }
+.order-heading-main { display: grid; gap: 6px; min-width: 0; }
+@container (min-width: 740px) {
+  .order-heading-row:has(> .order-heading-review) { grid-template-columns: minmax(0, 1fr) minmax(290px, 36%); }
+}
 .order-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 12px; }
 .order-title-row h2 { margin: 0; color: var(--ink); font-size: clamp(20px, 3cqw, 27px); letter-spacing: -.025em; font-weight: 720; }
 .order-state {
@@ -411,12 +415,8 @@ function moveTabs(event: KeyboardEvent) {
 .order-heading-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 9px; color: var(--muted); font-size: 12px; }
 .order-heading-meta > :not(:first-child)::before { content: "·"; margin-inline-end: 9px; }
 .order-note { margin: 1px 0 0; color: var(--ink-soft); font-size: 13px; overflow-wrap: anywhere; }
-.order-heading-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 7px; }
+.order-heading-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 7px; margin-block-start: 4px; }
 .order-refresh-button.secondary { min-height: 34px; padding: 5px 9px; font-size: 12px; }
-@container (max-width: 640px) {
-  .order-heading-main, .order-heading-actions { flex: 1 0 100%; }
-  .order-heading-actions { max-width: 100%; }
-}
 .order-toolbar {
   display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 7px 16px;
   margin-top: 10px; border-bottom: 1px solid var(--line-strong);
@@ -438,7 +438,7 @@ function moveTabs(event: KeyboardEvent) {
 .order-facts:not(.order-facts--overview) { grid-template-columns: minmax(0, 560px); }
 .order-card {
   min-width: 0; padding: 13px 15px; border: 1px solid var(--line);
-  border-radius: 8px; background: var(--surface); overflow-wrap: anywhere;
+  border-radius: var(--dispatch-card-radius); background: var(--surface); box-shadow: var(--dispatch-card-shadow); overflow-wrap: anywhere;
 }
 .order-card h3 { margin: 0 0 8px; color: var(--ink); font-size: 14px; font-weight: 690; }
 .order-card dl { margin: 0; }
@@ -490,7 +490,6 @@ function moveTabs(event: KeyboardEvent) {
 }
 @container (max-width: 490px) {
   .order-facts--overview, .order-facts:not(.order-facts--overview) { grid-template-columns: minmax(0, 1fr); }
-  .order-heading-main { flex-basis: 100%; }
   .order-tabs { flex-wrap: wrap; overflow: visible; }
   .order-search { width: 100%; }
 }
