@@ -3,17 +3,21 @@ import { AdminDisplayError, displayAdminError } from './adminErrors'
 import AdminIcon from './AdminIcon.vue'
 import AdminRecordHistory from './AdminRecordHistory.vue'
 import CopyableReference from './CopyableReference.vue'
+import RiderApplicationReview from './RiderApplicationReview.vue'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import type { AdminControlRequest } from './adminControls'
 import { formatAdminDateTime, t } from './adminLocale'
 import {
-  blankPartnerDraft, draftFromDetails, partnerDetails, partnerRejectionEmailMessage as rejectionEmailMessage,
-  parsePartnerMapPin, partnerMapPinUrl, preparePartnerIntent, restorePartnerIntent, sendPartnerIntent, verifyPartnerOperation,
-  type PartnerApplication, type PartnerIntent, type PartnerKind, type PartnerOperation, type PartnerPreview,
+  blankPartnerDraft, checkedPartnerApplication, draftFromDetails, partnerDetails, partnerRejectionEmailMessage as rejectionEmailMessage,
+  parsePartnerMapPin, partnerMapPinUrl, preparePartnerIntent, restorePartnerIntent, riderReviewMessageLimit, sendPartnerIntent, verifyPartnerOperation,
+  type PartnerApplication, type PartnerIntent, type PartnerKind, type PartnerOperation, type PartnerPreview, type RiderReviewAttachment,
 } from './partnerOnboarding'
 
-const props = defineProps<{ kind: PartnerKind; request: AdminControlRequest; actorId: string; pendingCount?: number }>()
-const emit = defineEmits<{ changed: [operation: PartnerOperation]; manage: [operation: PartnerOperation] }>()
+const props = defineProps<{
+  kind: PartnerKind; request: AdminControlRequest; actorId: string; pendingCount?: number
+  downloadRiderEvidence: (applicationId: string, attachment: RiderReviewAttachment) => Promise<Blob>
+}>()
+const emit = defineEmits<{ changed: [operation: PartnerOperation]; manage: [operation: PartnerOperation, pane?: 'availability'] }>()
 const label = computed(() => ({ VENDOR: 'vendor', RIDER: 'rider', HUB: 'hub' }[props.kind]))
 const frenchLabel = computed(() => ({ VENDOR: 'commerçant', RIDER: 'livreur', HUB: 'point relais' }[props.kind]))
 const applicationTitles: Record<PartnerKind, readonly [string, string]> = {
@@ -42,6 +46,7 @@ const actionLabels: Readonly<Record<string, readonly [string, string]>> = {
 const declineReasonLimit = 240
 const copyApplicationLabel = computed(() => t('Copy application ID', 'Copier l’identifiant de la candidature'))
 const dialog = ref<HTMLDialogElement | null>(null)
+const dialogOpen = ref(false)
 const focusTarget = ref<HTMLElement | null>(null)
 const mode = ref<'DIRECT' | 'APPLICATIONS'>('DIRECT')
 const step = ref<'QUEUE' | 'DETAIL' | 'APPROVE' | 'DECLINE'>('QUEUE')
@@ -61,6 +66,12 @@ const countDescription = computed(() => count.value === undefined ? '' : t(
   `${count.value} candidature${count.value === 1 ? '' : 's'} en attente`,
 ))
 const selected = ref<PartnerApplication | null>(null)
+const riderDetailStatus = ref<'idle' | 'loading' | 'ready' | 'failed'>('idle')
+const riderDetailLoaded = ref(false)
+const riderRequestUnconfirmed = ref(false)
+const riderDetailReady = computed(() => selected.value?.kind !== 'RIDER' || riderDetailStatus.value === 'ready')
+const awaitingRiderResponse = computed(() => selected.value?.kind === 'RIDER' && selected.value.state === 'PENDING' &&
+  selected.value.reviewRequests?.some(item => !item.respondedAt))
 const draft = reactive(blankPartnerDraft())
 const mapPinLink = ref('')
 const savedPinUrl = computed(() => partnerMapPinUrl(
@@ -76,6 +87,7 @@ const applicationPinUrl = computed(() => partnerMapPinUrl(
   selected.value?.details.latitude ?? null, selected.value?.details.longitude ?? null,
 ))
 const reason = ref('')
+const decisionMessage = ref('')
 const workforce = ref('Freelancer')
 const preview = ref<PartnerPreview | null>(null)
 const reviewed = ref<PartnerIntent | null>(null)
@@ -105,6 +117,7 @@ const absent = ref(false)
 const storageKey = computed(() => `sequo_partner_pending:${props.actorId}:${props.kind}`)
 const locked = computed(() => busy.value || pending.value !== null || reviewed.value !== null)
 const applicantEmail = computed(() => selected.value?.details.email?.trim() || null)
+const signedInRiderApplicant = computed(() => selected.value?.kind === 'RIDER' && selected.value.signedInRiderApplicant === true)
 const reviewingApplication = computed(() => mode.value === 'APPLICATIONS' && selected.value !== null)
 let generation = 0
 let queueRequest = 0
@@ -126,6 +139,7 @@ function clearDraft() {
   Object.assign(draft, blankPartnerDraft())
   mapPinLink.value = ''
   reason.value = ''
+  decisionMessage.value = ''
   workforce.value = 'Freelancer'
   preview.value = null
 }
@@ -171,6 +185,36 @@ function selectQueueStatus(status: PartnerApplication['state']) {
   void loadQueue()
 }
 
+async function readRiderDetail() {
+  const application = selected.value
+  if (application?.kind !== 'RIDER' || step.value !== 'DETAIL' || !dialogOpen.value ||
+      busy.value || riderDetailStatus.value === 'loading') return
+  const current = generation
+  const stillSelected = () => generation === current && dialogOpen.value && step.value === 'DETAIL' && selected.value === application
+  riderDetailStatus.value = 'loading'
+  try {
+    const path = `/api/admin/web/partner-applications/${encodeURIComponent(application.id)}`
+    const data = checkedPartnerApplication(await props.request<PartnerApplication>(path), application.id, 'RIDER')
+    if (!stillSelected()) return
+    selected.value = data
+    riderDetailStatus.value = 'ready'
+    riderDetailLoaded.value = true
+    refreshFailed.value = false
+  } catch (failure) {
+    if (!stillSelected()) return
+    riderDetailStatus.value = 'failed'
+    error.value = () => displayAdminError(failure,
+      t('Could not confirm the Rider application. Refresh to try again.', 'Impossible de confirmer la candidature du livreur. Actualisez pour réessayer.'))
+  }
+}
+
+function applyRiderInformation(application: PartnerApplication) {
+  if (!dialogOpen.value || selected.value?.kind !== 'RIDER' || selected.value.id !== application.id) return
+  selected.value = application
+  queueNeedsRefresh = true
+  notice.value = () => t('Information request recorded.', 'Demande de complément enregistrée.')
+}
+
 async function refreshVisibleApplications(kinds: readonly PartnerKind[]) {
   if (!kinds.includes(props.kind) || !dialog.value?.open || mode.value !== 'APPLICATIONS' ||
       pending.value || busy.value) return
@@ -195,14 +239,16 @@ async function refreshVisibleApplications(kinds: readonly PartnerKind[]) {
   const application = selected.value
   if (!application) return
   queueNeedsRefresh = true
+  if (application.kind === 'RIDER' && step.value === 'DETAIL' && !locked.value) {
+    await readRiderDetail()
+    return
+  }
   const current = generation
   const stillSelected = () => current === generation && dialog.value?.open && selected.value === application
   try {
-    const updated = await props.request<PartnerApplication>(`/api/admin/web/partner-applications/${encodeURIComponent(application.id)}`)
+    const updated = checkedPartnerApplication(await props.request<PartnerApplication>(
+      `/api/admin/web/partner-applications/${encodeURIComponent(application.id)}`), application.id, props.kind)
     if (!stillSelected() || pending.value) return
-    if (updated?.id !== application.id || updated.kind !== props.kind) {
-      throw new Error('The application response does not match the selected record.')
-    }
     refreshFailed.value = false
     if (step.value === 'DETAIL' && !locked.value) {
       selected.value = updated
@@ -219,6 +265,9 @@ function chooseMode(next: typeof mode.value) {
   mode.value = next
   step.value = 'QUEUE'
   selected.value = null
+  riderDetailStatus.value = 'idle'
+  riderDetailLoaded.value = false
+  riderRequestUnconfirmed.value = false
   result.value = null
   notice.value = null
   error.value = null
@@ -238,10 +287,13 @@ function open() {
     chooseMode('DIRECT')
   }
   dialog.value.showModal()
+  dialogOpen.value = true
   void focusView()
 }
 function close() {
-  if (!busy.value) dialog.value?.close()
+  if (busy.value) return
+  dialog.value?.close()
+  dialogOpen.value = false
 }
 function reviewApplication(application: PartnerApplication) {
   if (locked.value) return
@@ -252,13 +304,23 @@ function reviewApplication(application: PartnerApplication) {
   error.value = null
   refreshFailed.value = false
   reviewChanged.value = false
+  riderDetailStatus.value = 'idle'
+  riderDetailLoaded.value = false
+  riderRequestUnconfirmed.value = false
   clearDraft()
+  if (application.kind === 'RIDER') void refreshRiderDetail()
   void focusView()
 }
+async function refreshRiderDetail() {
+  error.value = null
+  await readRiderDetail()
+}
 function showDecision(next: 'APPROVE' | 'DECLINE') {
-  if (locked.value || selected.value?.state !== 'PENDING') return
+  if (locked.value || !riderDetailReady.value || riderRequestUnconfirmed.value || selected.value?.state !== 'PENDING' ||
+      (next === 'APPROVE' && awaitingRiderResponse.value)) return
   error.value = null
   reason.value = ''
+  decisionMessage.value = ''
   if (next === 'APPROVE') Object.assign(draft, draftFromDetails(selected.value.details))
   step.value = next
   void focusView()
@@ -266,6 +328,9 @@ function showDecision(next: 'APPROVE' | 'DECLINE') {
 function returnToQueue(later = false) {
   if (locked.value) return
   selected.value = null
+  riderDetailStatus.value = 'idle'
+  riderDetailLoaded.value = false
+  riderRequestUnconfirmed.value = false
   step.value = 'QUEUE'
   error.value = null
   clearDraft()
@@ -281,7 +346,7 @@ function returnToQueue(later = false) {
   void focusView()
 }
 async function review() {
-  if (locked.value || reviewChanged.value) return
+  if (locked.value || reviewChanged.value || (reviewingApplication.value && (!riderDetailReady.value || awaitingRiderResponse.value))) return
   error.value = null
   notice.value = null
   const current = generation
@@ -303,11 +368,13 @@ async function review() {
 }
 function reviewReject() {
   if (locked.value || reviewChanged.value || selected.value?.state !== 'PENDING') return
-  const applicantReason = reason.value.trim()
-  if (!applicantReason || applicantReason.length > declineReasonLimit) {
-    error.value = () => t(`Enter an applicant-facing reason of up to ${declineReasonLimit} characters.`, `Indiquez un motif destiné à la personne candidate, en ${declineReasonLimit} caractères maximum.`)
+  const cleanReason = reason.value.trim()
+  const applicantMessage = decisionMessage.value.trim()
+  if (!cleanReason || cleanReason.length > declineReasonLimit) {
+    error.value = () => t(`Enter a reason of up to ${declineReasonLimit} characters.`, `Indiquez un motif en ${declineReasonLimit} caractères maximum.`)
     return
   }
+  if (applicantMessage.length > riderReviewMessageLimit) return
   error.value = null
   reviewed.value = {
     actorId: props.actorId,
@@ -315,7 +382,8 @@ function reviewReject() {
     action: 'REJECT',
     applicationId: selected.value.id,
     body: {
-      reason: applicantReason,
+      reason: cleanReason,
+      ...(signedInRiderApplicant.value && applicantMessage ? { decisionMessage: applicantMessage } : {}),
       idempotencyKey: crypto.randomUUID(),
       expectedApplicationUpdatedAt: selected.value.updatedAt,
     },
@@ -409,7 +477,15 @@ async function editUnrecorded() {
       if (current !== generation) return
       const application = currentApplications.find(row => row.id === intent.applicationId)
       if (!application) throw new AdminDisplayError('The saved application is no longer pending in this queue. Check its server history before retrying.', 'La candidature enregistrée n’est plus en attente. Consultez son historique sur le serveur avant de réessayer.')
-      selected.value = application
+      const refreshed = application.kind === 'RIDER' ? checkedPartnerApplication(await props.request<PartnerApplication>(
+        `/api/admin/web/partner-applications/${encodeURIComponent(application.id)}`), application.id, 'RIDER') : application
+      if (current !== generation) return
+      if (refreshed.state !== 'PENDING') throw new AdminDisplayError('Review the latest application decision before continuing.', 'Consultez la dernière décision avant de poursuivre.')
+      selected.value = refreshed
+      if (refreshed.kind === 'RIDER') {
+        riderDetailStatus.value = 'ready'
+        riderDetailLoaded.value = true
+      }
       mode.value = 'APPLICATIONS'
       step.value = intent.action === 'REJECT' ? 'DECLINE' : 'APPROVE'
       state.value = 'PENDING'
@@ -423,6 +499,7 @@ async function editUnrecorded() {
     clearDraft()
     if (intent.body.details) Object.assign(draft, draftFromDetails(intent.body.details))
     reason.value = intent.body.reason
+    decisionMessage.value = intent.body.decisionMessage ?? ''
     workforce.value = intent.body.workforceType || 'Freelancer'
     void focusView()
   } catch (failure) {
@@ -431,15 +508,19 @@ async function editUnrecorded() {
     if (current === generation) busy.value = false
   }
 }
-function manage(operation: PartnerOperation) {
+function manage(operation: PartnerOperation, pane?: 'availability') {
   close()
-  emit('manage', operation)
+  emit('manage', operation, pane)
 }
 
 watch(() => [props.actorId, props.kind], () => {
   generation++
   queueRequest++
   dialog.value?.close()
+  dialogOpen.value = false
+  riderDetailStatus.value = 'idle'
+  riderDetailLoaded.value = false
+  riderRequestUnconfirmed.value = false
   mode.value = 'DIRECT'
   step.value = 'QUEUE'
   state.value = 'PENDING'
@@ -552,6 +633,9 @@ defineExpose({ open, refreshVisibleApplications })
 
       <footer class="partner-actions partner-result-actions">
         <button v-if="result.entityId" type="button" @click="manage(result)">{{ t(`Open ${label} settings`, `Ouvrir les paramètres du ${frenchLabel}`) }}</button>
+        <button v-if="kind === 'RIDER' && result.entityId" type="button" class="secondary" @click="manage(result, 'availability')">
+          {{ t('Dispatch availability', 'Disponibilité pour les affectations') }}
+        </button>
         <button type="button" :class="{ secondary: result.entityId }" @click="chooseMode(mode === 'DIRECT' ? 'DIRECT' : 'APPLICATIONS')">
           <AdminIcon v-if="mode === 'APPLICATIONS'" name="arrow_forward" :size="16" class="partner-back-arrow" />
           {{ mode === 'DIRECT' ? t(`Add another ${label}`, `Ajouter un autre ${frenchLabel}`) : t('Back to applications', 'Retour aux candidatures') }}
@@ -583,9 +667,15 @@ defineExpose({ open, refreshVisibleApplications })
       <h3 ref="focusTarget" tabindex="-1">{{ reviewed.action === 'REJECT' ? t('Reject this application?', 'Refuser cette candidature ?') : t(`Confirm ${label} ${selected ? 'approval' : 'registration'}`, `Confirmer ${selected ? 'l’approbation' : 'l’inscription'} du ${frenchLabel}`) }}</h3>
       <template v-if="reviewed.action === 'REJECT'">
         <p>{{ selected?.details.displayName }}</p>
-        <p v-if="applicantEmail"><strong>{{ t('Email recipient', 'Destinataire de l’e-mail') }}</strong> {{ applicantEmail }}</p>
-        <p v-else>{{ t('Email unavailable. The application can still be rejected.', 'Aucune adresse e-mail disponible. La candidature peut tout de même être refusée.') }}</p>
-        <p><strong>{{ t('Applicant-facing reason', 'Motif communiqué à la personne candidate') }}</strong> {{ reviewed.body.reason }}</p>
+        <template v-if="signedInRiderApplicant">
+          <p><strong>{{ t('Internal review reason', 'Motif interne') }}</strong> {{ reviewed.body.reason }}</p>
+          <p v-if="reviewed.body.decisionMessage"><strong>{{ t('Message in Sequo Rider', 'Message dans Sequo Rider') }}</strong> {{ reviewed.body.decisionMessage }}</p>
+        </template>
+        <template v-else>
+          <p v-if="applicantEmail"><strong>{{ t('Email recipient', 'Destinataire de l’e-mail') }}</strong> {{ applicantEmail }}</p>
+          <p v-else>{{ t('Email unavailable. The application can still be rejected.', 'Aucune adresse e-mail disponible. La candidature peut tout de même être refusée.') }}</p>
+          <p><strong>{{ t('Applicant-facing reason', 'Motif communiqué à la personne candidate') }}</strong> {{ reviewed.body.reason }}</p>
+        </template>
       </template>
       <template v-else>
         <p v-if="preview?.existingAccount"><strong>{{ t('Existing account matched', 'Compte existant trouvé') }}</strong> {{ preview.existingAccount.displayName || preview.existingAccount.email || preview.existingAccount.phoneNumber }} · {{ preview.existingAccount.publicReference }}{{ t('. Its identity details are retained.', '. Ses informations d’identité sont conservées.') }}</p>
@@ -671,6 +761,23 @@ defineExpose({ open, refreshVisibleApplications })
         <a :href="applicationPinUrl" target="_blank" rel="noopener noreferrer">{{ t('View the submitted map pin', 'Voir le repère fourni sur la carte') }}</a>
       </p>
       <p v-if="selected.reviewReason"><strong>{{ t('Review reason', 'Motif de la décision') }}</strong> {{ selected.reviewReason }}</p>
+      <p v-if="kind === 'RIDER' && selected.decisionMessage"><strong>{{ t('Message in Sequo Rider', 'Message dans Sequo Rider') }}</strong> {{ selected.decisionMessage }}</p>
+      <template v-if="kind === 'RIDER'">
+        <button type="button" class="secondary" :disabled="locked || riderDetailStatus === 'loading'" @click="refreshRiderDetail">
+          {{ t('Refresh application', 'Actualiser la candidature') }}
+        </button>
+        <p v-if="riderDetailStatus === 'loading' && !riderDetailLoaded" role="status" class="subtle">
+          {{ t('Loading Rider review details…', 'Chargement du dossier de candidature…') }}
+        </p>
+        <RiderApplicationReview v-if="dialogOpen && riderDetailLoaded && selected.reviewRequests !== undefined &&
+          (signedInRiderApplicant || selected.canRequestInformation || selected.reviewRequests.length)" :key="selected.id"
+          :application="selected" :request="request" :download="downloadRiderEvidence"
+          :disabled="locked || !riderDetailReady" @working="busy = $event" @unconfirmed="riderRequestUnconfirmed = $event"
+          @saved="applyRiderInformation" @refresh="refreshRiderDetail" />
+        <p v-if="awaitingRiderResponse" class="subtle">
+          {{ t('Approval is available after the applicant responds.', 'L’approbation est possible après la réponse de la personne candidate.') }}
+        </p>
+      </template>
       <p v-if="selected.operation && rejectionEmailMessage(selected.operation)">{{ rejectionEmailMessage(selected.operation) }}</p>
       <details v-if="selected.history.length">
         <summary>{{ t('Application history', 'Historique de la candidature') }}</summary>
@@ -688,12 +795,15 @@ defineExpose({ open, refreshVisibleApplications })
       </details>
       <div class="partner-actions">
         <template v-if="selected.state === 'PENDING'">
-          <button type="button" @click="showDecision('APPROVE')">{{ t('Approve application', 'Approuver la candidature') }}</button>
-          <button type="button" class="secondary" @click="showDecision('DECLINE')">{{ t('Decline application', 'Refuser la candidature') }}</button>
-          <button type="button" class="secondary" @click="returnToQueue(true)">{{ t('Review later', 'Examiner plus tard') }}</button>
+          <button type="button" :disabled="locked || !riderDetailReady || riderRequestUnconfirmed || awaitingRiderResponse" @click="showDecision('APPROVE')">{{ t('Approve application', 'Approuver la candidature') }}</button>
+          <button type="button" class="secondary" :disabled="locked || !riderDetailReady || riderRequestUnconfirmed" @click="showDecision('DECLINE')">{{ t('Decline application', 'Refuser la candidature') }}</button>
+          <button type="button" class="secondary" :disabled="locked" @click="returnToQueue(true)">{{ t('Review later', 'Examiner plus tard') }}</button>
         </template>
         <template v-else>
           <button v-if="selected.operation?.entityId" type="button" @click="manage(selected.operation)">{{ t(`Open ${label} settings`, `Ouvrir les paramètres du ${frenchLabel}`) }}</button>
+          <button v-if="kind === 'RIDER' && selected.state === 'APPROVED' && selected.operation?.entityId" type="button" class="secondary" @click="manage(selected.operation, 'availability')">
+            {{ t('Dispatch availability', 'Disponibilité pour les affectations') }}
+          </button>
           <button type="button" class="secondary" @click="returnToQueue()">{{ t('Back to applications', 'Retour aux candidatures') }}</button>
         </template>
       </div>
@@ -701,9 +811,17 @@ defineExpose({ open, refreshVisibleApplications })
 
     <form v-else-if="mode === 'APPLICATIONS' && selected && step === 'DECLINE'" @submit.prevent="reviewReject">
       <h3 ref="focusTarget" tabindex="-1">{{ t('Decline', 'Refuser') }} {{ selected.details.businessName || selected.details.displayName }}</h3>
-      <p v-if="applicantEmail"><strong>{{ t('Email recipient', 'Destinataire de l’e-mail') }}</strong> {{ applicantEmail }}{{ t('. The rejection email uses the reason below.', '. Le motif ci-dessous sera inclus dans l’e-mail de refus.') }}</p>
-      <p v-else>{{ t('Email unavailable. The reason is still recorded with the application.', 'Aucune adresse e-mail disponible. Le motif sera tout de même enregistré avec la candidature.') }}</p>
-      <label>{{ t('Reason shown to the applicant', 'Motif communiqué à la personne candidate') }}<textarea v-model="reason" required :maxlength="declineReasonLimit" rows="3" /></label>
+      <template v-if="signedInRiderApplicant">
+        <div class="action-field-grid">
+          <label>{{ t('Internal review reason', 'Motif interne') }}<textarea v-model="reason" required :maxlength="declineReasonLimit" rows="3" /></label>
+          <label>{{ t('Message in Sequo Rider (optional)', 'Message dans Sequo Rider (facultatif)') }}<textarea v-model="decisionMessage" :maxlength="riderReviewMessageLimit" rows="3" /></label>
+        </div>
+      </template>
+      <template v-else>
+        <p v-if="applicantEmail"><strong>{{ t('Email recipient', 'Destinataire de l’e-mail') }}</strong> {{ applicantEmail }}{{ t('. The rejection email uses the reason below.', '. Le motif ci-dessous sera inclus dans l’e-mail de refus.') }}</p>
+        <p v-else>{{ t('Email unavailable. The reason is still recorded with the application.', 'Aucune adresse e-mail disponible. Le motif sera tout de même enregistré avec la candidature.') }}</p>
+        <label>{{ t('Reason shown to the applicant', 'Motif communiqué à la personne candidate') }}<textarea v-model="reason" required :maxlength="declineReasonLimit" rows="3" /></label>
+      </template>
       <div class="partner-actions"><button type="submit" :aria-disabled="reviewChanged">{{ t('Review rejection', 'Vérifier le refus') }}</button><button type="button" class="secondary" @click="returnToQueue(true)">{{ t('Review later', 'Examiner plus tard') }}</button></div>
     </form>
 

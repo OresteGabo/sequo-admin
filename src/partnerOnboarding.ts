@@ -1,5 +1,5 @@
 import { t } from './adminLocale.ts'
-import { AdminDisplayError } from './adminErrors.ts'
+import { AdminDisplayError, readAdminRequestError } from './adminErrors.ts'
 import type { AdminControlRequest } from './adminControls'
 export const partnerKinds = ['VENDOR', 'RIDER', 'HUB'] as const
 export type PartnerKind = typeof partnerKinds[number]
@@ -8,8 +8,120 @@ export type PartnerDetails = { displayName: string; email: string | null; phoneN
 export type PartnerPreview = { details: PartnerDetails; existingAccount: { id: string; publicReference: string; displayName: string | null; email: string | null; phoneNumber: string | null; roles: string[]; updatedAt: string } | null }
 export type PartnerRejectionEmailStatus = 'QUEUED' | 'SENT' | 'FAILED' | 'NO_EMAIL' | 'NOT_QUEUED'
 export type PartnerOperation = { id: string; action: string; kind: PartnerKind; actorUserId: string | null; actorReference: string | null; applicationId: string | null; userId: string | null; userReference: string | null; entityId: string | null; entityReference: string | null; reason: string; details: PartnerDetails; createdAt: string; rejectionEmailStatus?: PartnerRejectionEmailStatus | null }
-export type PartnerApplication = { id: string; kind: PartnerKind; state: 'PENDING' | 'APPROVED' | 'REJECTED'; details: PartnerDetails; submittedAt: string; updatedAt: string; reviewReason: string | null; operation: PartnerOperation | null; history: PartnerOperation[] }
-export type PartnerIntent = { actorId: string; kind: PartnerKind; action: 'REGISTER' | 'APPROVE' | 'REJECT'; applicationId: string | null; body: { details?: PartnerDetails; expectedUserUpdatedAt?: string | null; expectedApplicationUpdatedAt?: string; workforceType?: string; reason: string; idempotencyKey: string } }
+export type RiderReviewAttachment = { id: string; fileName: string; contentType: string; byteSize: number }
+export type RiderReviewRequest = {
+  id: string
+  message: string
+  attachmentRequired: boolean
+  requestedAt: string
+  respondedAt: string | null
+  responseNote: string | null
+  attachments: RiderReviewAttachment[]
+}
+export type PartnerApplication = {
+  id: string
+  kind: PartnerKind
+  state: 'PENDING' | 'APPROVED' | 'REJECTED'
+  details: PartnerDetails
+  submittedAt: string
+  updatedAt: string
+  reviewReason: string | null
+  decisionMessage?: string | null
+  signedInRiderApplicant?: boolean
+  operation: PartnerOperation | null
+  history: PartnerOperation[]
+  reviewRequests?: RiderReviewRequest[]
+  canRequestInformation?: boolean
+}
+export type PartnerIntent = { actorId: string; kind: PartnerKind; action: 'REGISTER' | 'APPROVE' | 'REJECT'; applicationId: string | null; body: { details?: PartnerDetails; expectedUserUpdatedAt?: string | null; expectedApplicationUpdatedAt?: string; workforceType?: string; reason: string; decisionMessage?: string; idempotencyKey: string } }
+export type RiderInformationIntent = {
+  message: string
+  attachmentRequired: boolean
+  expectedApplicationUpdatedAt: string
+  idempotencyKey: string
+}
+
+export const riderReviewMessageLimit = 1000
+const riderReviewMaxFileBytes = 5 * 1024 * 1024
+const riderReviewFileExtensions: Readonly<Record<string, string>> = {
+  'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png',
+}
+
+export function checkedPartnerApplication(data: PartnerApplication, id: string, kind: PartnerKind): PartnerApplication {
+  if (data?.id !== id || data.kind !== kind || !Array.isArray(data.history) || !data.updatedAt ||
+      (data.reviewRequests !== undefined && !Array.isArray(data.reviewRequests))) {
+    throw new AdminDisplayError('The application could not be verified.', 'Impossible de vérifier la candidature.')
+  }
+  return data
+}
+
+export function riderInformationIntent(application: PartnerApplication, message: string, attachmentRequired: boolean, key: string): RiderInformationIntent {
+  if (application.kind !== 'RIDER' || application.state !== 'PENDING' || application.canRequestInformation !== true ||
+      application.reviewRequests?.some(item => !item.respondedAt)) {
+    throw new AdminDisplayError('Refresh the application before requesting information.', 'Actualisez la candidature avant de demander un complément.')
+  }
+  const cleanMessage = message.replace(/[\r\n\t]+/g, ' ').trim()
+  if (!cleanMessage || cleanMessage.length > riderReviewMessageLimit) {
+    throw new AdminDisplayError('Enter up to 1,000 characters for the applicant.', 'Indiquez un message de 1 000 caractères maximum pour la personne candidate.')
+  }
+  return Object.freeze({ message: cleanMessage, attachmentRequired, expectedApplicationUpdatedAt: application.updatedAt, idempotencyKey: key })
+}
+
+export async function requestRiderInformation(request: AdminControlRequest, applicationId: string, intent: RiderInformationIntent): Promise<PartnerApplication> {
+  const data = await request<PartnerApplication>(`/api/admin/web/partner-applications/${encodeURIComponent(applicationId)}/request-information`, true, 'POST', intent)
+  const application = checkedPartnerApplication(data, applicationId, 'RIDER')
+  if (!application.reviewRequests?.some(item => item.message === intent.message && item.attachmentRequired === intent.attachmentRequired)) {
+    throw new AdminDisplayError('The information request could not be confirmed. Retry the same request.', 'La demande de complément n’a pas pu être confirmée. Réessayez la même demande.')
+  }
+  return application
+}
+
+export function riderReviewAttachmentUrl(applicationId: string, attachmentId: string): string {
+  return `/api/admin/web/partner-applications/${encodeURIComponent(applicationId)}/review-attachments/${encodeURIComponent(attachmentId)}`
+}
+
+export function riderReviewDownloadName(attachment: RiderReviewAttachment): string {
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(attachment.id) || !Object.hasOwn(riderReviewFileExtensions, attachment.contentType) ||
+      !Number.isSafeInteger(attachment.byteSize) || attachment.byteSize < 1 || attachment.byteSize > riderReviewMaxFileBytes) {
+    throw new AdminDisplayError('The attachment format could not be verified.', 'Impossible de vérifier le format du document.')
+  }
+  return `rider-review-${attachment.id}.${riderReviewFileExtensions[attachment.contentType]}`
+}
+
+export async function readRiderReviewAttachment(response: Response, attachment: RiderReviewAttachment): Promise<Blob> {
+  if (!response.ok) throw await readAdminRequestError(response)
+  riderReviewDownloadName(attachment)
+  const contentType = response.headers.get('Content-Type')?.split(';')[0]?.trim()
+  if (response.redirected || contentType !== attachment.contentType) {
+    throw new AdminDisplayError('The attachment format could not be verified.', 'Impossible de vérifier le format du document.')
+  }
+  const reportedLength = response.headers.get('Content-Length')
+  if (reportedLength != null && Number(reportedLength) !== attachment.byteSize) {
+    throw new AdminDisplayError('The attachment size could not be verified.', 'Impossible de vérifier la taille du document.')
+  }
+  const reader = response.body?.getReader()
+  const sizeError = () => new AdminDisplayError('The attachment size could not be verified.', 'Impossible de vérifier la taille du document.')
+  if (!reader) throw sizeError()
+  const bytes = new Uint8Array(attachment.byteSize)
+  let received = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (received + value.byteLength > bytes.byteLength) {
+        await reader.cancel()
+        throw sizeError()
+      }
+      bytes.set(value, received)
+      received += value.byteLength
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  if (received !== bytes.byteLength) throw sizeError()
+  return new Blob([bytes], { type: contentType })
+}
+
 export const blankPartnerDraft = (): PartnerDraft => ({ displayName:'', email:'', phoneNumber:'', businessName:'', city:'', neighborhood:'', landmark:'', latitude:'', longitude:'', vehicleType:'' })
 export const draftFromDetails = (d: PartnerDetails): PartnerDraft => ({ displayName:d.displayName ?? '', email:d.email ?? '', phoneNumber:d.phoneNumber ?? '', businessName:d.businessName ?? '', city:d.city ?? '', neighborhood:d.neighborhood ?? '', landmark:d.landmark ?? '', latitude:d.latitude == null ? '' : String(d.latitude), longitude:d.longitude == null ? '' : String(d.longitude), vehicleType:d.vehicleType ?? '' })
 type MapPin = { latitude: number; longitude: number }
@@ -72,7 +184,9 @@ export function preparePartnerIntent(actorId: string, kind: PartnerKind, preview
 }
 export function restorePartnerIntent(raw: string, actorId: string, kind: PartnerKind): PartnerIntent {
   const value = JSON.parse(raw) as PartnerIntent
-  if (!value || value.actorId !== actorId || value.kind !== kind || !['REGISTER','APPROVE','REJECT'].includes(value.action) || !value.body?.idempotencyKey || !value.body.reason || (value.action !== 'REGISTER' && !/^[a-f0-9-]{36}$/i.test(value.applicationId ?? '')) || (value.action !== 'REJECT' && !value.body.details)) throw new AdminDisplayError('The saved decision could not be reopened. Check the application history before discarding it.', 'Impossible de rouvrir la décision. Vérifiez l’historique de la candidature avant de l’abandonner.')
+  if (!value || value.actorId !== actorId || value.kind !== kind || !['REGISTER','APPROVE','REJECT'].includes(value.action) || !value.body?.idempotencyKey || !value.body.reason || (value.action !== 'REGISTER' && !/^[a-f0-9-]{36}$/i.test(value.applicationId ?? '')) || (value.action !== 'REJECT' && !value.body.details) ||
+      (value.body.decisionMessage !== undefined && (value.kind !== 'RIDER' || value.action !== 'REJECT' ||
+        typeof value.body.decisionMessage !== 'string' || value.body.decisionMessage.length > riderReviewMessageLimit))) throw new AdminDisplayError('The saved decision could not be reopened. Check the application history before discarding it.', 'Impossible de rouvrir la décision. Vérifiez l’historique de la candidature avant de l’abandonner.')
   return value
 }
 export async function sendPartnerIntent(request: AdminControlRequest, intent: PartnerIntent): Promise<PartnerOperation> {

@@ -62,7 +62,8 @@ import { canManagePersonnel, hasAdminRole, isOwner } from "./adminPermissions";
 import PartnerOnboardingPanel from "./PartnerOnboardingPanel.vue";
 import MerchantReportsPanel from "./MerchantReportsPanel.vue";
 import MerchantShopDetails, { type MerchantShopSummary } from "./MerchantShopDetails.vue";
-import { partnerKinds, type PartnerKind, type PartnerOperation } from "./partnerOnboarding";
+import { partnerKinds, readRiderReviewAttachment, riderReviewAttachmentUrl,
+  type PartnerKind, type PartnerOperation, type RiderReviewAttachment } from "./partnerOnboarding";
 import RelayAdministrationPanel from "./RelayAdministrationPanel.vue";
 import RecordOperationsWorkspace from "./RecordOperationsWorkspace.vue";
 import BusinessPolicyRows from "./BusinessPolicyRows.vue";
@@ -1506,6 +1507,12 @@ async function readProductLibraryPhoto(path: string): Promise<Blob> {
   }, 'image/jpeg')
 }
 
+async function downloadRiderEvidence(applicationId: string, attachment: RiderReviewAttachment): Promise<Blob> {
+  if (!partnerReviewerId.value || partnerEntry.value?.kind !== 'RIDER') throw new AdminRequestError(403);
+  return apiRequest(riderReviewAttachmentUrl(applicationId, attachment.id), true, 'GET', undefined,
+    response => readRiderReviewAttachment(response, attachment), attachment.contentType);
+}
+
 async function refreshSession(): Promise<boolean> {
   const version = sessionVersion;
   if (refreshInFlight) {
@@ -2875,10 +2882,12 @@ function onPartnerOnboardingChanged(operation: PartnerOperation) {
   else refreshWorkspace();
 }
 
-async function openPartnerSettings(operation: PartnerOperation) {
-  if (!operation.entityId) return;
+async function openPartnerSettings(operation: PartnerOperation, pane?: 'availability') {
+  if (!operation.entityId || !partnerReviewerId.value || partnerEntry.value?.kind !== operation.kind) return;
   if (operation.kind === 'HUB') await relayAdministration.value?.openSite(operation.entityId, 'relay-site-detail');
-  else if (operation.kind === 'RIDER') await openWorkspaceControl('courier-detail', { courierId: operation.entityId, userId: operation.userId });
+  else if (operation.kind === 'RIDER') openCatalogRiderRecord({
+    id: operation.entityId, displayName: operation.details.displayName, userId: operation.userId,
+  }, pane);
   else await openWorkspaceControl('merchant-store-settings', { merchantId: operation.entityId });
 }
 function onControlChanged() {
@@ -3968,6 +3977,7 @@ function onWorkspaceLocation() {
             :pending-count="pendingApplicationCount(partnerEntry.kind)"
             :request="apiRequest"
             :actor-id="partnerReviewerId"
+            :download-rider-evidence="downloadRiderEvidence"
             @changed="onPartnerOnboardingChanged"
             @manage="openPartnerSettings"
           />

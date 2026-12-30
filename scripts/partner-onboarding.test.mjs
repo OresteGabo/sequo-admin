@@ -6,6 +6,7 @@ import { adminLanguage, setAdminLanguage } from '../src/adminLocale.ts'
 import {
  blankPartnerDraft, draftFromDetails, parsePartnerMapPin, partnerDetails, partnerMapPinUrl,
  partnerRejectionEmailMessage, preparePartnerIntent, restorePartnerIntent, sendPartnerIntent, verifyPartnerOperation,
+ readRiderReviewAttachment, requestRiderInformation, riderInformationIntent, riderReviewAttachmentUrl, riderReviewDownloadName,
 } from '../src/partnerOnboarding.ts'
 const actor='reviewer',key='saved-partner-action',applicationId='ac04e3ad-81aa-45c0-85ed-792737042e40'
 const draft=()=>({...blankPartnerDraft(),displayName:'Partner',phoneNumber:'+22890123457',city:'Lomé',neighborhood:'Tokoin',vehicleType:'Moto'})
@@ -121,4 +122,37 @@ test('current validation and email status follow the language without changing t
  } finally {
   setAdminLanguage(previousLanguage)
  }
+})
+
+
+test('Rider information requests preserve the reviewed revision and retry identity', async () => {
+ const application = {id:applicationId,kind:'RIDER',state:'PENDING',details:details(),updatedAt:'2026-11-09T17:00:00.654321Z',history:[],reviewRequests:[],canRequestInformation:true}
+ const intent = riderInformationIntent(application,'  Please attach\r\n\ta supporting document.  ',true,key)
+ assert.ok(Object.isFrozen(intent))
+ assert.deepEqual(intent,{message:'Please attach a supporting document.',attachmentRequired:true,expectedApplicationUpdatedAt:application.updatedAt,idempotencyKey:key})
+ assert.throws(() => riderInformationIntent({...application,kind:'HUB'},'Please update your details.',false,key))
+ assert.throws(() => riderInformationIntent({...application,reviewRequests:[{respondedAt:null}]},'Please update your details.',false,key))
+ const current = {...application,canRequestInformation:false,reviewRequests:[{id:'review-open',message:intent.message,attachmentRequired:true,respondedAt:null,attachments:[]}]}
+ assert.equal(await requestRiderInformation(async(path,retry,method,body) => {
+  assert.equal(path,`/api/admin/web/partner-applications/${applicationId}/request-information`)
+  assert.equal(method,'POST')
+  assert.equal(body,intent)
+  return current
+ },applicationId,intent),current)
+ await assert.rejects(requestRiderInformation(async()=>({...current,id:'another-application'}),applicationId,intent))
+ await assert.rejects(requestRiderInformation(async()=>application,applicationId,intent))
+})
+
+test('private attachment downloads require the exact permitted file format and byte size', async () => {
+ const file = { id:'review-file',fileName:'Applicant document.pdf',contentType:'application/pdf',byteSize:4 }
+ assert.equal(riderReviewDownloadName(file),'rider-review-review-file.pdf')
+ assert.equal(riderReviewAttachmentUrl(applicationId,file.id),`/api/admin/web/partner-applications/${applicationId}/review-attachments/${file.id}`)
+ assert.throws(() => riderReviewDownloadName({...file,contentType:'text/html'}))
+ assert.throws(() => riderReviewDownloadName({...file,byteSize:5*1024*1024+1}))
+ const headers = {'Content-Type':'application/pdf'}
+ assert.equal((await readRiderReviewAttachment(new Response('file',{headers}),file)).size,4)
+ await assert.rejects(readRiderReviewAttachment(new Response('files',{headers}),file))
+ await assert.rejects(readRiderReviewAttachment(new Response('bad!',{headers:{'Content-Type':'text/html'}}),file))
+ await assert.rejects(readRiderReviewAttachment(new Response('file',{headers:{...headers,'Content-Length':'2'}}),file))
+ await assert.rejects(readRiderReviewAttachment(new Response('{}',{status:403}),file),error=>error.status===403)
 })

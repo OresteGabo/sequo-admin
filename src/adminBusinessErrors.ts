@@ -13,6 +13,9 @@ export const businessMessages: Readonly<Record<string, readonly [string, string]
 
   partner_account_changed: ['The applicant’s account changed. Refresh the application before reviewing it.', 'Le compte du demandeur a changé. Actualisez la candidature avant de l’examiner.'],
   partner_application_changed: ['This application changed. Refresh its current review.', 'Cette candidature a changé. Actualisez le dossier.'],
+  rider_review_request_open: ['Wait for the applicant to respond to the open information request.', 'Attendez la réponse de la personne candidate à la demande de complément en cours.'],
+  rider_review_limit: ['The application has reached its information request limit.', 'La candidature a atteint la limite des demandes de complément.'],
+  rider_review_unavailable: ['Information requests are available for applications submitted in Sequo Rider.', 'Les demandes de complément sont disponibles pour les candidatures déposées dans Sequo Rider.'],
   partner_identity_conflict: ['These contact details belong to different accounts. Review them before continuing.', 'Ces coordonnées correspondent à des comptes différents. Vérifiez-les avant de poursuivre.'],
   partner_write_conflict: ['Another change was saved first. Refresh the application and check its current status.', 'Une autre modification a été enregistrée en premier. Actualisez la candidature et vérifiez son état.'],
   partner_retry_conflict: ['This retry differs from the saved action. Review its history before continuing.', 'Cette relance diffère de l’action enregistrée. Consultez son historique avant de poursuivre.'],
