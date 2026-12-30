@@ -219,16 +219,16 @@ watch(() => props.order.id, () => {
 <style scoped>
 .order-quick-view {
   border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--dispatch-paper);
-  box-shadow: 0 1px 3px #26261f0b;
+  border-radius: var(--dispatch-card-radius);
+  background: var(--surface);
+  box-shadow: var(--dispatch-card-shadow);
 }
 .order-quick-heading {
   flex: 0 0 auto;
   padding: 11px 14px 13px;
   border-block-end: 1px solid var(--line);
-  background: var(--dispatch-tint);
-  border-radius: 7px 7px 0 0;
+  background: var(--dispatch-header-wash);
+  border-radius: var(--dispatch-card-radius) var(--dispatch-card-radius) 0 0;
 }
 .order-quick-caption { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .order-quick-caption > span { color: var(--muted); font-size: 11px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
@@ -237,7 +237,8 @@ watch(() => props.order.id, () => {
 .order-quick-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; color: var(--muted); font-size: 11px; }
 .order-quick-meta .status-pill { padding: 1px 6px; font-size: 11px; }
 .order-quick-view .order-quick-open {
-  justify-content: space-between;
+  justify-content: center;
+  gap: 8px;
   min-height: 33px;
   width: 100%;
   margin-top: 11px;
@@ -250,7 +251,7 @@ watch(() => props.order.id, () => {
 .order-quick-view .order-quick-open:hover { background: var(--dispatch-row-selected); }
 .order-quick-body:focus-visible { outline: 2px solid var(--dispatch-focus); outline-offset: -2px; }
 .order-quick-content { padding-inline: 14px; }
-.order-quick-content > section { padding-block: 10px; }
+.order-quick-content > section { padding-block: 11px; }
 .order-quick-content > section + section { border-block-start: 1px solid var(--line); }
 .order-quick-content h3 { margin: 0 0 7px; color: var(--ink); font-size: 13px; font-weight: 680; }
 .order-quick-fact { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 7px; color: var(--muted); }
@@ -308,7 +309,7 @@ watch(() => props.order.id, () => {
 }
 .order-quick-content dt { color: var(--muted); }
 .order-quick-content dd { color: var(--ink-soft); text-align: end; overflow-wrap: anywhere; }
-.order-quick-totals { margin-top: 7px; }
+.order-quick-totals { margin-top: 6px; padding-top: 5px; border-top: 1px dashed var(--line); }
 .order-quick-content dl > .order-quick-total { margin-top: 4px; padding-top: 5px; border-top: 1px solid var(--line); font-weight: 700; }
 .order-quick-total :is(dt, dd) { color: var(--ink); }
 .order-quick-message p { margin: 0; }
