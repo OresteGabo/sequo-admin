@@ -40,6 +40,7 @@ import {
 import ConsolidationPanel from "./ConsolidationPanel.vue";
 import ReturnOperationsPanel from "./ReturnOperationsPanel.vue";
 import FinanceLedgerPanel from "./FinanceLedgerPanel.vue";
+import RiderSettlementWorkspace from "./RiderSettlementWorkspace.vue";
 import PaymentInvestigationPanel from "./PaymentInvestigationPanel.vue";
 import PaymentProviderUpdates from "./PaymentProviderUpdates.vue";
 import CommissionOverridePanel from "./CommissionOverridePanel.vue";
@@ -532,6 +533,14 @@ const sections: Section[] = [
     label: "Cooperatives",
     description: "Review merchant groupings and shared collection workflows.",
     icon: "cooperatives",
+    statusLabel: "Ready",
+  },
+  {
+    id: "settlements",
+    label: "Settlements & Payouts",
+    title: "Rider Settlements & Remuneration",
+    description: "Review recorded rider earnings, holds, and payout account status.",
+    icon: "account_balance_wallet",
     statusLabel: "Ready",
   },
   {
@@ -1950,6 +1959,7 @@ const liveFleetWorkspace = ref<InstanceType<typeof LiveFleetWorkspace>>();
 const incidentQueueWorkspace = ref<InstanceType<typeof IncidentQueueWorkspace>>();
 const kycWorkspace = ref<InstanceType<typeof KycVerificationWorkspace>>();
 const riderRoster = ref<InstanceType<typeof RiderRoster>>();
+const riderSettlementWorkspace = ref<InstanceType<typeof RiderSettlementWorkspace>>();
 const ordersWorkspace = ref<InstanceType<typeof AdminOrdersWorkspace>>();
 const recordOperations = ref<InstanceType<typeof RecordOperationsWorkspace>>();
 const commissionOverrides = ref<InstanceType<typeof CommissionOverridePanel>>();
@@ -2057,7 +2067,7 @@ const navigationGroups = computed(() =>
     },
     {
       label: "Commerce",
-      ids: ["payments", "commissions", "negotiations", "benefits"],
+      ids: ["settlements", "payments", "commissions", "negotiations", "benefits"],
     },
     { label: "Administration", ids: ["notifications", "audit", "settings", "kyc-verification"] },
   ].map((group) => ({
@@ -2109,7 +2119,9 @@ const activeLoading = computed(() =>
               ? incidentQueueWorkspace.value?.loading ?? false
               : activeSection.value === "kyc-verification"
                 ? kycWorkspace.value?.loading ?? false
-                : sectionLoading.value,
+                : activeSection.value === "settlements"
+                  ? riderSettlementWorkspace.value?.loading ?? false
+                  : sectionLoading.value,
 );
 const workspaceRefreshNotice = computed(() => {
   if (!browserOnline.value) return t(
@@ -2459,7 +2471,8 @@ function accountProvider(record: Record<string, unknown>): string | undefined {
 }
 
 function openCatalogRiderRecord(row: Record<string, unknown>, initialPane?: RiderRosterPane) {
-  const category = activeSection.value === "live-map" ? "riders" : activeSection.value;
+  const category = activeSection.value === "live-map" || activeSection.value === "settlements"
+    ? "riders" : activeSection.value;
   if ((category !== "catalog" && category !== "riders") || typeof row.id !== "string" || !row.id) return;
   const name = category === "catalog" ? row.name : row.displayName;
   showWorkspaceLayer({
@@ -2839,6 +2852,9 @@ function visibleOperationsRefresh(areas: ReadonlySet<AdminOperationsArea>): (() 
       return;
     case "benefits":
       if (changed("BENEFITS")) return () => recordOperations.value?.refreshVisible(areas);
+      return;
+    case "settlements":
+      if (changed("PAYMENTS", "DELIVERIES", "USERS")) return () => { void riderSettlementWorkspace.value?.refreshQuietly(); };
       return;
     case "payments":
       if (changed("PAYMENTS", "ORDERS", "RETURNS")) return () => { void paymentInvestigation.value?.refreshVisible(); };
@@ -3499,6 +3515,9 @@ function onWorkspaceLocation() {
             <span v-else-if="active.id === 'kyc-verification'" class="workspace-sticker" data-kind="KYC" aria-hidden="true">
               <AdminIcon name="badge" :size="26" />
             </span>
+            <span v-else-if="active.id === 'settlements'" class="workspace-sticker" data-kind="SETTLEMENTS" aria-hidden="true">
+              <AdminIcon name="account_balance_wallet" :size="26" />
+            </span>
             <div>
               <h1 ref="workspaceHeading" tabindex="-1">{{ w(active.id === "dashboard" ? "Operations overview" : active.title ?? active.label) }}</h1>
               <p>{{ w(active.description) }}</p>
@@ -3828,6 +3847,18 @@ function onWorkspaceLocation() {
             :request="apiRequest"
             @open-delivery="openDelivery"
           />
+          <RiderSettlementWorkspace
+            v-else-if="active.id === 'settlements' && currentUser"
+            ref="riderSettlementWorkspace"
+            :key="currentUser.id"
+            :request="apiRequest"
+            :online="browserOnline"
+            :active="!workspaceLayer"
+            :live="liveConnected"
+            :can-review-accounts="canManagePartnerPersonnel"
+            @open-rider="openCatalogRiderRecord({ id: $event.id, displayName: $event.displayName }, 'pay')"
+            @open-finance="showWorkspaceLayer({ kind: 'finance' })"
+          />
           <PaymentInvestigationPanel
             v-else-if="active.id === 'payments'"
             ref="paymentInvestigation"
@@ -4147,7 +4178,7 @@ function onWorkspaceLocation() {
             @changed="active.id === 'notifications' ? queueNotificationRefresh() : onControlChanged()"
           />
           <OperationsControlPanel
-            v-if="!['live-map', 'incidents', 'kyc-verification', 'relay', 'catalog', 'riders', 'cooperatives', 'negotiations', 'benefits', 'settings'].includes(active.id) && !layeredSections.has(active.id)"
+            v-if="!['live-map', 'incidents', 'kyc-verification', 'settlements', 'relay', 'catalog', 'riders', 'cooperatives', 'negotiations', 'benefits', 'settings'].includes(active.id) && !layeredSections.has(active.id)"
             ref="serviceControls"
             :key="`${currentUser?.id}:${activeSection}`"
             :category="activeSection"

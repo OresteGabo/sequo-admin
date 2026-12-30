@@ -1,6 +1,6 @@
 export const workspaceSections = [
   'dashboard', 'live-map', 'incidents', 'users', 'merchants', 'orders', 'deliveries', 'payments', 'commissions', 'returns',
-  'relay', 'settings', 'kyc-verification', 'catalog', 'riders', 'negotiations', 'cooperatives', 'benefits', 'notifications', 'audit',
+  'relay', 'settings', 'kyc-verification', 'settlements', 'catalog', 'riders', 'negotiations', 'cooperatives', 'benefits', 'notifications', 'audit',
 ] as const
 
 export type SectionId = typeof workspaceSections[number]
