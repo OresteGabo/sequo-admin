@@ -11,13 +11,22 @@ const props = defineProps<{
   verification: RiderReviewRequest
   download: (applicationId: string, attachment: RiderReviewAttachment) => Promise<Blob>
   disabled: boolean
+  compact?: boolean
+  canRequestReplacement?: boolean
 }>()
+const emit = defineEmits<{ requestReplacement: [documentLabel: string] }>()
 
 const photoLabels: Record<RiderVerificationPhotoKind, [string, string]> = {
   IDENTITY_PHOTO: ['Identity document', 'Pièce d’identité'],
   DRIVING_LICENCE: ['Driving licence', 'Permis de conduire'],
   VEHICLE_DOCUMENT: ['Vehicle document', 'Document du véhicule'],
   PROFILE_PHOTO: ['Profile photo', 'Photo de profil'],
+}
+const photoIcons: Record<RiderVerificationPhotoKind, string> = {
+  IDENTITY_PHOTO: 'badge',
+  DRIVING_LICENCE: 'riders',
+  VEHICLE_DOCUMENT: 'receipt_long',
+  PROFILE_PHOTO: 'person',
 }
 const slots = computed(() => (props.verification.requiredPhotoKinds ?? []).map(kind => ({
   kind,
@@ -76,32 +85,48 @@ function photoUnavailable(fileId: string | undefined) {
 </script>
 
 <template>
-  <section class="rider-verification" :aria-label="t('Initial verification', 'Vérification initiale')">
+  <section class="rider-verification" :class="{ 'is-compact': compact }"
+    :aria-label="compact ? t('Documents and verification', 'Documents et vérification') : t('Initial verification', 'Vérification initiale')">
     <header class="rider-verification-header">
-      <h4><AdminIcon name="shield" :size="18" />{{ t('Initial verification', 'Vérification initiale') }}</h4>
+      <h4>
+        <AdminIcon v-if="!compact" name="shield" :size="18" />
+        {{ compact ? t('Documents and verification', 'Documents et vérification') : t('Initial verification', 'Vérification initiale') }}
+      </h4>
       <span class="rider-verification-status">{{ status }}</span>
     </header>
-    <p class="subtle">
+    <p v-if="!compact" class="subtle">
       {{ t('Sequo Rider requests these photos when the application is submitted. Review the photos before recording a decision.',
         'Sequo Rider demande ces photos lors du dépôt de la candidature. Examinez les photos avant d’enregistrer une décision.') }}
     </p>
     <ul class="rider-verification-list">
       <li v-for="(slot, index) in slots" :key="slot.kind" class="rider-verification-slot">
         <div class="rider-verification-row">
-          <span class="rider-verification-number" aria-hidden="true">{{ index + 1 }}</span>
+          <span v-if="compact" class="rider-verification-icon" aria-hidden="true">
+            <AdminIcon :name="photoIcons[slot.kind] ?? 'shield'" :size="19" />
+          </span>
+          <span v-else class="rider-verification-number" aria-hidden="true">{{ index + 1 }}</span>
           <div class="rider-verification-name">
             <strong>{{ label(slot.kind) }}</strong>
             <span class="subtle">{{ slot.file ? t('Photo received', 'Photo reçue') : t('No photo received', 'Aucune photo reçue') }}</span>
           </div>
-          <button v-if="slot.file && preview?.fileId === slot.file.id" type="button" class="secondary"
-            :aria-label="`${t('Close preview', 'Fermer l’aperçu')} · ${label(slot.kind)}`" @click="clearPreview">
-            <AdminIcon name="close" :size="16" />{{ t('Close preview', 'Fermer l’aperçu') }}
-          </button>
-          <button v-else-if="slot.file" type="button" class="secondary" :disabled="disabled || Boolean(loading)"
-            :aria-label="`${t('View photo', 'Voir la photo')} · ${label(slot.kind)}`" @click="previewPhoto(slot.file)">
-            <AdminIcon name="image" :size="16" />
-            {{ loading === slot.file.id ? t('Loading…', 'Chargement…') : t('View photo', 'Voir la photo') }}
-          </button>
+          <div v-if="slot.file" class="rider-verification-actions">
+            <button v-if="preview?.fileId === slot.file.id" type="button" class="secondary"
+              :aria-label="`${t('Close preview', 'Fermer l’aperçu')} · ${label(slot.kind)}`" @click="clearPreview">
+              <AdminIcon name="close" :size="16" />{{ t('Close preview', 'Fermer l’aperçu') }}
+            </button>
+            <button v-else type="button" class="secondary" :disabled="disabled || Boolean(loading)"
+              :aria-label="`${t('View photo', 'Voir la photo')} · ${label(slot.kind)}`" @click="previewPhoto(slot.file)">
+              <AdminIcon name="image" :size="16" />
+              {{ loading === slot.file.id ? t('Loading…', 'Chargement…') : t('View photo', 'Voir la photo') }}
+            </button>
+            <button v-if="canRequestReplacement" type="button" class="secondary replacement-action"
+              :disabled="disabled || Boolean(loading)"
+              :aria-label="`${t('Request new photo', 'Demander une nouvelle photo')} · ${label(slot.kind)}`"
+              @click="clearPreview(); emit('requestReplacement', label(slot.kind))">
+              <AdminIcon name="negotiations" :size="15" />
+              {{ t('Request new photo', 'Demander une photo') }}
+            </button>
+          </div>
         </div>
         <p v-if="slot.file && loading === slot.file.id" role="status" class="subtle">
           {{ t('Loading private photo…', 'Chargement de la photo confidentielle…') }}
@@ -134,4 +159,32 @@ function photoUnavailable(fileId: string | undefined) {
 .rider-verification-preview { display: grid; place-items: center; border: 1px solid var(--line); border-radius: .5rem; padding: .5rem; }
 .rider-verification-preview img { display: block; max-inline-size: 100%; max-block-size: min(60vh, 34rem); object-fit: contain; }
 .rider-verification-note { white-space: pre-wrap; overflow-wrap: anywhere; }
+.rider-verification-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.rider-verification.is-compact { padding: 0; border: 0; background: transparent; gap: .55rem; }
+.is-compact .rider-verification-header h4 { color: var(--muted); font-size: .75rem; text-transform: uppercase; letter-spacing: .045em; }
+.is-compact .rider-verification-status { font-size: .72rem; color: var(--muted); }
+.is-compact .rider-verification-slot { padding-block: .6rem; }
+.is-compact .rider-verification-name { flex-basis: 7rem; font-size: .86rem; }
+.is-compact .rider-verification-icon {
+  display: grid;
+  place-items: center;
+  inline-size: 2rem;
+  block-size: 2rem;
+  flex: none;
+  border: 1px solid var(--line);
+  border-radius: .45rem;
+  background: var(--surface-soft);
+}
+.is-compact .rider-verification-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  min-height: 2rem;
+  padding: .3rem .45rem;
+  font-size: .75rem;
+}
+.is-compact .rider-verification-actions button.replacement-action { color: var(--muted); }
+@media (max-width: 430px) {
+  .is-compact .rider-verification-actions { flex-basis: 100%; padding-inline-start: 2.55rem; }
+}
 </style>

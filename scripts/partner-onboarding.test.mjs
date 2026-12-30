@@ -19,6 +19,19 @@ test('one-step registration needs contact and profile details, not an account re
  assert.throws(()=>partnerDetails('HUB',{...draft(),businessName:'Hub'}))
  assert.throws(()=>partnerDetails('RIDER',{...draft(),vehicleType:'Boat'}))
 })
+test('signed-in Rider approval accepts missing locality while preserving legacy submissions', () => {
+ const existing = details()
+ const withoutAddress = {...existing, city:'Lomé', neighborhood:'', landmark:null}
+ const application = {id:applicationId, kind:'RIDER', state:'PENDING', details:withoutAddress, signedInRiderApplicant:true,
+  updatedAt:'2026-11-09T17:00:00.654321Z'}
+ const stage = partnerDetails('RIDER', draftFromDetails(withoutAddress), '', application)
+ assert.deepEqual(stage, withoutAddress)
+ assert.deepEqual(preparePartnerIntent(actor, 'RIDER', {...preview(), details:stage}, 'Verified applicant', key, 'Freelancer', application).body.details, withoutAddress)
+ assert.deepEqual(partnerDetails('RIDER', draftFromDetails(existing), '', {...application, details:existing}), existing)
+ assert.throws(() => partnerDetails('RIDER', draftFromDetails(withoutAddress)))
+ assert.throws(() => partnerDetails('RIDER', draftFromDetails(withoutAddress), '', {...application, signedInRiderApplicant:false}))
+ assert.throws(() => partnerDetails('VENDOR', {...draftFromDetails(withoutAddress), businessName:'Shop'}, '', application))
+})
 test('merchant approval accepts an address without a pin and preserves a location the applicant supplied', () => {
  const merchant = {...draft(), businessName:'Fixture shop'}
  const noPin = partnerDetails('VENDOR', merchant)

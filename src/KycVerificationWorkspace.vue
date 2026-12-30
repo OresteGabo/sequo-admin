@@ -440,7 +440,11 @@ defineExpose({ loading, refreshQuietly, refreshVisibleApplications })
             <span class="kyc-identity-icon"><AdminIcon name="person" :size="20" /></span>
             <div>
               <h2 :id="caseHeadingId">{{ applicationName(selection) }}</h2>
-              <p>{{ [selection.businessName && selection.displayName, selectedDetail?.details.phoneNumber || selection.phoneNumber].filter(Boolean).join(' · ') || t(...roleLabels[selection.kind]) }}</p>
+              <p>{{ [
+                selection.businessName && selection.displayName,
+                selectedDetail?.details.phoneNumber || selection.phoneNumber,
+                selectedDetail?.signedInRiderApplicant && t('Service in Lomé', 'Service à Lomé'),
+              ].filter(Boolean).join(' · ') || t(...roleLabels[selection.kind]) }}</p>
             </div>
           </div>
           <div class="kyc-case-badges">
@@ -490,7 +494,7 @@ defineExpose({ loading, refreshQuietly, refreshVisibleApplications })
                   <dt>{{ t('Submitted contact', 'Coordonnées déclarées') }}</dt>
                   <dd>{{ [selectedDetail.details.email, selectedDetail.details.phoneNumber].filter(Boolean).join(' · ') }}</dd>
                 </div>
-                <div v-if="selectedDetail.details.city || selectedDetail.details.neighborhood">
+                <div v-if="!selectedDetail.signedInRiderApplicant && (selectedDetail.details.city || selectedDetail.details.neighborhood)">
                   <dt>{{ t('Area', 'Zone') }}</dt><dd>{{ [selectedDetail.details.neighborhood, selectedDetail.details.city].filter(Boolean).join(' · ') }}</dd>
                 </div>
                 <div v-if="hubMapUrl">

@@ -133,8 +133,13 @@ export function partnerMapPinUrl(latitude: number | null, longitude: number | nu
   return pin ? `https://www.openstreetmap.org/?mlat=${pin.latitude}&mlon=${pin.longitude}#map=17/${pin.latitude}/${pin.longitude}` : null
 }
 
-export function partnerDetails(kind: PartnerKind, d: PartnerDraft, mapPinLink = ''): PartnerDetails {
-  if (!d.displayName.trim() || !d.city.trim() || !d.neighborhood.trim()) throw new AdminDisplayError('Enter the person’s name, city and neighborhood.', 'Indiquez le nom, la ville et le quartier de la personne.')
+export function partnerDetails(kind: PartnerKind, d: PartnerDraft, mapPinLink = '', application: PartnerApplication | null = null): PartnerDetails {
+  const signedInRiderApproval = kind === 'RIDER' && application?.kind === 'RIDER' && application.signedInRiderApplicant === true
+  if (signedInRiderApproval) {
+    if (!d.displayName.trim()) throw new AdminDisplayError('Enter the person’s name.', 'Indiquez le nom de la personne.')
+  } else if (!d.displayName.trim() || !d.city.trim() || !d.neighborhood.trim()) {
+    throw new AdminDisplayError('Enter the person’s name, city and neighborhood.', 'Indiquez le nom, la ville et le quartier de la personne.')
+  }
   if (!d.email.trim() && !d.phoneNumber.trim()) throw new AdminDisplayError('Provide an email or international phone number.', 'Indiquez une adresse e-mail ou un numéro de téléphone avec indicatif international.')
   if (d.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.email.trim())) throw new AdminDisplayError('Check the email address.', 'Vérifiez l’adresse e-mail.')
   if (d.phoneNumber.trim() && !/^\+[1-9][0-9]{7,14}$/.test(d.phoneNumber.trim().replace(/[ -]/g,''))) throw new AdminDisplayError('Use an international phone number, for example +228…', 'Utilisez un numéro avec indicatif international, par exemple +228…')

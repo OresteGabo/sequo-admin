@@ -5,7 +5,7 @@ import AdminRecordHistory from './AdminRecordHistory.vue'
 import CopyableReference from './CopyableReference.vue'
 import RiderApplicationReview from './RiderApplicationReview.vue'
 import { normalizeRiderVisitCode } from './riderInPersonReview'
-import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, reactive, ref, useId, watch } from 'vue'
 import type { AdminControlRequest } from './adminControls'
 import { formatAdminDateTime, t } from './adminLocale'
 import {
@@ -52,7 +52,10 @@ const actionLabels: Readonly<Record<string, readonly [string, string]>> = {
 const declineReasonLimit = 240
 const copyApplicationLabel = computed(() => t('Copy application ID', 'Copier l’identifiant de la candidature'))
 const dialog = ref<HTMLDialogElement | null>(null)
+const dialogTitleId = useId()
 const dialogOpen = ref(false)
+const applicationOpenedByCaller = ref(false)
+const riderApplicationReview = ref<InstanceType<typeof RiderApplicationReview>>()
 const focusTarget = ref<HTMLElement | null>(null)
 const mode = ref<'DIRECT' | 'APPLICATIONS'>('DIRECT')
 const step = ref<'QUEUE' | 'DETAIL' | 'APPROVE' | 'DECLINE'>('QUEUE')
@@ -130,6 +133,11 @@ const notice = ref<(() => string) | null>(null)
 const absent = ref(false)
 const storageKey = computed(() => `sequo_partner_pending:${props.actorId}:${props.kind}`)
 const locked = computed(() => busy.value || pending.value !== null || reviewed.value !== null)
+const riderApplicationSheet = computed(() => props.kind === 'RIDER' && (
+  (mode.value === 'APPLICATIONS' && step.value !== 'QUEUE') ||
+  Boolean(pending.value?.applicationId || result.value?.applicationId)
+))
+const decisionUnavailable = computed(() => locked.value || !applicationDetailReady.value || riderRequestUnconfirmed.value)
 const applicantEmail = computed(() => selected.value?.details.email?.trim() || null)
 const signedInRiderApplicant = computed(() => selected.value?.kind === 'RIDER' && selected.value.signedInRiderApplicant === true)
 const reviewingApplication = computed(() => mode.value === 'APPLICATIONS' && selected.value !== null)
@@ -308,6 +316,7 @@ function chooseMode(next: typeof mode.value) {
 }
 function open() {
   if (!dialog.value || dialog.value.open) return
+  applicationOpenedByCaller.value = false
   if (!pending.value) {
     reviewed.value = null
     chooseMode('DIRECT')
@@ -320,8 +329,10 @@ function openApplication(application: PartnerApplication, visitCode?: string) {
   if (!dialog.value || dialog.value.open || application.kind !== props.kind || !application.id) return
   if (pending.value) {
     open()
+    applicationOpenedByCaller.value = true
     return
   }
+  applicationOpenedByCaller.value = true
   reviewed.value = null
   mode.value = 'APPLICATIONS'
   state.value = application.state
@@ -361,7 +372,7 @@ async function refreshApplicationDetail() {
   await readApplicationDetail()
 }
 function showDecision(next: 'APPROVE' | 'DECLINE') {
-  if (locked.value || !applicationDetailReady.value || riderRequestUnconfirmed.value || selected.value?.state !== 'PENDING' ||
+  if (decisionUnavailable.value || selected.value?.state !== 'PENDING' ||
       (next === 'APPROVE' && awaitingRiderResponse.value)) return
   error.value = null
   reason.value = ''
@@ -372,6 +383,10 @@ function showDecision(next: 'APPROVE' | 'DECLINE') {
 }
 function returnToQueue(later = false) {
   if (locked.value) return
+  if (props.kind === 'RIDER' && applicationOpenedByCaller.value) {
+    close()
+    return
+  }
   selected.value = null
   selectedFromVerificationQueue.value = false
   scannedVisit.value = undefined
@@ -399,12 +414,17 @@ async function review() {
   const current = generation
   busy.value = true
   try {
-    const details = partnerDetails(props.kind, draft, mapPinLink.value)
+    const application = selected.value
+    const details = partnerDetails(props.kind, draft, mapPinLink.value, application)
     if (!reason.value.trim()) throw new AdminDisplayError('Add the reason for this registration or approval.', 'Indiquez le motif de cette inscription ou approbation.')
-    const data = await props.request<PartnerPreview>('/api/admin/web/onboarding/preview', true, 'POST', { kind: props.kind, details })
+    const data = await props.request<PartnerPreview>('/api/admin/web/onboarding/preview', true, 'POST', {
+      kind: props.kind,
+      details,
+      applicationId: signedInRiderApplicant.value ? application?.id : undefined,
+    })
     if (current !== generation) return
     preview.value = data
-    reviewed.value = preparePartnerIntent(props.actorId, props.kind, data, reason.value, crypto.randomUUID(), workforce.value, selected.value)
+    reviewed.value = preparePartnerIntent(props.actorId, props.kind, data, reason.value, crypto.randomUUID(), workforce.value, application)
     void focusView()
   } catch (failure) {
     if (current === generation) error.value = () => displayAdminError(failure,
@@ -447,6 +467,10 @@ function deferReview() {
   if (busy.value || pending.value) return
   reviewed.value = null
   returnToQueue(true)
+}
+function continueAfterResult() {
+  if (props.kind === 'RIDER' && applicationOpenedByCaller.value) close()
+  else chooseMode(mode.value)
 }
 function applyResult(operation: PartnerOperation, recovered = false) {
   result.value = operation
@@ -567,6 +591,7 @@ watch(() => [props.actorId, props.kind], () => {
   queueRequest++
   dialog.value?.close()
   dialogOpen.value = false
+  applicationOpenedByCaller.value = false
   applicationDetailStatus.value = 'idle'
   applicationDetailLoaded.value = false
   riderRequestUnconfirmed.value = false
@@ -603,14 +628,23 @@ defineExpose({ open, openApplication, busy, refreshVisibleApplications })
 </script>
 
 <template>
-  <dialog ref="dialog" class="confirm-dialog partner-onboarding" aria-labelledby="partner-onboarding-title" @cancel.prevent="close" @keydown.stop>
+  <dialog ref="dialog" class="confirm-dialog partner-onboarding" :class="{ 'rider-application-sheet': riderApplicationSheet }"
+    :aria-labelledby="dialogTitleId" @cancel.prevent="close" @keydown.stop>
     <header class="partner-header">
-      <h2 id="partner-onboarding-title">{{ mode === 'APPLICATIONS' ? t(...applicationTitles[kind]) : t(`Add a ${label}`, `Ajouter un ${frenchLabel}`) }}</h2>
+      <button v-if="riderApplicationSheet && !pending" type="button" class="icon-button rider-sheet-back"
+        :aria-label="t('Back to applications', 'Retour aux candidatures')" :disabled="busy"
+        @click="result ? continueAfterResult() : deferReview()">
+        <AdminIcon name="arrow_forward" :size="18" class="partner-back-arrow" />
+      </button>
+      <h2 :id="dialogTitleId">
+        {{ riderApplicationSheet ? t('Rider application', 'Candidature livreur')
+          : mode === 'APPLICATIONS' ? t(...applicationTitles[kind]) : t(`Add a ${label}`, `Ajouter un ${frenchLabel}`) }}
+      </h2>
       <button type="button" class="icon-button partner-close" :aria-label="t('Close', 'Fermer')" :title="t('Close', 'Fermer')" :disabled="busy" @click="close">
         <AdminIcon name="close" :size="19" />
       </button>
     </header>
-    <nav class="partner-modes" :aria-label="t('Onboarding view', 'Inscription des partenaires')">
+    <nav v-if="!riderApplicationSheet" class="partner-modes" :aria-label="t('Onboarding view', 'Inscription des partenaires')">
       <button
         v-for="item in modes" :key="item" type="button"
         :aria-pressed="mode === item" :disabled="locked"
@@ -687,7 +721,7 @@ defineExpose({ open, openApplication, busy, refreshVisibleApplications })
         <button v-if="kind === 'RIDER' && result.entityId" type="button" class="secondary" @click="manage(result, 'availability')">
           {{ t('Dispatch availability', 'Disponibilité pour les affectations') }}
         </button>
-        <button type="button" :class="{ secondary: result.entityId }" @click="chooseMode(mode === 'DIRECT' ? 'DIRECT' : 'APPLICATIONS')">
+        <button type="button" :class="{ secondary: result.entityId }" @click="continueAfterResult">
           <AdminIcon v-if="mode === 'APPLICATIONS'" name="arrow_forward" :size="16" class="partner-back-arrow" />
           {{ mode === 'DIRECT' ? t(`Add another ${label}`, `Ajouter un autre ${frenchLabel}`) : t('Back to applications', 'Retour aux candidatures') }}
         </button>
@@ -736,7 +770,8 @@ defineExpose({ open, openApplication, busy, refreshVisibleApplications })
           <div v-if="reviewed.body.details.businessName"><dt>{{ t('Business name', 'Nom commercial') }}</dt><dd>{{ reviewed.body.details.businessName }}</dd></div>
           <div v-if="reviewed.body.details.email"><dt>{{ t('Email', 'E-mail') }}</dt><dd>{{ reviewed.body.details.email }}</dd></div>
           <div v-if="reviewed.body.details.phoneNumber"><dt>{{ t('Phone', 'Téléphone') }}</dt><dd>{{ reviewed.body.details.phoneNumber }}</dd></div>
-          <div><dt>{{ t('Location', 'Localisation') }}</dt><dd>{{ [reviewed.body.details.neighborhood, reviewed.body.details.city].filter(Boolean).join(', ') }}</dd></div>
+          <div v-if="signedInRiderApplicant"><dt>{{ t('Service area', 'Zone de service') }}</dt><dd>Lomé</dd></div>
+          <div v-else><dt>{{ t('Location', 'Localisation') }}</dt><dd>{{ [reviewed.body.details.neighborhood, reviewed.body.details.city].filter(Boolean).join(', ') }}</dd></div>
           <template v-if="kind === 'RIDER'">
             <div><dt>{{ t('Vehicle', 'Véhicule') }}</dt><dd>{{ vehicleLabel(reviewed.body.details.vehicleType) }}</dd></div>
             <div><dt>{{ t('Employment type', 'Type d’emploi') }}</dt><dd>{{ reviewed.body.workforceType === 'SequoSalaried' ? t('SEQUO salaried', 'Salarié SEQUO') : t('Independent rider', 'Livreur indépendant') }}</dd></div>
@@ -796,15 +831,25 @@ defineExpose({ open, openApplication, busy, refreshVisibleApplications })
     </section>
 
     <section v-else-if="mode === 'APPLICATIONS' && selected && step === 'DETAIL'" class="partner-review">
-      <h3 ref="focusTarget" tabindex="-1">{{ selected.details.businessName || selected.details.displayName }} · {{ states[selected.state] }}</h3>
+      <header v-if="riderApplicationSheet" class="rider-applicant-heading">
+        <span class="rider-applicant-icon"><AdminIcon name="person" :size="22" /></span>
+        <h3 ref="focusTarget" tabindex="-1">{{ selected.details.displayName }}</h3>
+        <span class="status-pill" :class="{ warning: selected.state === 'PENDING', positive: selected.state === 'APPROVED', negative: selected.state === 'REJECTED' }">
+          {{ states[selected.state] }}
+        </span>
+      </header>
+      <h3 v-else ref="focusTarget" tabindex="-1">{{ selected.details.businessName || selected.details.displayName }} · {{ states[selected.state] }}</h3>
       <dl class="operational-facts">
         <div v-if="selected.details.businessName"><dt>{{ t('Applicant', 'Personne candidate') }}</dt><dd>{{ selected.details.displayName }}</dd></div>
         <div v-if="applicantEmail"><dt>{{ t('Email', 'E-mail') }}</dt><dd>{{ applicantEmail }}</dd></div>
         <div v-if="selected.details.phoneNumber"><dt>{{ t('Phone', 'Téléphone') }}</dt><dd>{{ selected.details.phoneNumber }}</dd></div>
-        <div v-if="selected.details.city || selected.details.neighborhood">
-          <dt>{{ t('Location', 'Localisation') }}</dt><dd>{{ [selected.details.neighborhood, selected.details.city].filter(Boolean).join(', ') }}</dd>
-        </div>
-        <div v-if="selected.details.landmark"><dt>{{ t('Directions', 'Indications d’accès') }}</dt><dd>{{ selected.details.landmark }}</dd></div>
+        <div v-if="signedInRiderApplicant"><dt>{{ t('Service area', 'Zone de service') }}</dt><dd>Lomé</dd></div>
+        <template v-else>
+          <div v-if="selected.details.city || selected.details.neighborhood">
+            <dt>{{ t('Location', 'Localisation') }}</dt><dd>{{ [selected.details.neighborhood, selected.details.city].filter(Boolean).join(', ') }}</dd>
+          </div>
+          <div v-if="selected.details.landmark"><dt>{{ t('Directions', 'Indications d’accès') }}</dt><dd>{{ selected.details.landmark }}</dd></div>
+        </template>
         <div v-if="selected.details.vehicleType"><dt>{{ t('Vehicle', 'Véhicule') }}</dt><dd>{{ vehicleLabel(selected.details.vehicleType) }}</dd></div>
         <div><dt>{{ t('Submitted', 'Date de candidature') }}</dt><dd>{{ formatAdminDateTime(selected.submittedAt) }}</dd></div>
       </dl>
@@ -814,7 +859,9 @@ defineExpose({ open, openApplication, busy, refreshVisibleApplications })
       <p v-if="selected.reviewReason"><strong>{{ t('Review reason', 'Motif de la décision') }}</strong> {{ selected.reviewReason }}</p>
       <p v-if="kind === 'RIDER' && selected.decisionMessage"><strong>{{ t('Message in Sequo Rider', 'Message dans Sequo Rider') }}</strong> {{ selected.decisionMessage }}</p>
       <template v-if="requiresCurrentDetail">
-        <button type="button" class="secondary" :disabled="locked || applicationDetailStatus === 'loading'" @click="refreshApplicationDetail">
+        <button type="button" class="secondary rider-applicant-refresh" :disabled="locked || applicationDetailStatus === 'loading'"
+          @click="refreshApplicationDetail">
+          <AdminIcon v-if="riderApplicationSheet" name="refresh" :size="15" />
           {{ t('Refresh application', 'Actualiser la candidature') }}
         </button>
         <p v-if="applicationDetailStatus === 'loading' && !applicationDetailLoaded" role="status" class="subtle">
@@ -823,12 +870,14 @@ defineExpose({ open, openApplication, busy, refreshVisibleApplications })
         </p>
       </template>
       <template v-if="kind === 'RIDER'">
-        <RiderApplicationReview v-if="dialogOpen && applicationDetailLoaded && selected.reviewRequests !== undefined &&
-          (signedInRiderApplicant || selected.canRequestInformation || selected.reviewRequests.length)" :key="selected.id"
-          :application="selected" :request="request" :download="downloadRiderEvidence" :visit-code="selectedVisitCode"
-          :disabled="locked || !applicationDetailReady" @working="busy = $event" @unconfirmed="riderRequestUnconfirmed = $event"
-          @saved="applyRiderReviewAction($event, 'information')" @verified="applyRiderReviewAction($event, 'in-person')"
-          @refresh="refreshApplicationDetail" />
+        <div v-if="dialogOpen && applicationDetailLoaded && selected.reviewRequests !== undefined &&
+          (signedInRiderApplicant || selected.canRequestInformation || selected.reviewRequests.length)" class="rider-application-evidence">
+          <RiderApplicationReview :key="selected.id" ref="riderApplicationReview" :compact="riderApplicationSheet"
+            :application="selected" :request="request" :download="downloadRiderEvidence" :visit-code="selectedVisitCode"
+            :disabled="locked || !applicationDetailReady" @working="busy = $event" @unconfirmed="riderRequestUnconfirmed = $event"
+            @saved="applyRiderReviewAction($event, 'information')" @verified="applyRiderReviewAction($event, 'in-person')"
+            @refresh="refreshApplicationDetail" />
+        </div>
         <p v-if="awaitingRiderResponse" class="subtle">
           {{ selected.verification?.method === 'IN_PERSON' && !selected.verification.visit?.verifiedAt
             ? t('Record the in-person check before approving this application.', 'Enregistrez la vérification en personne avant d’approuver cette candidature.')
@@ -850,10 +899,22 @@ defineExpose({ open, openApplication, busy, refreshVisibleApplications })
           <CopyableReference :reference="selected.id" :label="copyApplicationLabel" />
         </p>
       </details>
-      <div class="partner-actions">
-        <template v-if="selected.state === 'PENDING'">
-          <button type="button" :disabled="locked || !applicationDetailReady || riderRequestUnconfirmed || awaitingRiderResponse" @click="showDecision('APPROVE')">{{ t('Approve application', 'Approuver la candidature') }}</button>
-          <button type="button" class="secondary" :disabled="locked || !applicationDetailReady || riderRequestUnconfirmed" @click="showDecision('DECLINE')">{{ t('Decline application', 'Refuser la candidature') }}</button>
+      <footer class="partner-actions" :class="{ 'rider-sheet-decisions': riderApplicationSheet && selected.state === 'PENDING' }">
+        <template v-if="selected.state === 'PENDING' && riderApplicationSheet">
+          <button v-if="selected.canRequestInformation" type="button" class="secondary" :disabled="decisionUnavailable"
+            @click="riderApplicationReview?.openInformationRequest()">
+            <AdminIcon name="negotiations" :size="16" />{{ t('Request more information', 'Demander un complément') }}
+          </button>
+          <button type="button" class="secondary rider-sheet-decline" :disabled="decisionUnavailable" @click="showDecision('DECLINE')">
+            {{ t('Decline application', 'Refuser la candidature') }}
+          </button>
+          <button type="button" class="rider-sheet-approve" :disabled="decisionUnavailable || awaitingRiderResponse" @click="showDecision('APPROVE')">
+            <AdminIcon name="check" :size="17" />{{ t('Approve application', 'Approuver la candidature') }}
+          </button>
+        </template>
+        <template v-else-if="selected.state === 'PENDING'">
+          <button type="button" :disabled="decisionUnavailable || awaitingRiderResponse" @click="showDecision('APPROVE')">{{ t('Approve application', 'Approuver la candidature') }}</button>
+          <button type="button" class="secondary" :disabled="decisionUnavailable" @click="showDecision('DECLINE')">{{ t('Decline application', 'Refuser la candidature') }}</button>
           <button type="button" class="secondary" :disabled="locked" @click="returnToQueue(true)">{{ t('Review later', 'Examiner plus tard') }}</button>
         </template>
         <template v-else>
@@ -864,7 +925,7 @@ defineExpose({ open, openApplication, busy, refreshVisibleApplications })
           </button>
           <button type="button" class="secondary" @click="returnToQueue()">{{ t('Back to applications', 'Retour aux candidatures') }}</button>
         </template>
-      </div>
+      </footer>
     </section>
 
     <form v-else-if="mode === 'APPLICATIONS' && selected && step === 'DECLINE'" @submit.prevent="reviewReject">
@@ -934,35 +995,40 @@ defineExpose({ open, openApplication, busy, refreshVisibleApplications })
             />
           </label>
 
-          <label>
-            {{ t('City', 'Ville') }}
-            <input
-              v-model="draft.city"
-              required
-              maxlength="128"
-              :readonly="reviewingApplication"
-            />
-          </label>
+          <dl v-if="signedInRiderApplicant" class="operational-facts partner-service-area">
+            <div><dt>{{ t('Service area', 'Zone de service') }}</dt><dd>Lomé</dd></div>
+          </dl>
+          <template v-else>
+            <label>
+              {{ t('City', 'Ville') }}
+              <input
+                v-model="draft.city"
+                required
+                maxlength="128"
+                :readonly="reviewingApplication"
+              />
+            </label>
 
-          <label>
-            {{ t('Neighborhood', 'Quartier') }}
-            <input
-              v-model="draft.neighborhood"
-              required
-              maxlength="128"
-              :readonly="reviewingApplication"
-            />
-          </label>
+            <label>
+              {{ t('Neighborhood', 'Quartier') }}
+              <input
+                v-model="draft.neighborhood"
+                required
+                maxlength="128"
+                :readonly="reviewingApplication"
+              />
+            </label>
 
-          <label>
-            {{ t('Address / directions', 'Adresse ou indications d’accès') }}
-            <textarea
-              v-model="draft.landmark"
-              maxlength="500"
-              rows="2"
-              :readonly="reviewingApplication"
-            ></textarea>
-          </label>
+            <label>
+              {{ t('Address / directions', 'Adresse ou indications d’accès') }}
+              <textarea
+                v-model="draft.landmark"
+                maxlength="500"
+                rows="2"
+                :readonly="reviewingApplication"
+              ></textarea>
+            </label>
+          </template>
 
           <template v-if="kind === 'RIDER'">
             <label>
@@ -1151,6 +1217,10 @@ dialog.partner-onboarding::backdrop {
   color: #1a1c1a;
 }
 
+.action-field-grid > .partner-service-area {
+  grid-column: 1 / -1;
+}
+
 /* Keep City & Neighborhood side-by-side when paired */
 .action-field-grid > label:has(input[maxlength='128']) {
   grid-column: span 1;
@@ -1240,6 +1310,149 @@ dialog.partner-onboarding::backdrop {
 .partner-onboarding .subtle {
   margin: 10px 20px 0;
 }
+
+dialog.rider-application-sheet {
+  position: fixed;
+  inset-block: 0;
+  inset-inline: auto 0;
+  width: min(100%, 520px);
+  max-width: none;
+  height: 100dvh;
+  max-height: 100dvh;
+  margin: 0;
+  border: 0;
+  border-inline-start: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  overscroll-behavior: contain;
+  scroll-padding-block: 72px 118px;
+}
+
+dialog.rider-application-sheet[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog.rider-application-sheet::backdrop {
+  background: color-mix(in srgb, var(--ink) 24%, transparent);
+  backdrop-filter: none;
+}
+
+.rider-application-sheet .partner-header {
+  justify-content: flex-start;
+  flex: none;
+  gap: 8px;
+  padding: 10px 16px;
+  background: var(--surface);
+  border-color: var(--line);
+}
+
+.rider-application-sheet .partner-header h2 {
+  flex: 1;
+  font-size: 15px;
+  color: var(--ink);
+}
+
+.rider-sheet-back .admin-icon { transform: rotate(180deg); }
+
+.rider-application-sheet > :is(.partner-review, .partner-result, form) {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  gap: 12px;
+  min-inline-size: 0;
+  padding: 16px 16px 0;
+}
+
+.rider-application-sheet > :is(.partner-review, .partner-result, form) > h3 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.rider-applicant-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.rider-applicant-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--mint);
+  color: var(--green-ink);
+}
+
+.rider-applicant-heading h3 {
+  flex: 1;
+  min-inline-size: min(100%, 124px);
+  margin: 0;
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+
+.rider-application-sheet > .partner-review > .operational-facts {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.rider-application-sheet > .partner-review > .operational-facts > div {
+  padding: 8px 10px;
+}
+
+.rider-application-sheet > .partner-review > .operational-facts > div:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+.rider-application-sheet .rider-applicant-refresh {
+  align-self: flex-start;
+  min-height: 31px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.rider-application-evidence { display: grid; gap: 10px; }
+.rider-application-sheet .partner-review :deep(.subtle) { margin: 0; }
+
+.rider-application-sheet > :is(.partner-review, .partner-result, form) > .partner-actions {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 1;
+  gap: 8px;
+  margin: auto -16px 0;
+  padding: 10px 16px max(10px, env(safe-area-inset-bottom));
+  border-block-start: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.rider-application-sheet .rider-sheet-decisions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.rider-application-sheet .partner-actions button {
+  min-height: 36px;
+  padding: 7px 10px;
+  border-color: var(--green-dark);
+  border-radius: 7px;
+  background: var(--green-dark);
+  font-size: 13px;
+  white-space: normal;
+}
+
+.rider-application-sheet .partner-actions button.secondary {
+  color: var(--ink-soft);
+  border-color: var(--line-strong);
+  background: var(--surface);
+}
+
+.rider-application-sheet .partner-actions button.secondary:hover { background: var(--surface-soft); }
+.rider-application-sheet .partner-actions button.rider-sheet-decline { color: var(--red); }
+.rider-sheet-decline:first-child, .rider-sheet-approve { grid-column: 1 / -1; }
 
 @media (max-width: 600px) {
   .action-field-grid {

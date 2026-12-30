@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import AdminIcon from './AdminIcon.vue'
 import RiderVerificationEvidence from './RiderVerificationEvidence.vue'
 import RiderInPersonReview from './RiderInPersonReview.vue'
@@ -17,6 +17,7 @@ const props = defineProps<{
   download: (applicationId: string, attachment: RiderReviewAttachment) => Promise<Blob>
   disabled: boolean
   visitCode?: string
+  compact?: boolean
 }>()
 const emit = defineEmits<{
   saved: [application: PartnerApplication]
@@ -30,6 +31,7 @@ const verifications = computed(() => props.application.reviewRequests?.filter(it
   (!inPerson.value || item.attachments?.some(attachment => attachment.photoKind))) ?? [])
 const requests = computed(() => props.application.reviewRequests?.filter(item => !item.requiredPhotoKinds?.length) ?? [])
 const showForm = ref(false)
+const messageInput = ref<HTMLTextAreaElement>()
 const message = ref('')
 const attachmentRequired = ref(false)
 const writing = ref(false)
@@ -39,6 +41,21 @@ const requestError = ref<(() => string) | null>(null)
 const downloadError = ref<{ id: string; display: () => string }>()
 let mounted = true
 onBeforeUnmount(() => { mounted = false })
+
+async function openInformationRequest(documentLabel?: string) {
+  if (props.disabled || !props.application.canRequestInformation || retryIntent.value) return
+  showForm.value = true
+  if (documentLabel) {
+    attachmentRequired.value = true
+    if (!message.value.trim()) {
+      message.value = t(`Please send a new photo for “${documentLabel}”.`, `Merci d’envoyer une nouvelle photo pour « ${documentLabel} ».`)
+    }
+  }
+  await nextTick()
+  messageInput.value?.focus()
+}
+
+defineExpose({ openInformationRequest })
 
 function closeForm() {
   showForm.value = false
@@ -122,12 +139,14 @@ async function downloadAttachment(attachment: RiderReviewAttachment) {
     @verified="emit('verified', $event)" @working="emit('working', $event)" @unconfirmed="emit('unconfirmed', $event)"
     @refresh="emit('refresh')" />
   <RiderVerificationEvidence v-for="verification in verifications" :key="verification.id" :verification="verification"
-    :application-id="application.id" :state="application.state" :download="download" :disabled="disabled" />
-  <section class="rider-review-requests" :aria-label="t('Information requests', 'Demandes de complément')">
+    :application-id="application.id" :state="application.state" :download="download" :disabled="disabled"
+    :compact="compact" :can-request-replacement="compact && application.canRequestInformation && !retryIntent"
+    @request-replacement="openInformationRequest" />
+  <section v-if="!compact || requests.length || showForm" class="rider-review-requests" :aria-label="t('Information requests', 'Demandes de complément')">
     <header class="rider-review-header">
       <h4>{{ t('Information requests', 'Demandes de complément') }}</h4>
-      <button v-if="application.canRequestInformation && !showForm" type="button" class="secondary"
-        :disabled="disabled" @click="showForm = true">
+      <button v-if="!compact && application.canRequestInformation && !showForm" type="button" class="secondary"
+        :disabled="disabled" @click="openInformationRequest()">
         {{ t('Request more information', 'Demander un complément') }}
       </button>
     </header>
@@ -138,7 +157,7 @@ async function downloadAttachment(attachment: RiderReviewAttachment) {
     <form v-if="showForm" class="rider-review-form" @submit.prevent="send">
       <label>
         {{ t('Message to the applicant', 'Message à la personne candidate') }}
-        <textarea v-model="message" required rows="3" :maxlength="riderReviewMessageLimit" :readonly="disabled || Boolean(retryIntent)" />
+        <textarea ref="messageInput" v-model="message" required rows="3" :maxlength="riderReviewMessageLimit" :readonly="disabled || Boolean(retryIntent)" />
       </label>
       <p class="subtle">{{ t('The applicant can read and answer this request in Sequo Rider.', 'La personne candidate peut consulter cette demande et y répondre dans Sequo Rider.') }}</p>
       <label class="rider-review-attachment-check">
