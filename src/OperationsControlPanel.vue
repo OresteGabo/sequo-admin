@@ -17,6 +17,7 @@ import AdminOrderDetails from "./AdminOrderDetails.vue";
 import AdminOrderLookup from "./AdminOrderLookup.vue";
 import AdminDeliveryJourney from "./AdminDeliveryJourney.vue";
 import DeliveryIncidentPhoto from "./DeliveryIncidentPhoto.vue";
+import { deliveryIncidentLocation } from "./deliveryIncidentLocation";
 import { deliveryIncidentPhotoEvidence, type DeliveryIncidentPhotoEvidence } from "./deliveryIncidentEvidence";
 import AdminRecordSections from "./AdminRecordSections.vue";
 import { actionResultDetails, adminRecordDetails, type DisplayFact, type DisplaySection, type RecordFormat, type RecordSection } from "./adminRecordDetails";
@@ -589,7 +590,12 @@ function fieldOptions(field: AdminControlField, currentAction?: AdminControlActi
 const incidentHolders: Record<string, string> = {
   MERCHANT: 'Merchant at pickup', RIDER: 'Assigned rider', SEQUO: 'SEQUO', RELAY: 'Relay', UNKNOWN: 'Unconfirmed',
 };
+const roadsideIncidentReasons: Record<string, string> = {
+  FLAT_TIRE: 'Flat tire', COLLISION: 'Collision', MECHANICAL_BREAKDOWN: 'Mechanical breakdown',
+  POLICE_STOP: 'Police stop', ROAD_BLOCKED_WEATHER: 'Road blocked by weather', PACKAGE_LOST: 'Parcel lost',
+};
 const incidentReasons: Record<string, string> = {
+  ...roadsideIncidentReasons,
   PACKAGE_MISSING: 'Package missing', PACKAGE_DAMAGED: 'Package damaged', PICKUP_UNAVAILABLE: 'Pickup unavailable',
   RECIPIENT_UNREACHABLE: 'Recipient unreachable', ADDRESS_UNCLEAR: 'Address unclear', RELAY_UNAVAILABLE: 'Relay unavailable',
   SEQUO_UNAVAILABLE: 'SEQUO unavailable', OTHER: 'Other field problem',
@@ -605,25 +611,40 @@ const selectedIncident = computed(() => {
   const holder = String(readAt(mission, 'incident.holder') ?? 'UNKNOWN');
   const next = readAt(mission, 'incident.nextAction');
   const canResolveBeforePickup = readAt(mission, 'incident.canResolveBeforePickup') === true;
-  const note = readAt(mission, 'incident.note') ?? mission.problemMetadata;
   const reasonCode = String(readAt(mission, 'incident.reasonCode') ?? '');
-  const photo = selected.value?.id === 'delivery-mission-detail' && hasAdminAccess(props.roles)
-    ? deliveryIncidentPhotoEvidence(readAt(mission, 'incident.photoEvidence')) : undefined;
+  const note = readAt(mission, 'incident.note') ?? mission.problemMetadata;
+  const canViewSensitiveDetails = selected.value?.id === 'delivery-mission-detail' && hasAdminAccess(props.roles);
+  const photo = canViewSensitiveDetails ? deliveryIncidentPhotoEvidence(readAt(mission, 'incident.photoEvidence')) : undefined;
+  const location = canViewSensitiveDetails ? deliveryIncidentLocation(readAt(mission, 'incident.location')) : null;
+  const transferRequested = readAt(mission, 'incident.requestParcelTransfer') === true;
+  const parcelLost = reasonCode === 'PACKAGE_LOST';
+  const holderLabel = Object.hasOwn(incidentHolders, holder) ? incidentHolders[holder] : undefined;
+  const reasonLabel = Object.hasOwn(incidentReasons, reasonCode) ? incidentReasons[reasonCode] : undefined;
+  const roadsideInstruction = parcelLost
+    ? 'Contact the assigned rider to verify the loss and coordinate recovery with operations.'
+    : transferRequested && holder === 'RIDER'
+      ? 'Contact the assigned rider to coordinate where the parcel should be handed over.'
+      : undefined;
+  const recoveryInstruction = canResolveBeforePickup
+    ? 'Confirm pickup readiness, then resolve or requeue this mission.'
+    : next === 'KEEP_PARCEL_AND_CONTACT_OPERATIONS' && holder === 'RIDER'
+      ? hasIncidentRelayPath(mission)
+        ? 'The rider keeps the parcel. Coordinate next instructions with operations or approve an eligible relay reroute.'
+        : 'The rider keeps the parcel while operations confirms where to hand it over.'
+      : 'Confirm the parcel holder with operations before taking a recovery action.';
   return {
     missionId: typeof mission.id === 'string' ? mission.id : '',
     photo,
+    location,
     holder,
+    transferRequested,
+    parcelLost,
+    roadside: Object.hasOwn(roadsideIncidentReasons, reasonCode),
     canResolveBeforePickup,
-    holderLabel: incidentHolders[holder] ?? "Unconfirmed",
-    reason: incidentReasons[reasonCode] ?? 'Field problem reported',
+    holderLabel: holderLabel ?? 'Unconfirmed',
+    reason: reasonLabel ?? 'Field problem reported',
     note: typeof note === 'string' ? note.trim() : '',
-    instruction: canResolveBeforePickup
-      ? 'Confirm pickup readiness, then resolve or requeue this mission.'
-      : next === 'KEEP_PARCEL_AND_CONTACT_OPERATIONS' && holder === 'RIDER'
-        ? hasIncidentRelayPath(mission)
-          ? 'The rider keeps the parcel. Coordinate next instructions with operations or approve an eligible relay reroute.'
-          : 'The rider keeps the parcel while operations confirms where to hand it over.'
-        : 'Confirm the parcel holder with operations before taking a recovery action.',
+    instruction: roadsideInstruction ?? recoveryInstruction,
   };
 });
 function hasActionPermission(item: AdminControlAction): boolean {
@@ -647,7 +668,9 @@ function canAct(item: AdminControlAction): boolean {
   if (item.id === 'resolve-problem' || (item.id === 'cancel' && selectedIncident.value)) {
     return selectedRecord.value?.status === 'PROBLEM_REPORTED' && selectedIncident.value?.canResolveBeforePickup === true;
   }
-  if (item.id === 'relay-reroute') return selectedIncident.value?.holder === 'RIDER' && hasIncidentRelayPath(selectedRecord.value);
+  if (item.id === 'relay-reroute') {
+    return selectedIncident.value?.holder === 'RIDER' && !selectedIncident.value.parcelLost && hasIncidentRelayPath(selectedRecord.value);
+  }
   if (item.id === 'review-deletion') return availableDeletionReviewStatuses(selectedRecord.value?.status).length > 0;
   if (item.id === 'resolve-cancellation') return availableMerchantCancellationDecisions(selectedRecord.value).length > 0;
   if (selected.value?.id === 'relay-site-detail' || item.id === 'set-membership') return Boolean(selectedRecord.value);
@@ -1543,8 +1566,23 @@ defineExpose({ refresh, refreshQuietly, openControl, working, activeControlId })
           "
         />
         <aside v-if="selectedIncident" class="notice-text" :aria-label="t('Reported delivery problem', 'Problème de livraison signalé')">
+          <p v-if="selectedIncident.roadside" class="incident-report-kind">{{ t('Roadside assistance', 'Assistance sur la route') }}</p>
           <strong>{{ controlCopy(selectedIncident.reason) }}</strong>
-          <p>{{ t("Parcel holder:", "Détenteur du colis :") }} {{ controlCopy(selectedIncident.holderLabel) }}</p>
+          <p>
+            {{ selectedIncident.parcelLost ? t('Last recorded parcel holder', 'Dernier détenteur enregistré du colis') : t('Parcel holder', 'Détenteur du colis') }} ·
+            {{ controlCopy(selectedIncident.holderLabel) }}
+          </p>
+          <p v-if="selectedIncident.transferRequested"><strong>{{ t('Parcel transfer requested', 'Transfert du colis demandé') }}</strong></p>
+          <p v-if="selectedIncident.location && !loading && !error" class="incident-report-location">
+            <span>{{ t('Reported GPS location', 'Position GPS signalée') }}</span>
+            <CopyableReference
+              :reference="selectedIncident.location.coordinates"
+              :label="t('Copy incident coordinates', 'Copier les coordonnées de l’incident')"
+            />
+            <span v-if="selectedIncident.location.accuracyMeters !== undefined" class="subtle">
+              {{ t('Accuracy', 'Précision') }} ±{{ selectedIncident.location.accuracyMeters }} m
+            </span>
+          </p>
           <p v-if="selectedIncident.note" class="incident-report-note">{{ selectedIncident.note }}</p>
           <p>{{ controlCopy(selectedIncident.instruction) }}</p>
           <DeliveryIncidentPhoto
@@ -1842,6 +1880,8 @@ defineExpose({ refresh, refreshQuietly, openControl, working, activeControlId })
 </template>
 
 <style scoped>
+.incident-report-kind { margin-block: 0 .25rem; color: var(--muted); font-size: .875rem; }
+.incident-report-location { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .6rem; }
 .incident-report-note { white-space: pre-wrap; overflow-wrap: anywhere; }
 .order-control-workspace { padding: 0; }
 .record-refresh { display: flex; gap: .6rem; align-items: center; }
