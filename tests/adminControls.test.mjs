@@ -149,7 +149,7 @@ test('number, enum, boolean, required and datetime fields fail closed before tra
   assert.throws(() => buildAdminControlRequest('catalog-products', 'edit', { productId: 'p', bargainingEnabled: 'yes' }), /Yes or No/)
   assert.throws(() => buildAdminControlRequest('merchant-orders', null), /Merchant reference: required/)
   assert.throws(() => buildAdminControlRequest('courier-availability', 'pause', { courierId: 'c', reason: 'Review', pausedUntil: 'not-a-time' }), /valid date/)
-  assert.equal(buildAdminControlRequest('courier-availability', 'pause', { courierId: 'c', reason: 'Review', pausedUntil: '2026-11-08T12:00:00+01:00' }).body.pausedUntil, '2026-11-08T11:00:00.000Z')
+  assert.equal(buildAdminControlRequest('courier-availability', 'pause', { courierId: 'c', reason: 'Review', pausedUntil: '2026-11-08T12:00:00+01:00', idempotencyKey: 'pause-key-1' }).body.pausedUntil, '2026-11-08T11:00:00.000Z')
 })
 
 test('merchant, dispatch, relay and cooperative mutations use their actual server contracts', () => {
@@ -394,7 +394,7 @@ test('merchant availability uses the persisted structured store contract instead
 })
 
 
-test('manual dispatch decisions carry reasons and replay keys; pause never falsely promises replay', () => {
+test('manual dispatch and availability decisions carry reasons and replay keys', () => {
   for (const action of ['assign', 'reassign', 'assign-policy', 'offer']) {
     const record = getAdminControl('delivery-missions').actions.find(item => item.id === action)
     assert.ok(record.fields.some(field => field.name === 'reason' && field.required && field.maxLength === 1000))
@@ -406,7 +406,10 @@ test('manual dispatch decisions carry reasons and replay keys; pause never false
   assert.deepEqual(buildAdminControlRequest('courier-availability', 'unpause', { courierId: 'c', reason: 'Reviewed return to work', idempotencyKey: 'resume-key-1' }), {
     path: '/api/delivery/missions/couriers/unpause', method: 'POST', body: { courierId: 'c', reason: 'Reviewed return to work', idempotencyKey: 'resume-key-1' },
   })
-  assert.equal(getAdminControl('courier-availability').actions.find(action => action.id === 'pause').fields.some(field => field.name === 'idempotencyKey'), false)
+  assert.deepEqual(buildAdminControlRequest('courier-availability', 'pause', { courierId: 'c', reason: 'Reviewed pause', idempotencyKey: 'pause-key-1' }), {
+    path: '/api/delivery/missions/couriers/pause', method: 'POST', body: { courierId: 'c', reason: 'Reviewed pause', idempotencyKey: 'pause-key-1' },
+  })
+  assert.throws(() => buildAdminControlRequest('courier-availability', 'pause', { courierId: 'c', reason: 'Reviewed pause' }))
   assert.equal(buildAdminControlRequest('delivery-admin-history', null, { missionId: 'm' }).path, '/api/delivery/missions/m/admin-actions')
   assert.equal(buildAdminControlRequest('courier-admin-history', null, { courierId: 'c' }).path, '/api/delivery/missions/couriers/c/admin-actions')
   assert.equal(getAdminControl('user-access-management').read.columns.find(column => column.key === 'user.roles').label, 'Roles')
