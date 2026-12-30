@@ -1,3 +1,4 @@
+import { activeRiderInPersonVisit, recordRiderInPersonReview, riderInPersonIntent } from '../src/riderInPersonReview.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { computed } from 'vue'
@@ -122,6 +123,37 @@ test('current validation and email status follow the language without changing t
  } finally {
   setAdminLanguage(previousLanguage)
  }
+})
+
+
+test('In-person review binds the visit and application revision, and confirms only recorded originals', async () => {
+ const reference = 'RV-1A23-456D-7X9Y'
+ const originals = ['IDENTITY_PHOTO', 'PROFILE_PHOTO']
+ const application = {id:applicationId,kind:'RIDER',state:'PENDING',signedInRiderApplicant:true,details:details(),
+  updatedAt:'2026-11-09T17:00:00.654321Z',history:[],reviewRequests:[{respondedAt:null,requiredPhotoKinds:originals}],
+  verification:{method:'IN_PERSON',visit:{site:{id:'fixture-office',name:'Fixture office',address:'Fixture street'},
+    selectedAt:'2026-11-09T16:30:00Z',verifiedAt:null,siteAvailable:true,requiredOriginalKinds:originals}}}
+ assert.equal(activeRiderInPersonVisit(application)?.site.id, 'fixture-office')
+ assert.equal(activeRiderInPersonVisit(application)?.reference, undefined)
+ assert.throws(() => riderInPersonIntent(application,reference,['IDENTITY_PHOTO'],key))
+ assert.throws(() => riderInPersonIntent(application,reference,['PROFILE_PHOTO','PROFILE_PHOTO'],key))
+ assert.throws(() => riderInPersonIntent(application,'',originals,key))
+ assert.throws(() => riderInPersonIntent({...application,state:'APPROVED'},reference,originals,key))
+ assert.throws(() => riderInPersonIntent({...application,verification:{method:'IN_PERSON',visit:{...application.verification.visit,siteAvailable:false}}},reference,originals,key))
+ const intent = riderInPersonIntent(application,` ${reference.toLowerCase()} `,[...originals].reverse(),key)
+ assert.ok(Object.isFrozen(intent) && Object.isFrozen(intent.checkedPhotoKinds))
+ assert.deepEqual(intent,{visitReference:reference,checkedPhotoKinds:originals,expectedApplicationUpdatedAt:application.updatedAt,idempotencyKey:key})
+ const confirmed = {...application,verification:{method:'IN_PERSON',visit:{...application.verification.visit,reference,verifiedAt:'2026-11-09T17:01:00Z'}}}
+ assert.equal(await recordRiderInPersonReview(async(path,retry,method,body) => {
+  assert.equal(path,`/api/admin/web/partner-applications/${applicationId}/rider-in-person-verification`)
+  assert.equal(retry,true)
+  assert.equal(method,'POST')
+  assert.equal(body,intent)
+  return confirmed
+ },applicationId,intent),confirmed)
+ await assert.rejects(recordRiderInPersonReview(async()=>({...confirmed,id:'other-application'}),applicationId,intent))
+ await assert.rejects(recordRiderInPersonReview(async()=>confirmed,applicationId,{...intent,visitReference:'RV-1111-2222-3333'}))
+ await assert.rejects(recordRiderInPersonReview(async()=>application,applicationId,intent))
 })
 
 

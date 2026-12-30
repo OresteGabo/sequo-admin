@@ -2,6 +2,7 @@ import { t } from './adminLocale.ts'
 import { AdminDisplayError, readAdminRequestError } from './adminErrors.ts'
 import { readProtectedAdminFile } from './adminProtectedMedia.ts'
 import type { AdminControlRequest } from './adminControls'
+import type { RiderVerification } from './riderInPersonReview'
 export const partnerKinds = ['VENDOR', 'RIDER', 'HUB'] as const
 export type PartnerKind = typeof partnerKinds[number]
 export type PartnerDraft = { displayName: string; email: string; phoneNumber: string; businessName: string; city: string; neighborhood: string; landmark: string; latitude: string; longitude: string; vehicleType: string }
@@ -35,6 +36,7 @@ export type PartnerApplication = {
   history: PartnerOperation[]
   reviewRequests?: RiderReviewRequest[]
   canRequestInformation?: boolean
+  verification?: RiderVerification | null
 }
 export type PartnerIntent = { actorId: string; kind: PartnerKind; action: 'REGISTER' | 'APPROVE' | 'REJECT'; applicationId: string | null; body: { details?: PartnerDetails; expectedUserUpdatedAt?: string | null; expectedApplicationUpdatedAt?: string; workforceType?: string; reason: string; decisionMessage?: string; idempotencyKey: string } }
 export type RiderInformationIntent = {

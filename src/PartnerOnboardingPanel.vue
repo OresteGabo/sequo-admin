@@ -42,6 +42,7 @@ const actionLabels: Readonly<Record<string, readonly [string, string]>> = {
   APPROVE: ['Approved', 'Candidature approuvée'],
   REJECT: ['Declined', 'Candidature refusée'],
   REGISTER: ['Registered', 'Inscription enregistrée'],
+  VERIFY_IN_PERSON: ['Originals checked in person', 'Originaux vérifiés en personne'],
 }
 const declineReasonLimit = 240
 const copyApplicationLabel = computed(() => t('Copy application ID', 'Copier l’identifiant de la candidature'))
@@ -208,11 +209,13 @@ async function readRiderDetail() {
   }
 }
 
-function applyRiderInformation(application: PartnerApplication) {
+function applyRiderReviewAction(application: PartnerApplication, action: 'information' | 'in-person') {
   if (!dialogOpen.value || selected.value?.kind !== 'RIDER' || selected.value.id !== application.id) return
   selected.value = application
   queueNeedsRefresh = true
-  notice.value = () => t('Information request recorded.', 'Demande de complément enregistrée.')
+  notice.value = () => action === 'in-person'
+    ? t('Originals check recorded. Review the application to make a decision.', 'Vérification des originaux enregistrée. Examinez la candidature pour prendre une décision.')
+    : t('Information request recorded.', 'Demande de complément enregistrée.')
 }
 
 async function refreshVisibleApplications(kinds: readonly PartnerKind[]) {
@@ -773,9 +776,12 @@ defineExpose({ open, refreshVisibleApplications })
           (signedInRiderApplicant || selected.canRequestInformation || selected.reviewRequests.length)" :key="selected.id"
           :application="selected" :request="request" :download="downloadRiderEvidence"
           :disabled="locked || !riderDetailReady" @working="busy = $event" @unconfirmed="riderRequestUnconfirmed = $event"
-          @saved="applyRiderInformation" @refresh="refreshRiderDetail" />
+          @saved="applyRiderReviewAction($event, 'information')" @verified="applyRiderReviewAction($event, 'in-person')"
+          @refresh="refreshRiderDetail" />
         <p v-if="awaitingRiderResponse" class="subtle">
-          {{ t('Approval is available after the applicant responds.', 'L’approbation est possible après la réponse de la personne candidate.') }}
+          {{ selected.verification?.method === 'IN_PERSON' && !selected.verification.visit?.verifiedAt
+            ? t('Record the in-person check before approving this application.', 'Enregistrez la vérification en personne avant d’approuver cette candidature.')
+            : t('Approval is available after the applicant responds.', 'L’approbation est possible après la réponse de la personne candidate.') }}
         </p>
       </template>
       <p v-if="selected.operation && rejectionEmailMessage(selected.operation)">{{ rejectionEmailMessage(selected.operation) }}</p>
