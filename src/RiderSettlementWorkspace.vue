@@ -230,13 +230,13 @@ defineExpose({ loading, refreshQuietly })
 
       <div class="settlement-filters">
         <label class="settlement-search">
-          {{ t('Search', 'Recherche') }}
-          <span>
+          <span class="sr-only">{{ t('Search', 'Recherche') }}</span>
+          <span class="settlement-search-field">
             <AdminIcon name="search" :size="16" />
             <input v-model="search" type="search" :placeholder="t('Rider name or reference', 'Nom ou référence du livreur')" />
           </span>
         </label>
-        <label>{{ t('Employment type', 'Type de contrat') }}
+        <label class="settlement-select"><span>{{ t('Employment type', 'Type de contrat') }}</span>
           <select v-model="workforce">
             <option value="">{{ t('All employment types', 'Tous les contrats') }}</option>
             <option v-for="item in workforceOptions" :key="item" :value="item">{{ workforceLabel(item) }}</option>
@@ -382,24 +382,33 @@ defineExpose({ loading, refreshQuietly })
 </template>
 
 <style scoped>
-.settlements-workspace { container-type: inline-size; }
-.settlement-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin-block-end: 10px; }
+.settlements-workspace {
+  --settlement-panel-wash: color-mix(in srgb, var(--surface) 72%, var(--surface-soft));
+  container-type: inline-size;
+}
+.settlements-workspace :is(.settlement-summary-card, .settlement-queue, .settlement-detail, .settlement-placeholder) {
+  border-radius: var(--dispatch-panel-radius, 8px);
+  box-shadow: var(--dispatch-panel-shadow, 0 1px 2px #26261f0a);
+}
+.settlement-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-block-end: 8px; }
 .settlement-summary .settlement-summary-card {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  align-content: space-between;
+  align-content: start;
   align-items: start;
-  gap: 5px;
+  gap: 4px 8px;
   min-height: 73px;
   padding: 10px 12px;
   color: var(--muted);
+  font-size: 12px;
+  line-height: 1.35;
 }
-.settlement-summary-card strong { color: var(--ink); font-size: 22px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.settlement-summary-card strong { grid-column: 1 / -1; color: var(--ink); font-size: 21px; line-height: 1.18; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .settlement-summary-card svg { color: var(--green); }
 .settlement-toolbar { margin-block-end: 12px; }
 .settlement-focuses { display: flex; flex-wrap: wrap; gap: 3px; margin-block-end: 8px; border-block-end: 1px solid var(--line); }
 .settlement-focuses .settlement-focus, .settlement-tabs .settlement-tab {
-  min-height: 37px;
+  min-height: 35px;
   padding: 5px 8px;
   border: 0;
   border-block-end: 2px solid transparent;
@@ -414,39 +423,71 @@ defineExpose({ loading, refreshQuietly })
   color: var(--ink);
   font-weight: 700;
 }
-.settlement-filters { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 7px; }
-.settlement-filters label { flex: 1 1 155px; min-width: 0; gap: 3px; }
-.settlement-filters select { text-overflow: ellipsis; }
-.settlement-filters .settlement-search { flex: 2 1 205px; }
-.settlement-search span { position: relative; }
+.settlement-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
+.settlement-search { flex: 1 1 230px; min-width: 0; }
+.settlement-search-field { position: relative; }
 .settlement-search svg { position: absolute; inset-inline-start: 9px; top: 50%; translate: 0 -50%; color: var(--muted); pointer-events: none; }
-.settlement-search input { padding-inline-start: 30px; }
+.settlement-search input { min-height: 34px; padding: 5px 9px 5px 30px; border-radius: 6px; }
+.settlement-select {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 5px;
+  padding-inline-start: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--surface);
+}
+.settlement-select > span { flex: 0 0 auto; color: var(--muted); font-size: 11px; }
+.settlement-filters .settlement-select select {
+  width: auto;
+  min-width: 0;
+  min-height: 32px;
+  max-width: 20ch;
+  padding: 3px 4px;
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+  text-overflow: ellipsis;
+}
+.settlement-select:focus-within { border-color: var(--dispatch-focus); box-shadow: 0 0 0 2px #ab762e29; }
+.settlement-filters .settlement-select select:focus { box-shadow: none; }
 .settlement-updates, .settlement-feedback { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
-.settlement-updates { min-height: 37px; margin: 0; color: var(--muted); font-size: 11px; }
+.settlement-updates { margin: 0; color: var(--muted); font-size: 11px; }
+.settlement-updates .status-pill { padding: 1px 6px; font-size: 11px; }
 .settlement-status-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .settlement-feedback { margin-block-end: 9px; }
 .settlement-feedback p { margin: 0; }
 .settlement-layout { display: grid; align-items: start; gap: 12px; }
 .settlement-layout .settlement-queue, .settlement-layout .settlement-detail { padding: 0; min-width: 0; }
-.settlement-heading { padding: 11px 12px; border-block-end: 1px solid var(--line); }
-.settlement-heading h2 { margin: 0; color: var(--ink); font-size: 15px; }
+.settlement-heading {
+  padding: 9px 12px;
+  border-block-end: 1px solid var(--line);
+  border-start-start-radius: inherit;
+  border-start-end-radius: inherit;
+  background: var(--settlement-panel-wash);
+}
+.settlement-heading h2 { margin: 0; color: var(--ink); font-size: 14px; }
 .settlement-heading p { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
 .settlement-empty { margin: 0; padding: 10px 12px; color: var(--muted); }
-.settlement-rows { display: grid; gap: 6px; max-height: 500px; overflow: auto; margin: 0; padding: 9px; list-style: none; }
+.settlement-rows { display: grid; gap: 6px; max-height: 500px; overflow: auto; margin: 0; padding: 8px; list-style: none; }
 .settlement-rows .settlement-row {
   display: grid;
   justify-content: stretch;
-  gap: 4px;
+  gap: 3px;
   width: 100%;
   min-width: 0;
-  padding: 8px;
+  padding: 6px 8px;
   border: 1px solid var(--line);
-  background: var(--surface);
+  border-radius: 6px;
+  background: var(--settlement-panel-wash);
   color: var(--ink);
   text-align: start;
+  line-height: 1.35;
   overflow-wrap: anywhere;
 }
 .settlement-rows .settlement-row:hover { background: var(--dispatch-row-hover); }
+.settlement-row:focus-visible { outline-offset: -3px; }
 .settlement-rows .settlement-row[aria-pressed='true'] { background: var(--dispatch-attention); border-color: var(--dispatch-row-marker); }
 .settlement-row-title, .settlement-row-money, .settlement-detail-heading, .settlement-identity, .settlement-actions {
   display: flex;
@@ -456,14 +497,15 @@ defineExpose({ loading, refreshQuietly })
 }
 .settlement-row-title, .settlement-detail-heading { justify-content: space-between; }
 .settlement-row-title > strong { font-size: 13px; font-weight: 650; }
-.settlement-row-title .status-pill { font-size: 11px; }
+.settlements-workspace :is(.settlement-row-title, .settlement-detail-heading) .status-pill { padding: 1px 6px; font-size: 11px; }
 .settlement-row-meta, .settlement-row-money { color: var(--muted); font-size: 11px; font-weight: 500; }
-.settlement-row-money strong { color: var(--ink); }
-.settlement-avatar { display: grid; place-items: center; width: 35px; height: 35px; border-radius: 50%; background: var(--dispatch-attention); color: var(--green-ink); }
+.settlement-row-money strong { color: var(--ink); font-variant-numeric: tabular-nums; }
+.settlement-identity { flex-wrap: nowrap; }
+.settlement-avatar { display: grid; flex: 0 0 34px; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--mint); color: var(--dispatch-positive); }
 .settlement-tabs { display: flex; overflow-x: auto; max-width: 100%; padding-inline: 8px; border-block-end: 1px solid var(--line); }
 .settlement-tabs .settlement-tab { flex: 0 0 auto; }
 .settlement-tabs .settlement-tab:focus-visible { outline-offset: -3px; }
-.settlement-tab-panel { min-height: 145px; padding: 12px; }
+.settlement-tab-panel { min-height: 145px; padding: 11px 12px; }
 .settlement-tab-panel:focus-visible { outline: 2px solid var(--dispatch-focus); outline-offset: -2px; }
 .settlement-tab-panel h3 { margin: 0 0 7px; color: var(--ink); font-size: 13px; }
 .settlement-payout-grid, .settlement-earnings { display: grid; gap: 14px; }
@@ -472,30 +514,41 @@ defineExpose({ loading, refreshQuietly })
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 4px 8px;
-  padding: 7px 0;
+  padding: 6px 0;
   border-color: var(--line);
 }
 .settlement-facts dt { color: var(--muted); }
-.settlement-facts dd { color: var(--ink); font-weight: 600; }
-.settlement-transfer { margin-block-start: 12px; }
+.settlement-facts dd { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.settlement-transfer { margin-block-start: 10px; }
 .settlement-transfer p, .settlement-unavailable { margin: 0; color: var(--muted); }
 .settlement-transfer-amount strong { color: var(--ink); }
 .settlement-unavailable {
   display: flex;
   align-items: flex-start;
   gap: 6px;
-  padding: 8px;
+  padding: 7px 8px;
   border: 1px solid var(--line);
-  border-radius: 4px;
-  background: var(--surface-soft);
+  border-radius: 6px;
+  background: var(--settlement-panel-wash);
 }
+.settlement-cash-section { padding-block-start: 10px; border-block-start: 1px solid var(--line); }
 .settlement-tab-panel :deep(.rider-pay-history) { margin: 0; }
-.settlement-actions { justify-content: flex-end; padding: 10px 12px; border-block-start: 1px solid var(--line); }
+.settlement-actions {
+  justify-content: flex-end;
+  padding: 8px 12px;
+  border-block-start: 1px solid var(--line);
+  border-end-start-radius: inherit;
+  border-end-end-radius: inherit;
+  background: var(--settlement-panel-wash);
+}
+.settlement-actions > button { min-height: 34px; padding: 5px 10px; border-radius: 6px; font-size: 12px; }
 .settlement-placeholder { display: grid; justify-items: center; align-content: center; min-height: 160px; color: var(--muted); text-align: center; }
 @container (min-width: 640px) {
   .settlement-summary { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .settlement-search { flex: 0 1 250px; }
+  .settlement-updates { margin-inline-start: auto; }
   .settlement-payout-grid, .settlement-earnings { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .settlement-cash-section { padding-inline-start: 12px; border-inline-start: 1px solid var(--line); }
+  .settlement-cash-section { padding-block-start: 0; padding-inline-start: 12px; border-block-start: 0; border-inline-start: 1px solid var(--line); }
 }
 @container (min-width: 800px) {
   .settlement-layout { grid-template-columns: minmax(245px, 34%) minmax(0, 1fr); }
